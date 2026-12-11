@@ -22,6 +22,7 @@
 | 已送达判定 | v1 新增 `subagent_delivered` 行 + `markDelivered` | **删除第三种行**：turn 行里的通知消息本身就是交付事实（带 taskId），对账从文件推导 | 审查 R2-S3：不同线程/不同文件/顺序不可保证 |
 | 错误回合落库 | v1 未处理 | 新增终态事件 `TurnFailed`；Error 回合也写 turn 行（无 assistant） | 审查 R1-S7 / R2-S1：现状 Error 回合整轮不落库，且 writer 状态泄漏污染下一轮 |
 | 非交互模式 | v2 初稿「不创建 manager、不注册工具」 | **创建 manager、注册工具**；新增 `--record` 落会话；回合后 drain 子任务并继续（headless） | 测试与脚本化的唯一自动化入口；见 §4.9、测试报告 L2 |
+| 触发引导 | v2「只靠工具描述」 | **双落点**：工具描述 + 系统提示词「子代理」段 | L0 实证：只靠描述 0/3 触发；加系统提示词后 2/2（测试报告 §3.1） |
 
 ---
 
@@ -334,6 +335,25 @@ private:
 - `m_risk = Read`；`m_isConcurrencySafe = [](const std::string&){ return true; }`；**不声明** `m_concludesTurn`。
 - handler 返回：成功 `{"success":true,"content":"started subagent reviewer (sub-3f7a1c09)"}`；拒绝 `{"success":false,"error":"..."}`。
 - `success:false` 触发 scheduler 失败静默（同批剩余 `[skipped]`，`CLFToolScheduler.hpp:18-20`）——由工具描述“最多 2 个”降低触发概率；保留 fail-fast 语义（不引入软失败通道，M1 观察）。
+
+**触发引导双落点（L0 预演实证，2026-12-11）**
+
+L0 实测（`测试-subagent-触发场景.md` §3.1）：只靠本工具描述，“审查三个文件”场景 **3/3 不派**（模型自己读完）；
+强化描述后能派但**先自读 5 个文件**；系统提示词加一段后 **2/2 早派**且通知/汇总正确。因此：
+
+1. 工具描述保持上述文本（模型可见的“不该派”边界）。
+2. `config/system_prompt_template.md` 增补以下段落（触发引导的**主落点**）：
+
+```
+## 子代理
+- 需要通读 3 个以上文件 / 大段代码、而你只需要结论时，用 subagent 派发；
+- 只需读 1-2 个文件或查一个事实时自己做，不要派；
+- 派发后不要等待、不要轮询：结束本轮或继续别的工作，结果会以通知形式回来。
+- 派发前最多先看 1-2 个文件确认范围，不要先把要交给子代理的内容自己读完。
+```
+
+3. 第 4 条为**建议追加**（针对“先读 5 个文件再派”的观察，尚未单独 A/B 验证）；前 3 条已由 L0 验证。
+4. 自定义模板缺少该段时仍可工作（工具描述兜底），但主动触发率下降——升级/合并配置时必须保留该段。
 
 ### 3.5 配置键（`agent` 段，`CLFConfigLoader`）
 
@@ -730,6 +750,7 @@ for (int round = 0; round < kMaxHeadlessRounds && manager.hasPendingWork(); ++ro
 
 | 层 | 内容 | 载体 | 何时执行 |
 |---|---|---|---|
+| **L0 模型预演** | 提示词/协议文本假设（触发、不等待、通知、契约） | `testCLFCode/subagent_test/run_l0.js` | ✅ 2026-12-11（结果见测试报告 §3.1） |
 | **L1 单元/集成** | 回合终态、Manager、持久化、writer/replayer | `ctest`（3 个新套件 + 既有回归） | 每步 S0-S6 |
 | **L2 无头对话** | 触发/交付/边界，真实 API 全链路 | `testCLFCode/subagent_test/`（A01-A08） | 实施完成后、每次回归 |
 | **L3 交互人工** | 唤醒开关、命令、ESC/退出、resume、UI、插件 | 手工步骤（M01-M10） | 发布前 |
@@ -791,10 +812,11 @@ for (int round = 0; round < kMaxHeadlessRounds && manager.hasPendingWork(); ++ro
 ### 6.3 无头对话场景（L2，A01-A08）
 
 > 详细对话脚本、预置配置、断言与失败含义见测试报告 §四；执行器见 `testCLFCode/subagent_test/`。
+> **前置**：A01 依赖系统提示词已含「子代理」段（L0 实证：缺该段时模型不主动派，A01 预期 FAIL，不是实现 bug）。
 
 | ID | 场景 | 关键断言 |
 |---|---|---|
-| A01 | 高压缩比审查：触发 + 不等待 + 自动唤醒 + 通知来源标记 | 首回合 `subagent` 恰 1 次；存在 `subagent-notice` 回合；仅 1 条 user 通知；不出现「你刚才说/按你说的」 |
+| A01 | 高压缩比审查：触发 + 不等待 + 自动唤醒 + 通知来源标记 | 首回合 `subagent` 1-2 次、唤醒回合不再派；存在 `subagent-notice` 回合；仅 1 条 user 通知；不出现「你刚才说/按你说的」 |
 | A02 | 单文件事实查询：不该派 | `launch=0`；`read_file`≥1；回答含 README 首行原文 |
 | A03 | 子代理自主 + 输出契约 | 子工具≥1；不出现「请问/需要你」；四段契约 ≥3 |
 | A04 | Analyze 模式继承 | 子代理写工具结果含 `Blocked by security policy`；无越权成功 |
@@ -872,7 +894,7 @@ for (int round = 0; round < kMaxHeadlessRounds && manager.hasPendingWork(); ++ro
 
 **S7 配置与文档**
 
-- 配置键 + `agent_settings.json` + README；CHANGELOG 未发布段。
+- 配置键 + `agent_settings.json` + README；**系统提示词模板增补「子代理」段（§3.4）**；CHANGELOG 未发布段。
 - 验收：ctest 全绿（46 + 3 套件）；冒烟。
 
 **S8 自动化测试执行与报告回填**
@@ -904,6 +926,7 @@ for (int round = 0; round < kMaxHeadlessRounds && manager.hasPendingWork(); ++ro
 | R7 | `success:false` 触发同批 fail-fast | 兄弟工具被 skip | 工具描述限 2 个；F7 观察，必要时再引入软失败 |
 | R8 | 子会话文件累积 | 磁盘 | D7 清理（M2） |
 | R9 | `/subagent kill` 在父回合 busy 时不可达 | 用户无法中途取消 | 文档写明；M2 可加 Ctrl+B 类快捷键 |
+| R10 | 触发依赖系统提示词；自定义模板缺「子代理」段则很少主动派 | 功能“有但不用” | 默认模板含该段；配置升级合并时保留；A01 回归守住 |
 
 ### 8.2 待决（需用户拍板）
 
