@@ -15,7 +15,7 @@
 - **代码缺口核销**：原 6 条 + 设计前复核 6 条 + 审查新增 6 条 = 18 条，§九 逐条核销（17 ✅ / 1 待拍板 D6·D7）
 - **待拍板**：D4 子 agent 模型 / D5 ESC 是否级联杀子 agent / D6 用量是否并入父会话 / D7 子会话保留期（均附建议默认）；后台工具形态沿用旧待决
 - **待做**：共享异步任务底座（S1 前置）→ S0（可立即开工，独立收益：`runTurnEx` / `TurnFailed` / 取消入口 / 空 assistant 规则）→ S1-S8
-- **提交**：本批（设计 + 分析修订 + README + 进度）
+- **提交**：`7bc35cf`（设计 + 分析修订 + README）；本节进度随下一笔提交
 
 ### ▶ 文档同步：架构文档与 src/README 对齐 v0.10.1 ✅（2026-12-11）
 - **触发**：盘点发现两处陈旧——`doc/architecture_design.md` 头部仍标"v0.8.0 之后"，且模块表缺 `clf_types` 整节、`CLFToolScheduler`、`CLFSessionWriter/Replayer`、`CLFEventBus`、`CLFPlugins`；`src/README.md` 只列 3 个模块（实际 7 库 + 4 插件 DLL + 主程序）
