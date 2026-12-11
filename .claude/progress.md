@@ -9,6 +9,7 @@
 - **subagent 交叉（6 接缝）**：多模态**不在 subagent 关键路径**（底座才是）；`CLFMessage` 末尾追加/Codec 共存/notice 计轮/文本边界/视觉继承/并行禁改三文件。subagent 设计补 §4.2 #11、H14、§十一、缺口 20；测试报告加 M11（`/vision on` 派子代理读图）
 - **测试**：多模态补 I8/P9/P10/A7/A8；步骤 0 脚本 `testCLFCode/multimodal_test/probe_api.js`（可复跑）
 - **待决**：encoded 预算默认值 / `/vision` 是否持久化 / 子代理图片回传是否二期
+- **提交**：`3253a64`（多模态 v2.2 + subagent 交叉 + 测试报告/README）；脚本 `testCLFCode@89f3c4a`（`multimodal_test/`）
 
 ### ▶ Subagent 触发测试设计（计划稿 + 可执行脚本）✅（2026-12-11，待实现后执行）
 - **测试报告**：`.claude/plans/测试/测试-subagent-触发场景.md`（计划稿 v1）——分层（L1 单元 / L2 无头对话 / L3 交互人工）、18 个场景、对话脚本、断言、通过标准、结果表（待回填）
