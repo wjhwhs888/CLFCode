@@ -101,6 +101,8 @@
 - 子 agent 之间/父子之间的写冲突检测与合并（运行时不做；父级派发时切分范围）。
 - 子 agent 向用户提问（无交互通道；确认一律拒绝）。
 - 子 agent 结果自动验证/打分、结构化 outputSchema。
+- **图片**：子任务结果是**文本 only**（与 dsh settlement 一致）；父→子只传路径（子自己 `read_file` 重读）；
+  子→父不返回图片对象（多模态二期再议）。见 §十一。
 - 后台 shell（`run_in_background`）——独立批次，先于本批落地。
 - 跨进程子任务、跨会话恢复运行中的子任务。
 
@@ -257,6 +259,7 @@ struct CLFSubagentSpec {
     std::string m_name;
     std::string m_brief;           // 已追加输出契约
     std::string m_securityMode;    // 父级当前模式（字符串）
+    bool        m_visionEnabled = false;  // 父级运行时 /vision 开关（多模态；见 §十一）
     bool        m_allowSubagent = false;
     int         m_depth = 1;
 };
@@ -486,7 +489,7 @@ task->m_done = true;   // 最后一步；m_finishWritten 保证只写一条
 - **取消竞态**：`cancel()` 用 `compare_exchange` 把 Running→Cancelled 并记录 source；`runChild` 只在 CAS 成功时写完成态。取消在 child 构造期间到达 → `m_cancelSource` 已置位，构造完后立即 `requestInterrupt()`（sticky 位生效，见 §4.4）。
 - **finish 写出**：`m_finishWritten.exchange(true)` 成功才写；写 launch 时捕获的 `parentFile`（不是当前 active file）。
 
-### 4.2 子 agent 装配（`clf_tools/CLFSubagentChild`，10 条）
+### 4.2 子 agent 装配（`clf_tools/CLFSubagentChild`，11 条）
 
 | # | 动作 | 原因/缺口 |
 |---|---|---|
@@ -500,6 +503,7 @@ task->m_done = true;   // 最后一步；m_finishWritten 保证只写一条
 | 8 | `loop.setHistoryDir(spec.m_historyDir + "/" + taskId)`；`loop.beginTurnSession("subagent-" + name)`；不设 todo、不 resume、不 `closeSessionFileWithSummary` | 独立会话文件；退出不生成摘要（省 LLM） |
 | 9 | `run() { return loop.runTurnEx({spec.m_brief, {}}); }` | 单回合跑到自然停 |
 | 10 | 成员声明顺序 `bus → loop → writer`（析构 writer→loop→bus）；`requestInterrupt() { loop.requestInterrupt(); }`；`totalTokens()` 读缓存 | writer 先 drain；loop 析构时 bus 仍活 |
+| 11 | `if (spec.m_visionEnabled) loop.setImageInputEnabled(true);` | **多模态交叉**：`/vision` 是运行时开关，只复制 config 会丢；与安全模式同模式继承（§十一 #3） |
 
 **brief 拼装**（工具层恒定追加，模型不可省）：
 
@@ -778,6 +782,7 @@ for (int round = 0; round < kMaxHeadlessRounds && manager.hasPendingWork(); ++ro
 | H11 | 结果截断：>max 字符 → 头尾标记 |
 | H12 | `launch` 快速返回：factory 睡 300ms，launch 仍在 50ms 内返回 |
 | H13 | `hasPendingWork`/`waitForIdle`：无头 drain 的等待语义（无任务立即返回、有任务等到完成） |
+| H14 | 视觉开关继承：`spec.m_visionEnabled=true` → 子 executor 的图片门禁回调为 true；false → 图片被跳过 |
 
 **`qa_CLFTurnOutcome`（E1-E9）**
 
@@ -841,6 +846,7 @@ for (int round = 0; round < kMaxHeadlessRounds && manager.hasPendingWork(); ++ro
 | M08 | 摘要期中断：不写 turn 行、通知重投 |
 | M09 | 父子同写一文件：观察（设计明示无保护） |
 | M10 | 流式交错：不打断、`onIdle` 后唤醒一次 |
+| M11 | 视觉继承（多模态落地后）：`/vision on` 派子代理读图 → 子代理能看见、父级只收文本 |
 
 ### 6.5 通过标准
 
@@ -864,7 +870,7 @@ for (int round = 0; round < kMaxHeadlessRounds && manager.hasPendingWork(); ++ro
 
 **S2 真子 agent 装配**
 
-- `CLFSubagentChild`（装配 10 条）+ `CLFSubagentTool` + `registerBuiltinTools` 扩展 + 子目录布局。
+- `CLFSubagentChild`（装配 11 条）+ `CLFSubagentTool` + `registerBuiltinTools` 扩展 + 子目录布局。
 - 验收：真实 API 派 1 个只读子任务；子会话 turn/event_log 结构完整；父上下文只有回执；H12 回执时延。
 
 **S3 通知注入与落库**
@@ -938,7 +944,7 @@ for (int round = 0; round < kMaxHeadlessRounds && manager.hasPendingWork(); ++ro
 
 ---
 
-## 九、缺口核销表（19 条）
+## 九、缺口核销表（20 条）
 
 > 「6」= progress 2026-11-05 记录的原缺口；「+6」= 2026-12-11 设计前复核新增；「+7」= 两轮审查 + 测试性补强。
 
@@ -963,6 +969,7 @@ for (int round = 0; round < kMaxHeadlessRounds && manager.hasPendingWork(); ++ro
 | 17 | **（新增）摘要期中断写错 turn 行** | `m_inputCommitted` + writer 跳过（S0） | ✅ |
 | 18 | **（新增）空 assistant 上下文/文件不一致** | `finishTurn` 空文本不 addMessage（S0） | ✅ |
 | 19 | **（新增）非交互/CI 无法驱动 subagent（无 wake 循环、无会话文件）** | `--record` + headless drain（S4b）+ L2 A01-A08 | ✅ |
+| 20 | **（新增）子 agent 未继承运行时 `/vision` 开关**（多模态交叉） | `CLFSubagentSpec.m_visionEnabled` + §4.2 #11 + H14（S2） | ✅ |
 
 ---
 
@@ -985,3 +992,20 @@ for (int round = 0; round < kMaxHeadlessRounds && manager.hasPendingWork(); ++ro
 1. `wakeCallback` 允许任意子线程调用，实现方只做 `PostEvent` 类线程安全动作。
 2. 注册表/完成队列支持“任务终态先落盘、再通知”的顺序（崩溃可见性前提）。
 3. 提供 `activeCount()` 供 UI quiesce（插件卸载/退出）使用。
+
+---
+
+## 十一、与多模态的交叉（2026-12-11）
+
+> 依据：多模态设计 v2.2 §0（代码复核 + 步骤 0 竖切）与 §4.10。结论：**互不阻塞**，仅 6 个接缝。
+
+| # | 接缝 | 结论 |
+|---|---|---|
+| 1 | `CLFMessage` 字段 | 多模态 `m_images` 与 subagent `m_subtype/m_taskId` 都必须**末尾追加**（`CLFContext.cpp:14` 是 `{role, content}` 聚合初始化）；谁后落谁补跑 `qa_CLFAgentLoop` |
+| 2 | Codec / turn 行 / event_log | 同一组函数；一条 turn 行可同时有 `images` 与 `subtype/taskId`。约束：**notice 永不带图；图片消息永不带 subtype** |
+| 3 | 视觉开关继承 | `CLFSubagentSpec.m_visionEnabled` → 子 `setImageInputEnabled`（§4.2 #11）；H14 钉住 |
+| 4 | 历史轮次 | 多模态 `applyHistoryPolicy` 以 user 消息为回合边界 → notice 计一轮；语义可接受，注释写明 |
+| 5 | 边界 | 子任务结果**文本 only**；父→子只传路径（子自己重读）；子→父不返回图片对象（二期） |
+| 6 | 排期 | 多模态不在 subagent 关键路径（底座才是）；已定「多模态先行」可维持，若优先 subagent 反向也成立。并行开发时禁止同时改 `CLFMessage`/`CLFMessageCodec`/`CLFEvents` |
+
+**测试影响**：L0/A01/A06 全文本，不受影响；新增 H14（视觉继承）与一条「`/vision on` 派子代理读图」的实机用例（M11，多模态落地后补）。

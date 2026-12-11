@@ -2,6 +2,14 @@
 
 ## 进行中
 
+### ▶ 多模态设计复核 v2.2（代码复核 + 步骤 0 竖切 + subagent 交叉）✅（2026-12-11）
+- **复核**：逐条对照源码（基线 `e3c32ab`）——`read_file` handler / executor `run`/`finalize`/`emitToolFinished` / replayer event_log 权威 / `serializeMessage` / 配置表 / 插件 `m_workspaceRoot` **全部落点准确**；发现 12 项（3 严重 / 2 高 / 4 中 / 3 低），已就地修正
+- **步骤 0 竖切（真实 API，已通过）**：`deepseek-flash` 下 T1 user+image / T2 tool 文本+追加 user 图片 / T3 双图 / T4 1.5MB 大图 **全部 200 且模型正确描述**；保守协议成立，§4.4.2 不改。实测图 ~670-900 token/图；`max_tokens=300` 时 reasoning 吃满、content 为空（2000 正常）→ 验收必须断言 content 非空
+- **关键修正**：① 图片门禁回调在并发段读普通 bool → **atomic/每批快照** ② base64 膨胀 1.33× → **encoded 预算**（单图 10MiB / 总量 20MiB） ③ 剥图重试**落点**（`requestAssistantTurn`）+ 每回合一次 + 流式/同步共用 ④ 发送前顺序固定（window → history → budget → build） ⑤ `/vision` resume 回落配置 ⑥ 窗口截断拆分 tool 段风险 + 测试
+- **subagent 交叉（6 接缝）**：多模态**不在 subagent 关键路径**（底座才是）；`CLFMessage` 末尾追加/Codec 共存/notice 计轮/文本边界/视觉继承/并行禁改三文件。subagent 设计补 §4.2 #11、H14、§十一、缺口 20；测试报告加 M11（`/vision on` 派子代理读图）
+- **测试**：多模态补 I8/P9/P10/A7/A8；步骤 0 脚本 `testCLFCode/multimodal_test/probe_api.js`（可复跑）
+- **待决**：encoded 预算默认值 / `/vision` 是否持久化 / 子代理图片回传是否二期
+
 ### ▶ Subagent 触发测试设计（计划稿 + 可执行脚本）✅（2026-12-11，待实现后执行）
 - **测试报告**：`.claude/plans/测试/测试-subagent-触发场景.md`（计划稿 v1）——分层（L1 单元 / L2 无头对话 / L3 交互人工）、18 个场景、对话脚本、断言、通过标准、结果表（待回填）
 - **执行器**（`testCLFCode/subagent_test/`，零依赖 Node）：
