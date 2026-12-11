@@ -1,6 +1,7 @@
 # 设计-subagent 机制与实现（第一批：spawn 型异步子代理）
 
-- **状态**：设计稿 **v2**（2026-12-11 两轮独立审查后修订；审查记录见 §〇）
+- **状态**：设计稿 **v3**（2026-12-11 两轮独立审查后修订；补无头模式与 L2/L3 测试；审查记录见 §〇）
+- **测试报告**：`.claude/plans/测试/测试-subagent-触发场景.md`（A01-A08 自动化 + M01-M10 人工）
 - **上游分析**：`分析/分析-subagent机制与实现要点.md`（807 行，2026-11-05；机制权威）
 - **代码基线**：`0e4eebf`（v0.10.1 文档同步提交，工作区干净，ctest 46/46）
 - **前置依赖**：共享异步任务底座（后台 shell 批，用户已定顺序「底座 → 后台 shell → subagent」）
@@ -20,6 +21,7 @@
 | 父总线「单生产者」 | 文档与 v1 均称单生产者 | **现有代码已有第二个生产者**（ConfirmResponse 由适配器线程发、History 由 Replayer 线程发）；`m_nextSeq` 原子分配，无数据竞争但「全局 seq 严格保序」不是字面事实。本设计的硬约束改为：**子 agent 线程零 publish 父总线** | `CLFEventBus.hpp:6-9`、`CLFTerminalEventAdapter.cpp:184`、`CLFSessionReplayer.cpp:115` |
 | 已送达判定 | v1 新增 `subagent_delivered` 行 + `markDelivered` | **删除第三种行**：turn 行里的通知消息本身就是交付事实（带 taskId），对账从文件推导 | 审查 R2-S3：不同线程/不同文件/顺序不可保证 |
 | 错误回合落库 | v1 未处理 | 新增终态事件 `TurnFailed`；Error 回合也写 turn 行（无 assistant） | 审查 R1-S7 / R2-S1：现状 Error 回合整轮不落库，且 writer 状态泄漏污染下一轮 |
+| 非交互模式 | v2 初稿「不创建 manager、不注册工具」 | **创建 manager、注册工具**；新增 `--record` 落会话；回合后 drain 子任务并继续（headless） | 测试与脚本化的唯一自动化入口；见 §4.9、测试报告 L2 |
 
 ---
 
@@ -53,7 +55,7 @@
 | A12 | 摘要期中断：TurnStarted 已发但消息未入上下文 → 文件多一条 | §3.6：`Interrupted.m_inputCommitted`；writer 未提交则不写 |
 | A13 | Repl 改 outcome 后流式重复打印 / 错误文案丢失 | §3.1/§七 S0：打印规则逐条钉死 |
 | A14 | `setOutput(nullptr)` 只加 return 会留悬垂回调 | §4.2 第 5 条：先解绑旧 output 再判空 |
-| A15 | `ChildFactory` 返回具体 AgentLoop → H1-H12 无法用桩 | §3.3：`ICLFSubagentChild` 接口 + fake child |
+| A15 | `ChildFactory` 返回具体 AgentLoop → H1-H13 无法用桩 | §3.3：`ICLFSubagentChild` 接口 + fake child |
 | A16 | `launch` 内同步构造 child（3 个 git 子进程 + 全量 prompt）→ 回执慢 | §4.1：child 构造移入子线程；launch 只准入+落库+起线程 |
 | A17 | `main` 工厂自引用写法编译不过 | §4.7：`manager` 指针延迟绑定 |
 | A18 | taskId 进程重启后重复 → 与旧记录混淆 | §3.2：taskId 用随机后缀，不依赖进程内序号 |
@@ -64,10 +66,11 @@
 | A23 | 摘要/标题把通知当用户发言 | §4.6：summarizer/title 跳过 notice 消息 |
 | A24 | 线程数估算偏低 | §4.8：计入 50ms 定时器与调度器线程 |
 | A25 | brief 未落实“父级切分写范围” | §3.4 工具描述 + §4.2 brief 增一条 |
+| A26 | 非交互/CI 无法跑 subagent（无 wake 循环、无会话文件）→ 无法自动化测试 | §4.9 无头模式：非交互注册工具 + `--record` + 回合后 drain；L2 A01-A08 |
 
 ### 0.3 自检结论
 
-- 编号连续：§一~§十、A1-A25、D1-D8、S0-S8、H1-H12 / E1-E9 / P1-P9 全部可解析。
+- 编号连续：§一~§十、A1-A26、D1-D9、S0-S9、H1-H13 / E1-E9 / P1-P9 全部可解析；L2/L3 场景编号在测试报告（A01-A08 / M01-M10）。
 - 交叉引用：所有「见 §x」均存在；代码引用带文件:行。
 - 术语一致：子 agent / 子会话 / 通知 / 唤醒 / 派发 五词不混用。
 - 审查结论：**修订后方向成立，可进入 S0**（S1 需底座落地）。
@@ -90,6 +93,7 @@
 8. 崩溃可见：强杀后 resume 能提示「子任务 X 运行期中断，结果不可信」；已交付的通知**不重复注入**。
 9. 深度默认 1（子 agent 工具集无 `subagent`）；并发上限默认 2。
 10. 无 subagent 调用时行为逐字不变（既有 46 测试全绿；Repl 打印规则不变，见 §3.1）。
+11. **无头闭环**：`--prompt --record` 能完成「派发 → 等待 → 通知 → 继续」全流程并落库，供脚本/CI 断言（§4.9）。
 
 ### 1.2 边界（不归本批）
 
@@ -111,6 +115,7 @@
 | D6 | 子 agent 用量是否并入父会话 | **【待决】** | 建议不并入父 `m_totalTokensUsed`（避免污染 turnTokens/摘要阈值），只在 `/subagent` 与日志显示 |
 | D7 | 子会话保留期 | **【待决】** | 建议随主会话：主文件被 `cleanupOld` 删除时连带删除 `subagents/<stem>/`（M2） |
 | D8 | 确认策略 | **【建议】** | 子 agent 的 confirm 回调恒为「拒绝 + 日志」；不升级给父级 UI（避免跨线程发 ConfirmRequested） |
+| D9 | 无头模式与 `--record` | **【建议·测试前置】** | 非交互注册 subagent 工具 + `--record` 落会话 + 回合后 drain（§4.9）；否则 L2 自动化无法执行 |
 
 > 若 D4-D7 无异议按建议实施；有异议在实施前回写本表。
 
@@ -633,7 +638,7 @@ main.cpp（装配层）
   └─ CLFRepl repl(agent, historyDir, &terminal, &pluginManager, &manager);
 ```
 
-- **非交互模式**：不创建 manager、`registerBuiltinTools(agent, nullptr)` → 不注册工具（无 UI 无法交付）。
+- **非交互模式**：同样创建 manager、`registerBuiltinTools(agent, &manager)`（否则 CLI/CI 无法使用 subagent）；`--record` 时建会话文件并开启回合后 drain（§4.9）；不传 `--record` 时行为与现状一致（不落盘、launch/finish 行因无父文件而跳过）。
 - 依赖方向：`clf_core`（Manager/接口）不依赖 `clf_tools`；`CLFSubagentChild` 在 `clf_tools`；装配在 `main`。
 - `registerBuiltinTools(CLFAgentLoop&, CLFSubagentManager* = nullptr)`（默认 nullptr，既有测试零改动）。
 - CMake：`clf_core` += `CLFCore/CLFSubagentManager.cpp`；`clf_tools` += `CLFTools/CLFSubagentTool.cpp`、`CLFTools/CLFSubagentChild.cpp`；test += 三个新套件。
@@ -650,6 +655,45 @@ main.cpp（装配层）
 
 - **线程数**：每子 agent = 1 计算 + 1 总线分发 + 1 writer + 1 `TurnTimerGuard` 50ms 定时器 = 4；调度器工具线程另计（单子 agent 峰值 ≤ 10，`CLFToolScheduler.cpp:243-254`）。上限 2 → 常态 +8，峰值 +20（R4 按此更新）。
 - `wakeCallback`：`setWakeCallback` 锁内替换，调用方锁内拷贝；Repl 析构/`run()` 退出前清空（先清后 join）。
+
+---
+
+### 4.9 无头模式（`--record` + 回合后 drain，测试与脚本化）
+
+非交互（`--prompt`）没有 TUI，但 subagent 的交付必须在**同一个进程**内完成，否则 CLI/CI 既用不了也测不了。
+
+**装配**
+
+- 非交互同样创建 `CLFSubagentManager` 并注册 `subagent` 工具（与交互模式一致）。
+- 新增 CLI 参数 `--record`（`CLFLaunchArgs::record`）：
+  - 开：`agent.beginTurnSession(prompt)` 建会话文件 → launch/finish 行可落库；
+  - 关：不建文件（保持现状），launch/finish 行因父文件为空而跳过，subagent 仍可运行、结果仍会继续对话。
+
+**回合后 drain（核心）**
+
+```cpp
+// main.cpp 非交互分支
+CLFTurnOutcome out = agent.runTurnEx({prompt, {}});
+printTurn(out);
+for (int round = 0; round < kMaxHeadlessRounds && manager.hasPendingWork(); ++round) {
+    manager.waitForIdle();                 // activeCount==0（子任务自身有超时/取消）
+    auto done = manager.takeCompletions();
+    if (done.empty()) break;
+    printNotices(done);                    // 可观测：名称/状态/耗时/tokens
+    CLFTurnOutcome o = agent.runTurnEx({ "", notices(done) });
+    printTurn(o);
+}
+```
+
+- `hasPendingWork()`：`activeCount() > 0 || hasCompletions()`（Manager 新增只读门面）。
+- `waitForIdle()`：条件变量等待；每 5s 打一行日志（防误以为卡死）。
+- `kMaxHeadlessRounds = 10`：防“子任务再派子任务”失控；超限 warn 后正常退出。
+- **语义**：无头等价于“自动唤醒恒开 + 无人工提交”；`/subagent off` 只影响交互模式。
+- **打印**：每回合 final text 逐段输出；通知行加 `[subagent]` 前缀，便于脚本/人工判读。
+- **限制**：无 `/subagent`、`/resume`、ESC；取消 = 进程退出（Ctrl+C）。这些只在交互模式覆盖（M 系列）。
+
+**为什么必须现在做**：L2 自动化测试（A01-A08）只能通过 `--prompt --record` 驱动；没有它，subagent 的
+触发/唤醒/落库只能靠人工点 TUI，回归成本不可接受。
 
 ---
 
@@ -682,9 +726,21 @@ main.cpp（装配层）
 
 ## 六、测试计划
 
-### 6.1 单元
+### 6.1 分层与执行入口
 
-**`qa_CLFSubagentManager`（H1-H12，fake child，不走网络）**
+| 层 | 内容 | 载体 | 何时执行 |
+|---|---|---|---|
+| **L1 单元/集成** | 回合终态、Manager、持久化、writer/replayer | `ctest`（3 个新套件 + 既有回归） | 每步 S0-S6 |
+| **L2 无头对话** | 触发/交付/边界，真实 API 全链路 | `testCLFCode/subagent_test/`（A01-A08） | 实施完成后、每次回归 |
+| **L3 交互人工** | 唤醒开关、命令、ESC/退出、resume、UI、插件 | 手工步骤（M01-M10） | 发布前 |
+
+- **测试报告（场景/脚本/断言/结果表）**：`.claude/plans/测试/测试-subagent-触发场景.md`
+- **执行器**：`testCLFCode/subagent_test/run_e2e.js` + `cases.js`；`node run_e2e.js --dry-run` 可先自检
+- **前置**：L2 依赖 §4.9 无头模式（`--prompt --record` + 回合后 drain）
+
+### 6.2 单元（L1）
+
+**`qa_CLFSubagentManager`（H1-H13，fake child，不走网络）**
 
 | # | 用例 |
 |---|---|
@@ -700,6 +756,7 @@ main.cpp（装配层）
 | H10 | `takeCompletions` 不 join（完成入队后线程可仍在收尾） |
 | H11 | 结果截断：>max 字符 → 头尾标记 |
 | H12 | `launch` 快速返回：factory 睡 300ms，launch 仍在 50ms 内返回 |
+| H13 | `hasPendingWork`/`waitForIdle`：无头 drain 的等待语义（无任务立即返回、有任务等到完成） |
 
 **`qa_CLFTurnOutcome`（E1-E9）**
 
@@ -731,25 +788,43 @@ main.cpp（装配层）
 
 **`qa_CLFSessionWriter` / `qa_CLFSessionReplayer` 回归**：W 系列补 notices 落库与 `TurnFailed`；Replayer 补 `HistoryUser.origin`。
 
-### 6.2 集成（手工/脚本）
+### 6.3 无头对话场景（L2，A01-A08）
 
-1. 真实 API 派 1 个子 agent 读 5 个文件总结 → 通知 + 自动唤醒 + 结论正确。
-2. 自动唤醒关：完成只显示通知；下次输入后模型引用结论；**不重复注入**。
-3. 并发 2 + 第 3 个被拒。
-4. `/subagent kill` 正在跑命令的子 agent → 1s 内停、进程树消失。
-5. 子 agent 运行中 `/clear`、`/resume`、`/exit` → 无残留线程/进程；`/resume` 不误报孤儿。
-6. 强杀进程后 resume → 孤儿提示；再次 resume 不重复。
-7. 父级 Analyze 模式派子 agent → 子 agent 写文件被拒。
-8. 子 agent 触发危险命令 → 自动拒绝。
-9. 流式父回合进行中完成 → 不交错；`onIdle` 后必唤醒。
-10. 插件 unload 时有子 agent → 被拒。
-11. 摘要开启 + 合成回合摘要期 ESC → 无 turn 行、通知下次重投。
-12. 同批 `[subagent, subagent, subagent, read]` → 第 3 个被拒时 read 的 `[skipped]` 行为与提示可理解（F7 观察）。
+> 详细对话脚本、预置配置、断言与失败含义见测试报告 §四；执行器见 `testCLFCode/subagent_test/`。
 
-### 6.3 实机验收（用户）
+| ID | 场景 | 关键断言 |
+|---|---|---|
+| A01 | 高压缩比审查：触发 + 不等待 + 自动唤醒 + 通知来源标记 | 首回合 `subagent` 恰 1 次；存在 `subagent-notice` 回合；仅 1 条 user 通知；不出现「你刚才说/按你说的」 |
+| A02 | 单文件事实查询：不该派 | `launch=0`；`read_file`≥1；回答含 README 首行原文 |
+| A03 | 子代理自主 + 输出契约 | 子工具≥1；不出现「请问/需要你」；四段契约 ≥3 |
+| A04 | Analyze 模式继承 | 子代理写工具结果含 `Blocked by security policy`；无越权成功 |
+| A05 | 并发上限（`max_active=1`） | 出现拒绝且父级仍回答；进程不崩溃 |
+| A06 | 双子任务汇总 | `launch=2`；两行原文都出现在最终回答 |
+| A07 | 深度 1 | `launch` 总数=1；子代理无 `subagent` 调用 |
+| A08 | 结果截断（`max_chars=200`） | 通知含「已截断」且长度受限 |
 
-- “派两个子代理，一个查 A，一个查 B，然后汇总” → 两个回执、两次通知、最终汇总。
-- 通知行不打断输入；`/subagent` 列表清晰；`/subagent off` 行为符合预期。
+### 6.4 交互人工（L3，M01-M10）
+
+> 步骤、观察点与证据要求见测试报告 §五。
+
+| ID | 场景 |
+|---|---|
+| M01 | 自动唤醒关：只通知不开回合；下次输入注入；不重复 |
+| M02 | `/subagent` 列表 / 开关 / kill |
+| M03 | ESC 不杀子 agent（D5） |
+| M04 | `/exit` 级联取消 + join，无残留进程 |
+| M05 | 强杀 → resume 孤儿提示；再 resume 不重复 |
+| M06 | 观感：输入不丢、todo 面板、busy Enter、通知行 |
+| M07 | 插件 unload quiesce |
+| M08 | 摘要期中断：不写 turn 行、通知重投 |
+| M09 | 父子同写一文件：观察（设计明示无保护） |
+| M10 | 流式交错：不打断、`onIdle` 后唤醒一次 |
+
+### 6.5 通过标准
+
+1. L2 A01-A08 全 PASS（SKIP 必须注明原因并补测等价场景）；L3 M01-M06 通过，M07-M10 允许已知边界但不得崩溃/丢数据。
+2. L1 `ctest` 全绿；无 P0/P1（崩溃、重复注入、结果丢失、越权写、线程未 join）。
+3. 回归触发条件与抖动处理见测试报告 §八。
 
 ---
 
@@ -762,8 +837,8 @@ main.cpp（装配层）
 
 **S1 Manager 骨架（fake child）**
 
-- `ICLFSubagentChild` + `CLFSubagentManager`（准入/线程/reap/完成队列/wake/取消 CAS）；`CLFSubagentNotice`/完成结构。
-- 验收：H1-H12。
+- `ICLFSubagentChild` + `CLFSubagentManager`（准入/线程/reap/完成队列/wake/取消 CAS/hasPendingWork/waitForIdle）；`CLFSubagentNotice`/完成结构。
+- 验收：H1-H13。
 
 **S2 真子 agent 装配**
 
@@ -773,31 +848,42 @@ main.cpp（装配层）
 **S3 通知注入与落库**
 
 - `CLFTurnInput.m_notices`；`CLFMessage.subtype/taskId`；`TurnStarted.m_notices`；writer notices 落库；Replayer origin；摘要/标题跳过。
-- 验收：E5 + P1/P2/P8 + W 系列回归。
+- 验收：E5 + P1/P2/P8 + W 系列回归 + A01/A06/A08（L2 首跑）。
 
 **S4 唤醒与 UI**
 
 - `pollWake`/`submitTurn`/InputHandler/`setOnIdle`/50ms 兜底/通知渲染/pending-inflight/busy 与 confirm 抑制/合成回合三处 UX 修正。
-- 验收：集成 1、2、9、11。
+- 验收：A01 + M01/M06/M10。
+
+**S4b 无头模式（测试与脚本化入口，§4.9）**
+
+- 非交互创建 manager + 注册工具；`--record`（`CLFLaunchArgs` + 参数解析 + `beginTurnSession`）；回合后 drain（`hasPendingWork`/`waitForIdle`/通知打印/`kMaxHeadlessRounds`）。
+- 验收：`--prompt --record` 跑通「派发→等待→通知→继续」；`testCLFCode/subagent_test/run_e2e.js --only A02` 能拿到会话文件。
 
 **S5 持久化对账**
 
 - launch/finish 行 + `scanSubagentRecords` + `reconcileSession` + `/resume` 接入。
-- 验收：P3-P7；集成 6、10。
+- 验收：P3-P7 + M05。
 
 **S6 命令与级联**
 
 - `/subagent` 四形态；`/clear` `/resume` `/exit` 级联；`cancelAllAndJoin`；plugin quiesce；`copyLines` 加锁。
-- 验收：集成 4、5、7、8、10。
+- 验收：M01-M04、M07。
 
 **S7 配置与文档**
 
 - 配置键 + `agent_settings.json` + README；CHANGELOG 未发布段。
 - 验收：ctest 全绿（46 + 3 套件）；冒烟。
 
-**S8 实机验收与归档**
+**S8 自动化测试执行与报告回填**
 
-- 用户按 §6.3 验收；设计归档、progress 更新、分析文档引用回写。
+- 执行 `testCLFCode/subagent_test/run_e2e.js`（A01-A08）；失败项定位到设计条款/缺陷；结果回填
+  `.claude/plans/测试/测试-subagent-触发场景.md` §七；先 `--repeat 2` 排除抖动。
+- 验收：A01-A08 全 PASS，或有明确 SKIP 理由 + 人工补测。
+
+**S9 交互验收与归档**
+
+- 用户按测试报告 §五（M01-M10）+ §6.4 验收；设计归档、progress 更新、分析文档引用回写。
 
 > S1 依赖共享异步任务底座（§十）；底座未落地前不开始 S1。S0 可立即开工。
 
@@ -829,9 +915,9 @@ main.cpp（装配层）
 
 ---
 
-## 九、6+6 缺口核销表
+## 九、缺口核销表（19 条）
 
-> 「6」= progress 2026-11-05 记录的原缺口；「+6」= 2026-12-11 设计前复核新增。
+> 「6」= progress 2026-11-05 记录的原缺口；「+6」= 2026-12-11 设计前复核新增；「+7」= 两轮审查 + 测试性补强。
 
 | # | 缺口（证据） | 本设计落点 | 状态 |
 |---|---|---|---|
@@ -853,6 +939,7 @@ main.cpp（装配层）
 | 16 | **（新增）线程回收 / 插件卸载生命周期** | `m_done`+reap；quiesce 加 activeCount（S1/S6） | ✅ |
 | 17 | **（新增）摘要期中断写错 turn 行** | `m_inputCommitted` + writer 跳过（S0） | ✅ |
 | 18 | **（新增）空 assistant 上下文/文件不一致** | `finishTurn` 空文本不 addMessage（S0） | ✅ |
+| 19 | **（新增）非交互/CI 无法驱动 subagent（无 wake 循环、无会话文件）** | `--record` + headless drain（S4b）+ L2 A01-A08 | ✅ |
 
 ---
 

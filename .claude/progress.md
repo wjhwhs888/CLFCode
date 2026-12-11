@@ -2,6 +2,17 @@
 
 ## 进行中
 
+### ▶ Subagent 触发测试设计（计划稿 + 可执行脚本）✅（2026-12-11，待实现后执行）
+- **测试报告**：`.claude/plans/测试/测试-subagent-触发场景.md`（计划稿 v1）——分层（L1 单元 / L2 无头对话 / L3 交互人工）、18 个场景、对话脚本、断言、通过标准、结果表（待回填）
+- **执行器**（`testCLFCode/subagent_test/`，零依赖 Node）：
+  - `run_e2e.js`：逐个 spawn `CLFCode.exe --prompt --record`，从主会话 jsonl / 子会话文件提取结构化证据，跑断言，输出 `results/*.json`；支持 `--only/--repeat/--dry-run`
+  - `cases.js`：A01-A08 对话脚本 + 断言（触发/不等待/唤醒/通知不冒充用户/不该派/契约/模式继承/并发/汇总/深度/截断）
+  - `README.md`：前置、用法、证据口径
+- **设计同步（v3）**：新增 §4.9 无头模式（非交互注册 manager + `--record` 落会话 + 回合后 drain，`kMaxHeadlessRounds`）；§六 重构为 L1/L2/L3 并链接测试报告；S4b/S8/S9；缺口表 19 条（新增“非交互/CI 无法驱动”）
+- **关键结论**：L2 自动化唯一入口 = `--prompt --record` + headless drain（D9，建议）；没有它，触发/唤醒/落库只能人工点 TUI
+- **待做**：S0-S6 实现后执行 A01-A08 + 回填报告 §七；M01-M10 交互人工；D9 待拍板
+- **待拍板**：D4 模型 / D5 ESC 级联 / D6 用量 / D7 子会话保留期 / **D9 无头模式**
+
 ### ▶ Subagent 设计 v2（机制定稿 + 两轮审查）✅（2026-12-11，S0 可开工，S1 待底座）
 - **产出**：`plans/设计/设计-subagent机制与实现.md`（v2，877 行，步骤级）；分析文档 2 处过时结论就地修正 + 顶部「口径变更」块；`plans/README.md` 索引与状态表补行
 - **设计定稿**：spawn 型子 agent（独立 context / HTTP client / 事件总线 / SessionWriter / 会话文件）；工具立即回执（child 装配在子线程，不阻塞派发线程）；结果以 `<task-notification>`（`subtype=subagent-notice` + `taskId`）注入父级；自动唤醒默认开（`/subagent off` 关，关闭时排队到下次输入）；`subagent_launch` / `subagent_finish` 写前记录做崩溃可见；resume 以 turn 行 `taskId` 去重
@@ -12,7 +23,7 @@
   - ④ 线程回收 `m_done` 判据 + 锁外 `reap()`；`takeCompletions` 不 join（避免 UI 冻结/互锁）
   - ⑤ `/resume`、`/exit` 改 `cancelAllAndJoin()`（先 join 再切/清文件）；插件 quiesce 加 `activeCount()>0`；`copyLines` 复用追加锁
   - ⑥ sticky 取消置位顺序 + `Interrupted.m_inputCommitted`（摘要期中断不写 turn 行）+ 空文本不产生空 assistant/空 user
-- **代码缺口核销**：原 6 条 + 设计前复核 6 条 + 审查新增 6 条 = 18 条，§九 逐条核销（17 ✅ / 1 待拍板 D6·D7）
+- **代码缺口核销**：原 6 条 + 设计前复核 6 条 + 审查/测试性新增 7 条 = 19 条，§九 逐条核销（18 ✅ / 1 待拍板 D6·D7）
 - **待拍板**：D4 子 agent 模型 / D5 ESC 是否级联杀子 agent / D6 用量是否并入父会话 / D7 子会话保留期（均附建议默认）；后台工具形态沿用旧待决
 - **待做**：共享异步任务底座（S1 前置）→ S0（可立即开工，独立收益：`runTurnEx` / `TurnFailed` / 取消入口 / 空 assistant 规则）→ S1-S8
 - **提交**：`7bc35cf`（设计 + 分析修订 + README）；本节进度随下一笔提交
