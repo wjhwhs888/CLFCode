@@ -2,6 +2,21 @@
 
 ## 进行中
 
+### ▶ Subagent 设计 v2（机制定稿 + 两轮审查）✅（2026-12-11，S0 可开工，S1 待底座）
+- **产出**：`plans/设计/设计-subagent机制与实现.md`（v2，877 行，步骤级）；分析文档 2 处过时结论就地修正 + 顶部「口径变更」块；`plans/README.md` 索引与状态表补行
+- **设计定稿**：spawn 型子 agent（独立 context / HTTP client / 事件总线 / SessionWriter / 会话文件）；工具立即回执（child 装配在子线程，不阻塞派发线程）；结果以 `<task-notification>`（`subtype=subagent-notice` + `taskId`）注入父级；自动唤醒默认开（`/subagent off` 关，关闭时排队到下次输入）；`subagent_launch` / `subagent_finish` 写前记录做崩溃可见；resume 以 turn 行 `taskId` 去重
+- **两轮独立审查（对照源码）共 25 条必须项（A1-A25）全部落进 v2**。关键修根：
+  - ① 唤醒闭包改值捕获 + `wakePending` latch + `CLFAsyncSubmit::setOnIdle` + 既有 50ms 定时器兜底（busy 不再吞唤醒）
+  - ② Error 回合新增终态事件 `TurnFailed`；writer `TurnStarted` 无条件清 `m_toolEvents`（现状 Error 回合整轮不落库，且残留工具事件污染下一轮文件）
+  - ③ 删除 `subagent_delivered` 第三种行——交付事实收敛到 turn 行（通知带 taskId），消除“delivered 写了 turn 行没写”的丢结果窗口与续写后重复注入
+  - ④ 线程回收 `m_done` 判据 + 锁外 `reap()`；`takeCompletions` 不 join（避免 UI 冻结/互锁）
+  - ⑤ `/resume`、`/exit` 改 `cancelAllAndJoin()`（先 join 再切/清文件）；插件 quiesce 加 `activeCount()>0`；`copyLines` 复用追加锁
+  - ⑥ sticky 取消置位顺序 + `Interrupted.m_inputCommitted`（摘要期中断不写 turn 行）+ 空文本不产生空 assistant/空 user
+- **代码缺口核销**：原 6 条 + 设计前复核 6 条 + 审查新增 6 条 = 18 条，§九 逐条核销（17 ✅ / 1 待拍板 D6·D7）
+- **待拍板**：D4 子 agent 模型 / D5 ESC 是否级联杀子 agent / D6 用量是否并入父会话 / D7 子会话保留期（均附建议默认）；后台工具形态沿用旧待决
+- **待做**：共享异步任务底座（S1 前置）→ S0（可立即开工，独立收益：`runTurnEx` / `TurnFailed` / 取消入口 / 空 assistant 规则）→ S1-S8
+- **提交**：本批（设计 + 分析修订 + README + 进度）
+
 ### ▶ 文档同步：架构文档与 src/README 对齐 v0.10.1 ✅（2026-12-11）
 - **触发**：盘点发现两处陈旧——`doc/architecture_design.md` 头部仍标"v0.8.0 之后"，且模块表缺 `clf_types` 整节、`CLFToolScheduler`、`CLFSessionWriter/Replayer`、`CLFEventBus`、`CLFPlugins`；`src/README.md` 只列 3 个模块（实际 7 库 + 4 插件 DLL + 主程序）
 - **architecture_design.md**：头部版本锚点改 `e317a04`（v0.10.1）；概述补事件总线解耦与 11 工具口径；§3 重写——新增 `clf_types` 节（协议/总线/平台层/进程运行器/编码/文本/定时器）、`CLFPlugins` 4 域表、`clf_tui` 组件表，core 按"编排 / 上下文与协议 / 会话持久化 / 安全·配置·插件"四组重排（补 ToolExecutor、ToolScheduler、SessionWriter、SessionReplayer、MessageCodec、RetryPolicy 等）；§4 数据流改事件总线版；§5 补"事件总线唯一通道 / 工具并发 / 取消通道 / 会话落库"四条决策
@@ -10,7 +25,7 @@
 - **零生产逻辑改动**：仅文档 + 1 行注释；复跑 `ctest 46/46` 全绿（13.2s）+ `--version` 冒烟 v0.10.1
 - **提交**：设计 v2.1 `a9ac7e1` 单独一笔；本批文档同步紧随其后一笔（架构文档 + `src/README` + main.cpp 注释 + 本节进度）
 
-### ▶ Subagent：机制调研与排期（2026-11-05，实施顺序待用户拍板）
+### ▶ Subagent：机制调研与排期 ✅（2026-11-05，落地设计见 `设计/设计-subagent机制与实现.md` v2）
 - **排期【已定】**：多模态图片输入先行；subagent 后置。多模态设计下一步做详细分析（修正 + 补充 + 需拍板项一起讨论）
 - **调研（Claude Code CLI 实证）**：后台 subagent 完成会**自动唤醒**父级开新轮（idle）/ 折叠进在途请求（running）；结果以 user 角色 `<task-notification>` 合成消息到达（`origin.kind`）；前台模式阻塞到子 agent 结束；ESC 杀回合内在途子 agent，Ctrl+B 转后台，双击 Ctrl+C/ESC 杀全部
 - **分析文档需修订**：`分析/分析-subagent机制与实现要点.md` §3「终端 CLI 不做自动唤醒」不成立（Claude Code 就是自动唤醒）；§7「handler 绝对不能等」需限定为 CLFCode/dsh 调度器约束，非普适结论
