@@ -2,6 +2,14 @@
 
 ## 进行中
 
+### ▶ 文档同步：架构文档与 src/README 对齐 v0.10.1 ✅（2026-12-11）
+- **触发**：盘点发现两处陈旧——`doc/architecture_design.md` 头部仍标"v0.8.0 之后"，且模块表缺 `clf_types` 整节、`CLFToolScheduler`、`CLFSessionWriter/Replayer`、`CLFEventBus`、`CLFPlugins`；`src/README.md` 只列 3 个模块（实际 7 库 + 4 插件 DLL + 主程序）
+- **architecture_design.md**：头部版本锚点改 `e317a04`（v0.10.1）；概述补事件总线解耦与 11 工具口径；§3 重写——新增 `clf_types` 节（协议/总线/平台层/进程运行器/编码/文本/定时器）、`CLFPlugins` 4 域表、`clf_tui` 组件表，core 按"编排 / 上下文与协议 / 会话持久化 / 安全·配置·插件"四组重排（补 ToolExecutor、ToolScheduler、SessionWriter、SessionReplayer、MessageCodec、RetryPolicy 等）；§4 数据流改事件总线版；§5 补"事件总线唯一通道 / 工具并发 / 取消通道 / 会话落库"四条决策
+- **src/README.md**：重写为 7 库 target + 主程序 + test 的产物/职责表、实际依赖图（插件只依赖 `clf_plugin_api`）、插件约定、分层红线（core 不依赖 tools / 插件不引 core 头 / 事件枚举只追加）
+- **顺手**：`main.cpp` 非交互关流式的注释重复两行 → 删一行
+- **零生产逻辑改动**：仅文档 + 1 行注释；复跑 `ctest 46/46` 全绿（13.2s）+ `--version` 冒烟 v0.10.1
+- **提交**：设计 v2.1 `a9ac7e1` 单独一笔；本批文档同步紧随其后一笔（架构文档 + `src/README` + main.cpp 注释 + 本节进度）
+
 ### ▶ Subagent：机制调研与排期（2026-11-05，实施顺序待用户拍板）
 - **排期【已定】**：多模态图片输入先行；subagent 后置。多模态设计下一步做详细分析（修正 + 补充 + 需拍板项一起讨论）
 - **调研（Claude Code CLI 实证）**：后台 subagent 完成会**自动唤醒**父级开新轮（idle）/ 折叠进在途请求（running）；结果以 user 角色 `<task-notification>` 合成消息到达（`origin.kind`）；前台模式阻塞到子 agent 结束；ESC 杀回合内在途子 agent，Ctrl+B 转后台，双击 Ctrl+C/ESC 杀全部
@@ -31,6 +39,7 @@
   - **Claude Code**：粘贴/拖拽走 base64 inline；写路径不自动附加，由 `Read` 工具读图片；历史每轮重发，超限从最旧剥离重试；模型不支持时软失败（模型自行重试/总结，用户 flash/pro 实测）
   - **DeepSeek 协议**：Chat Completions user 消息 `image_url` 明确支持；tool 消息 schema 允许但官方文档矛盾，实测 200；dsh 官方序列化保守——tool 保持纯文本、图片作为紧随其后的 user 消息注入
 - **用户拍板【已定】**：① 第一批入口 = **工具读图为主**（自然语言指路 + 模型自己找 + read_file 读图）② 持久化 = 路径引用 ③ 历史 = 最近 3 轮，更早文字占位 ④ 路径边界 = 沿用 read_file 工作区校验 ⑤ 能力 = 配置表 + `flash` 兜底 + `/vision on/off` 会话开关 ⑥ **软着陆跳过**——模型不支持/超限/失败一律不报错、不中断，模型自行重试或总结 ⑦ 限制 = 单图 10MiB / 4 张 / 总量 20MiB
+- **设计 v2.1 ✅（2026-11-05 详细评审修正，用户确认四条）**：落点补全——① `CLFToolExecutor::run` 解析后**剥离 images 字段**（模型/落库只见 content 文本）② 能力门禁改为构造注入 `imageInputAllowed` 回调（executor 不依赖 AgentLoop；必须在 finalize 发事件之前）③ tool 图片改为**按连续 tool 段聚合**追加一条 user 图片消息（多工具同批防 400）④ event_log 行加 images 字段（resume 新文件路径只读 event_log，否则图片全丢）；测试补 P6-P8 / A5-A6 / C3 / R3
 - **设计 v2 ✅**：`设计/设计-多模态图片输入.md`（顶部 ⚠ 口径变更 v1→v2：宿主自动附加→工具读图；前端拦截报错→软着陆跳过）
   - 新模块 `CLFImageInput`（魔数/base64/历史裁剪/请求预算）；`CLFImageRef` + `CLFMessage.m_images` + `CLFToolResult.m_images`；read_file 插件图片分支返回 images 路径引用；宿主 executor 能力门禁；协议 = tool 纯文本 + 追加 user 图片消息；发送层 400 降级重试；事件 ToolFinished/HistoryToolTrace + writer/replayer + 适配器占位渲染；`/vision` 命令；三个配置键
 - **待用户确认**：① 协议采用「tool 文本 + 追加 user 图片消息」保守方案 ② 会话开关默认 false（需 /vision on）③ ✅ 测试图片已就位：`.claude/plans/测试/image/`（`dsh桌面端.png` 1.5MB / `http-415-连接异常.png` 35KB）
