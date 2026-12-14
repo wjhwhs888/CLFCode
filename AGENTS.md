@@ -58,7 +58,7 @@
 
 ## 补充约定（手写，init 不修改）
 
--
+- 推送只推 Gitee：`git push origin master`；GitHub 由 Gitee 镜像自动同步，不单独推 `github`。
 
 ## 维护本文件（给 agent）
 
