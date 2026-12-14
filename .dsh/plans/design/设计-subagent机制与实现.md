@@ -1,7 +1,9 @@
+状态：draft
+
 # 设计-subagent 机制与实现（第一批：spawn 型异步子代理）
 
 - **状态**：设计稿 **v3**（2026-12-11 两轮独立审查后修订；补无头模式与 L2/L3 测试；审查记录见 §〇）
-- **测试报告**：`.claude/plans/测试/测试-subagent-触发场景.md`（A01-A08 自动化 + M01-M10 人工）
+- **测试报告**：`.dsh/plans/test/测试-subagent-触发场景.md`（A01-A08 自动化 + M01-M10 人工）
 - **上游分析**：`分析/分析-subagent机制与实现要点.md`（807 行，2026-11-05；机制权威）
 - **代码基线**：`0e4eebf`（v0.10.1 文档同步提交，工作区干净，ctest 46/46）
 - **前置依赖**：共享异步任务底座（后台 shell 批，用户已定顺序「底座 → 后台 shell → subagent」）
@@ -759,7 +761,7 @@ for (int round = 0; round < kMaxHeadlessRounds && manager.hasPendingWork(); ++ro
 | **L2 无头对话** | 触发/交付/边界，真实 API 全链路 | `testCLFCode/subagent_test/`（A01-A08） | 实施完成后、每次回归 |
 | **L3 交互人工** | 唤醒开关、命令、ESC/退出、resume、UI、插件 | 手工步骤（M01-M10） | 发布前 |
 
-- **测试报告（场景/脚本/断言/结果表）**：`.claude/plans/测试/测试-subagent-触发场景.md`
+- **测试报告（场景/脚本/断言/结果表）**：`.dsh/plans/test/测试-subagent-触发场景.md`
 - **执行器**：`testCLFCode/subagent_test/run_e2e.js` + `cases.js`；`node run_e2e.js --dry-run` 可先自检
 - **前置**：L2 依赖 §4.9 无头模式（`--prompt --record` + 回合后 drain）
 
@@ -906,7 +908,7 @@ for (int round = 0; round < kMaxHeadlessRounds && manager.hasPendingWork(); ++ro
 **S8 自动化测试执行与报告回填**
 
 - 执行 `testCLFCode/subagent_test/run_e2e.js`（A01-A08）；失败项定位到设计条款/缺陷；结果回填
-  `.claude/plans/测试/测试-subagent-触发场景.md` §七；先 `--repeat 2` 排除抖动。
+  `.dsh/plans/test/测试-subagent-触发场景.md` §七；先 `--repeat 2` 排除抖动。
 - 验收：A01-A08 全 PASS，或有明确 SKIP 理由 + 人工补测。
 
 **S9 交互验收与归档**

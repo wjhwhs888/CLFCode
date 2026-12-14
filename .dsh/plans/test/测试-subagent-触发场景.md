@@ -1,7 +1,9 @@
+状态：draft
+
 # 测试-subagent 触发场景（计划稿，待实施后执行）
 
 - **状态**：**计划稿 v1.1（2026-12-11）**——L0 模型预演已执行（§3.1）；A/M 场景待实现后执行，结果表待回填
-- **被测设计**：`.claude/plans/设计/设计-subagent机制与实现.md`（v2，S0-S8）
+- **被测设计**：`.dsh/plans/design/设计-subagent机制与实现.md`（v3，S0-S9）
 - **执行器**：`E:\wjh_work\Project\ProjectClion\testCLFCode\subagent_test\`
   - `run_e2e.js`（无头对话执行器）
   - `cases.js`（A01-A08 对话脚本 + 断言）

@@ -1,3 +1,5 @@
+状态：draft
+
 # Subagent 学习笔记
 
 > 来源：基于 dsh 项目源码核对 + CLFCode（C++ 终端 Agent）设计实践 + 真实使用现场复盘

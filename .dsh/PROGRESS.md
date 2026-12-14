@@ -24,7 +24,7 @@
 
 ## 已完成
 
-1. 工程入库：`AGENTS.md` + `.dsh/`（进度、plans 规范、5 份活跃计划副本）提交并推送（2026-12-14）。
+1. 工程入库：`AGENTS.md` + `.dsh/`（进度、plans 规范、5 份活跃计划副本）提交并推送；副本补 `状态：draft`、索引与交叉引用（2026-12-14）。
 2. 多模态设计 v2.2：源码复核 12 项修正 + 真实 API 步骤 0 竖切 T1-T4 全 200（2026-12-11）。
 3. subagent 设计 v3：两轮审查 25 条必须项 + A26 无头模式全部落设计 + L0 触发预演（sys 2/2 触发）（2026-12-11）。
 4. 文档同步：`doc/architecture_design.md`、`src/README.md` 对齐 v0.10.1（2026-12-11）。
@@ -55,12 +55,12 @@
 
 | 主题 | 分析 | 设计 | 测试 | 状态 |
 |---|---|---|---|---|
-| 多模态图片输入 | `.claude/plans/分析/分析-多模态图片输入机制调研.md` | `.claude/plans/设计/设计-多模态图片输入.md`（v2.2） | 设计 §六（未单列） | 设计定稿，待批准 |
-| subagent | `.claude/plans/分析/分析-subagent机制与实现要点.md` | `.claude/plans/设计/设计-subagent机制与实现.md`（v3） | `.claude/plans/测试/测试-subagent-触发场景.md`（计划稿） | 设计定稿，S0 可开工，S1 待底座 |
+| 多模态图片输入 | `.dsh/plans/analysis/分析-多模态图片输入机制调研.md` | `.dsh/plans/design/设计-多模态图片输入.md`（v2.2） | 设计 §六（未单列） | 设计定稿，待批准 |
+| subagent | `.dsh/plans/analysis/分析-subagent机制与实现要点.md` | `.dsh/plans/design/设计-subagent机制与实现.md`（v3） | `.dsh/plans/test/测试-subagent-触发场景.md`（计划稿） | 设计定稿，S0 可开工，S1 待底座 |
 | 事件化重构 | `.claude/plans/分析/分析-Agent后端服务化与多UI架构.md` | `.claude/plans/设计/归档/归档-事件化重构.md` | 各分册 + qa | v0.10.0 已完成 |
 | 插件化阶段 2 | 见设计与进度原档 | `.claude/plans/设计/归档/归档-阶段2-自身插件化设计方案.md` | qa 插件套件 | v0.8.0 已完成 |
 
 ## 同步说明
 
 - 本文件是接手摘要，不替代 `.claude/progress.md`；进度事实冲突时以原记录与设计文档为准，规则冲突时以 `AGENTS.md` 为准。
-- 本批 5 份活跃文档已按原样复制到 `.dsh/plans/`（analysis/design/test），原文保留在 `.claude/plans/`；历史归档仍留原处。
+- 本批 5 份活跃文档已复制到 `.dsh/plans/`（analysis/design/test），补 `状态：draft` 并修正交叉引用；原文保留在 `.claude/plans/`，历史归档仍留原处。
