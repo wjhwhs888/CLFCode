@@ -1,8 +1,8 @@
-状态：draft
+状态：已批准
 
 # 设计-subagent 机制与实现（第一批：spawn 型异步子代理）
 
-- **状态**：设计稿 **v3**（2026-12-11 两轮独立审查后修订；补无头模式与 L2/L3 测试；审查记录见 §〇）
+- **状态**：设计稿 **v3**（2026-12-11 两轮独立审查后修订；补无头模式与 L2/L3 测试；审查记录见 §〇）；**已批准 2026-12-14**
 - **测试报告**：`.dsh/plans/test/测试-subagent-触发场景.md`（A01-A08 自动化 + M01-M10 人工）
 - **上游分析**：`分析/分析-subagent机制与实现要点.md`（807 行，2026-11-05；机制权威）
 - **代码基线**：`0e4eebf`（v0.10.1 文档同步提交，工作区干净，ctest 46/46）
@@ -114,15 +114,15 @@
 |---|---|---|---|
 | D1 | 自动唤醒默认开、命令可关 | **【已定】**（用户 2026-11-05） | 默认 `true`；`/subagent off` 临时关闭；关闭后结果排队到下次输入 |
 | D2 | 先底座后 subagent | **【已定】**（用户 2026-11-05） | 本批以底座已落地为前提；见 §十 |
-| D3 | 工具形态 | **【建议】** | `subagent` 独立工具（非把参数塞进命令工具） |
-| D4 | 子 agent 模型 | **【待决】** | 建议 M1 同父模型；配置键 `subagent_model` 留空=同父（不实现切换） |
-| D5 | ESC 是否级联杀子 agent | **【待决】** | 建议**不杀**（后台语义）；`/subagent kill`、`/clear`、`/resume`、`/exit` 才级联 |
-| D6 | 子 agent 用量是否并入父会话 | **【待决】** | 建议不并入父 `m_totalTokensUsed`（避免污染 turnTokens/摘要阈值），只在 `/subagent` 与日志显示 |
-| D7 | 子会话保留期 | **【待决】** | 建议随主会话：主文件被 `cleanupOld` 删除时连带删除 `subagents/<stem>/`（M2） |
-| D8 | 确认策略 | **【建议】** | 子 agent 的 confirm 回调恒为「拒绝 + 日志」；不升级给父级 UI（避免跨线程发 ConfirmRequested） |
-| D9 | 无头模式与 `--record` | **【建议·测试前置】** | 非交互注册 subagent 工具 + `--record` 落会话 + 回合后 drain（§4.9）；否则 L2 自动化无法执行 |
+| D3 | 工具形态 | **【已决】**（2026-12-14） | `subagent` 独立工具（非把参数塞进命令工具） |
+| D4 | 子 agent 模型 | **【已决】**（2026-12-14） | 同父模型；配置键 `subagent_model` 留空=同父（不实现切换） |
+| D5 | ESC 是否级联杀子 agent | **【已决】**（2026-12-14） | **不杀**（后台语义）；`/subagent kill`、`/clear`、`/resume`、`/exit` 才级联 |
+| D6 | 子 agent 用量是否并入父会话 | **【已决】**（2026-12-14） | 不并入父 `m_totalTokensUsed`（避免污染 turnTokens/摘要阈值），只在 `/subagent` 与日志显示 |
+| D7 | 子会话保留期 | **【已决】**（2026-12-14） | 随主会话：主文件被 `cleanupOld` 删除时连带删除 `subagents/<stem>/`（M2） |
+| D8 | 确认策略 | **【已决】**（2026-12-14） | 子 agent 的 confirm 回调恒为「拒绝 + 日志」；不升级给父级 UI（避免跨线程发 ConfirmRequested） |
+| D9 | 无头模式与 `--record` | **【已决】**（2026-12-14） | 非交互注册 subagent 工具 + `--record` 落会话 + 回合后 drain（§4.9）；L2 自动化前置 |
 
-> 若 D4-D7 无异议按建议实施；有异议在实施前回写本表。
+> D3-D9 已于 2026-12-14 按建议批准；有异议在实施前回写本表。
 
 ---
 
@@ -919,7 +919,7 @@ for (int round = 0; round < kMaxHeadlessRounds && manager.hasPendingWork(); ++ro
 
 ---
 
-## 八、风险与待决
+## 八、风险与决策
 
 ### 8.1 风险
 
@@ -936,13 +936,16 @@ for (int round = 0; round < kMaxHeadlessRounds && manager.hasPendingWork(); ++ro
 | R9 | `/subagent kill` 在父回合 busy 时不可达 | 用户无法中途取消 | 文档写明；M2 可加 Ctrl+B 类快捷键 |
 | R10 | 触发依赖系统提示词；自定义模板缺「子代理」段则很少主动派 | 功能“有但不用” | 默认模板含该段；配置升级合并时保留；A01 回归守住 |
 
-### 8.2 待决（需用户拍板）
+### 8.2 已决（2026-12-14）
 
-- D4 子 agent 模型（同父 / 配置指定 / 便宜模型）
-- D5 ESC 是否级联杀子 agent（建议不杀）
-- D6 子 agent 用量是否并入父会话统计（建议不并入）
-- D7 子会话保留期与清理时机（建议随主会话）
-- （沿用）后台工具形态：参数式 vs 独立工具——与本设计无关，但影响底座批次
+- D3 工具形态：`subagent` 独立工具。
+- D4 子 agent 模型：同父模型；`subagent_model` 留空=同父（不实现切换）。
+- D5 ESC：不级联杀子 agent；`/subagent kill`、`/clear`、`/resume`、`/exit` 才级联。
+- D6 用量：不并入父会话统计；只在 `/subagent` 与日志显示。
+- D7 保留期：随主会话清理，`cleanupOld` 连带删除 `subagents/<stem>/`。
+- D8 确认策略：恒「拒绝 + 日志」，不升级父级 UI。
+- D9 无头模式：非交互注册 + `--record` 落会话 + 回合后 drain。
+- （另案）后台工具形态：参数式 vs 独立工具——于底座批次前定，不影响本设计。
 
 ---
 
@@ -963,7 +966,7 @@ for (int round = 0; round < kMaxHeadlessRounds && manager.hasPendingWork(); ++ro
 | 9 | confirm 空回调 fail-open + 模式取配置初值（`:569/603`、`:56`） | 显式拒绝 + `setSecurityMode(父当前)`（S2） | ✅ |
 | 10 | 子会话污染 /resume（`CLFSessionManager.cpp:361` flat 扫描） | `history/subagents/` 子目录（S2） | ✅ |
 | 11 | 自动唤醒无落点、合成消息无来源标记（`CLFRepl.cpp:405` 同步 runTurn、`CLFAsyncSubmit.cpp:12-27` 无线程完成回调、`CLFTypes.hpp:54-60` 无来源字段） | wake latch/onIdle + `m_subtype/m_taskId`（S3/S4） | ✅ |
-| 12 | 生命周期/用量/成本口径未定 | 取消矩阵 + D6/D7 | ⏳ 待拍板 |
+| 12 | 生命周期/用量/成本口径未定 | 取消矩阵 + D6/D7 | ✅ 已决（2026-12-14） |
 | 13 | **（新增）错误回合无终态 → 整轮不落库 + writer 状态泄漏** | `TurnFailed` + TurnStarted 清状态（S0） | ✅ |
 | 14 | **（新增）busy 吞唤醒无兜底** | `wakePending` + `setOnIdle` + 50ms 兜底（S4） | ✅ |
 | 15 | **（新增）通知缺 taskId/父文件 → resume 重复注入** | `CLFSubagentNotice` + turn 行 taskId 去重（S3/S5） | ✅ |
