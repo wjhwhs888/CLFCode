@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "CLFComputerUse/CLFCuaClient.hpp"
 #include "CLFComputerUse/CLFCuaProtocol.hpp"
 
 using namespace boost::ut;
@@ -183,6 +184,75 @@ suite qa_CLFCuaProtocol = [] {
         expect(cancelGraceMs() == 2000);
         expect(kHelloTimeoutMs == 3000);
         expect(kScreenshotTimeoutMs == 5000);
+    };
+
+    "PT-05 每 id 至多一终态：未知 id/重复终态/超时 tombstone 迟到只吸收不交付"_test = [] {
+        CLFCuaPendingTable table;
+        const auto a = table.allocateId();
+        expect(table.openOrdinary(a));
+        expect(table.terminalResponse(a) == CLFCuaDelivery::Delivered);
+        expect(table.terminalResponse(a) == CLFCuaDelivery::DuplicateActiveTerminal);
+        expect(table.terminalResponse(424242) == CLFCuaDelivery::UnknownId);
+        expect(table.lateAbsorbedCount() == 0u);
+
+        const auto b = table.allocateId();
+        expect(table.openOrdinary(b));
+        expect(table.markTimedOut(b));
+        expect(table.terminalResponse(b) == CLFCuaDelivery::TombstoneAbsorbed);
+        expect(table.lateAbsorbedCount() == 1u);
+        // tombstone 状态无调用方可交付：重复迟到仍只累计吸收，不转成 Delivered/不唤醒成功。
+        expect(table.terminalResponse(b) == CLFCuaDelivery::TombstoneAbsorbed);
+        expect(table.lateAbsorbedCount() == 2u);
+        expect(table.isActive(b) == false);
+        expect(table.isTombstone(b));
+    };
+
+    "PT-08 最大响应 256KiB 恰界/越界；UTF-8 文本往返；安全错误结构不回显正文"_test = [] {
+        auto encode = [](std::size_t dataLen, std::vector<std::uint8_t>& out, std::string& err) {
+            return encodeResponseOk(7, nlohmann::json{{"data", std::string(dataLen, 'a')}}, out, err);
+        };
+        std::size_t low = 0;
+        std::size_t high = kMaxResponseBytes;
+        std::vector<std::uint8_t> out;
+        std::string err;
+        while (low < high) {
+            const std::size_t mid = low + (high - low + 1) / 2;
+            if (encode(mid, out, err)) low = mid;
+            else high = mid - 1;
+        }
+        expect(low > 0u && low < kMaxResponseBytes);
+        expect(encode(low, out, err));
+        expect(out.size() == 4u + kMaxResponseBytes);
+        const auto maxDecoded = decodeFrame(asString(out));
+        expect(maxDecoded.m_status == CLFDecodeStatus::Ok);
+        expect(maxDecoded.m_frame.m_id == 7u);
+        expect(maxDecoded.m_frame.m_result["data"].get<std::string>().size() == low);
+        expect(!encode(low + 1, out, err));
+        expect(err.find("limit") != std::string::npos);
+        expect(out.empty());
+
+        const std::string text = "中文标题 – 记事本 🙂";
+        expect(encodeResponseOk(42, nlohmann::json{{"title", text}}, out, err));
+        const auto textDecoded = decodeFrame(asString(out));
+        expect(textDecoded.m_status == CLFDecodeStatus::Ok);
+        expect(textDecoded.m_frame.m_id == 42u);
+        expect(textDecoded.m_frame.m_result["title"] == text);
+
+        // 错误只带稳定码/安全摘要/进度；调用方正文绝不作为错误 message 回显。
+        CLFCuaError safe;
+        safe.m_code = "CUA_INPUT_UNSUPPORTED";
+        safe.m_message = "text rejected (length=12)";
+        safe.m_dispatched = false;
+        safe.m_uncertain = false;
+        expect(encodeResponseError(43, safe, out, err));
+        const auto errorDecoded = decodeFrame(asString(out));
+        expect(errorDecoded.m_status == CLFDecodeStatus::Ok);
+        expect(errorDecoded.m_frame.m_id == 43u);
+        expect(!errorDecoded.m_frame.m_ok);
+        expect(errorDecoded.m_frame.m_error.m_code == "CUA_INPUT_UNSUPPORTED");
+        expect(errorDecoded.m_frame.m_error.m_message == safe.m_message);
+        expect(errorDecoded.m_frame.m_error.m_message.find("sup3r-s3cret") == std::string::npos);
+        expect(!errorDecoded.m_frame.m_error.m_sentUtf16Units.has_value());
     };
 };
 
