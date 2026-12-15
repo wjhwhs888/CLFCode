@@ -177,6 +177,8 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown)
         if (!shot.ok()) return sendError(id, safeStatus(shot.m_status).c_str());
         const auto name = p["file_name"].get<std::string>();
         const std::wstring leaf(name.begin(), name.end());
+        if (!CLFCuaTempStorage::isSafeLeafName(leaf))
+            return sendError(id, "CUA_INVALID_PARAMS", "unsafe file_name");
         std::wstring path;
         if (tempDir.empty() || !CLFCuaTempStorage::writeNewFile(tempDir, leaf, shot.m_png, path))
             return sendError(id, "CUA_CAPTURE_FAILED", "temp write");

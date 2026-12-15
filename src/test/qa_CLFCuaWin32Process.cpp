@@ -150,6 +150,8 @@ suite qa_CLFCuaWin32Process = [] {
                 expect(r.m_result["size"].get<std::size_t>() <= 4u * 1024u * 1024u);
                 expect(r.m_result["source_width"].get<int>() > 0 && r.m_result["width"].get<int>() > 0);
             }
+            expect(proc.request(CLFCuaMethod::Screenshot, nlohmann::json{{"window_id", id}, {"file_name", "../escape.png"}}, r, err));
+            expect(!r.m_ok && r.m_error.m_code == "CUA_INVALID_PARAMS");
             expect(proc.shutdown(err));
             if (!path.empty()) { std::error_code ec; expect(!std::filesystem::exists(std::filesystem::path(path), ec)); }
         }
@@ -427,6 +429,7 @@ suite qa_CLFCuaWin32Process = [] {
             expect(!r.m_ok);
             expect(r.m_error.m_code == "CUA_TIMEOUT");
             expect(r.m_error.m_dispatched && r.m_error.m_uncertain);
+            expect(r.m_error.m_message.empty());
             expect(r.m_error.m_sentUtf16Units.has_value() && *r.m_error.m_sentUtf16Units == 1);
             expect(g_partialChars.load() >= 1);
             proc.setReadTimeoutMs(0);
@@ -459,6 +462,7 @@ suite qa_CLFCuaWin32Process = [] {
             expect(proc.request(CLFCuaMethod::Click, nlohmann::json{{"window_id", id}, {"button", "left"}, {"count", 1}, {"x", 7}, {"y", 9}}, r, err));
             expect(!r.m_ok && r.m_error.m_code == "CUA_TIMEOUT");
             expect(r.m_error.m_dispatched && r.m_error.m_uncertain);
+            expect(r.m_error.m_message.empty());
             expect(!r.m_error.m_sentUtf16Units.has_value());
             proc.setReadTimeoutMs(0);
             expect(proc.shutdown(err));
