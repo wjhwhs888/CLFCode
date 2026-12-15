@@ -6,6 +6,9 @@
 #endif
 #include <windows.h>
 #include <cstring>
+#include <atomic>
+#include <future>
+#include <thread>
 #include <string>
 #include <vector>
 #include <filesystem>
@@ -42,6 +45,11 @@ CLFDecodeResult recvResp(HANDLE out) {
     if (!readExact(out, b.data() + 4, len)) return {};
     return decodeFrame(std::string_view(b.data(), b.size()));
 }
+HANDLE g_busyEntered = nullptr;
+LRESULT CALLBACK busyCharWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_CHAR) { SetEvent(g_busyEntered); Sleep(80); return 0; }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
 }
 suite qa_CLFCuaHelperProcess = [] {
     "真实helper经匿名管道：hello符合协议/list_windows/shutdown exit0/PID临时目录清理"_test = [] {
@@ -71,6 +79,36 @@ suite qa_CLFCuaHelperProcess = [] {
         std::string verr;
         expect(validateHelloResult(hello.m_frame.m_result, verr));
         expect(hello.m_frame.m_result["helperVersion"] == "cua-helper-0.1-c-low");
+        g_busyEntered = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        const auto cls = L"CLFCuaRawBusyProbe_" + std::to_wstring(GetCurrentProcessId());
+        std::promise<std::pair<HWND, DWORD>> ready;
+        std::thread pump([&]() {
+            HINSTANCE inst = GetModuleHandleW(nullptr);
+            WNDCLASSW wc{}; wc.lpfnWndProc = busyCharWndProc; wc.hInstance = inst; wc.lpszClassName = cls.c_str();
+            RegisterClassW(&wc);
+            HWND h = CreateWindowExW(0, cls.c_str(), L"raw busy target", WS_OVERLAPPEDWINDOW,
+                                     60, 60, 260, 160, nullptr, nullptr, inst, nullptr);
+            ShowWindow(h, SW_SHOWNOACTIVATE); UpdateWindow(h);
+            ready.set_value({h, GetCurrentThreadId()});
+            MSG msg{}; while (GetMessageW(&msg, nullptr, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+            UnregisterClassW(cls.c_str(), inst);
+        });
+        const auto [target, tid] = ready.get_future().get();
+        expect(target != nullptr && g_busyEntered);
+        wchar_t idbuf[32]{}; std::swprintf(idbuf, 32, L"0x%llX", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(target)));
+        std::string wid; for (wchar_t c : std::wstring(idbuf)) wid.push_back(static_cast<char>(c));
+        expect(sendReq(inW, 10, CLFCuaMethod::TypeText, nlohmann::json{{"window_id", wid}, {"text", "ABCDEFGHIJ"}}));
+        expect(WaitForSingleObject(g_busyEntered, 2000) == WAIT_OBJECT_0);
+        expect(sendReq(inW, 11, CLFCuaMethod::ListWindows, nlohmann::json::object()));
+        const auto busy = recvResp(outR);
+        expect(busy.m_status == CLFDecodeStatus::Ok && busy.m_frame.m_id == 11u);
+        expect(!busy.m_frame.m_ok && busy.m_frame.m_error.m_code == "CUA_BUSY");
+        const auto typed = recvResp(outR);
+        expect(typed.m_status == CLFDecodeStatus::Ok && typed.m_frame.m_id == 10u && typed.m_frame.m_ok);
+        if (typed.m_status == CLFDecodeStatus::Ok && typed.m_frame.m_ok)
+            expect(typed.m_frame.m_result.value("sent_utf16_units", -1) == 10);
+        PostThreadMessageW(tid, WM_QUIT, 0, 0); pump.join();
+        CloseHandle(g_busyEntered); g_busyEntered = nullptr;
         expect(sendReq(inW, 2, CLFCuaMethod::ListWindows, nlohmann::json::object()));
         const auto wins = recvResp(outR);
         expect(wins.m_status == CLFDecodeStatus::Ok && wins.m_frame.m_ok);
