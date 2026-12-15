@@ -2,6 +2,8 @@
 
 #include <boost/ut.hpp>
 #include <filesystem>
+#include <future>
+#include <thread>
 #include <string>
 #include "CLFComputerUse/CLFCuaWin32Process.hpp"
 using namespace boost::ut;
@@ -70,6 +72,52 @@ suite qa_CLFCuaWin32Process = [] {
         }
         proc.terminate();   // 幂等
         expect(!proc.running());
+    };
+    "真实父Client经helper截图：目标窗口独立线程泵消息；PNG落盘元数据有效，shutdown后文件消失"_test = [] {
+        const auto cls = L"CLFCuaPumpShotProbe_" + std::to_wstring(GetCurrentProcessId());
+        HINSTANCE inst = GetModuleHandleW(nullptr);
+        WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = inst;
+        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1); wc.lpszClassName = cls.c_str();
+        RegisterClassW(&wc);
+        std::promise<HWND> ready; std::atomic<DWORD> tid{0};
+        std::thread pump([&]() {
+            tid = GetCurrentThreadId();
+            HWND h = CreateWindowExW(0, cls.c_str(), L"pumped shot target", WS_OVERLAPPEDWINDOW,
+                                     60, 60, 340, 220, nullptr, nullptr, inst, nullptr);
+            ShowWindow(h, SW_SHOWNOACTIVATE); UpdateWindow(h); ready.set_value(h);
+            MSG msg{};
+            while (GetMessageW(&msg, nullptr, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+        });
+        HWND target = ready.get_future().get();
+        expect(target != nullptr);
+        Sleep(100);
+        wchar_t self[MAX_PATH]{}; GetModuleFileNameW(nullptr, self, MAX_PATH);
+        const std::wstring helper = (std::filesystem::path(self).parent_path() / L"CLFCuaHelper.exe").wstring();
+        CLFCuaWin32HelperProcess proc; std::string err;
+        expect(proc.start(helper, err));
+        std::string path;
+        if (target && proc.running()) {
+            CLFCuaFrame r;
+            expect(proc.request(CLFCuaMethod::Hello, nlohmann::json::object(), r, err) && r.m_ok);
+            wchar_t idbuf[32]{}; std::swprintf(idbuf, 32, L"0x%llX", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(target)));
+            std::string id; for (wchar_t c : std::wstring(idbuf)) id.push_back(static_cast<char>(c));
+            expect(proc.request(CLFCuaMethod::Screenshot, nlohmann::json{{"window_id", id}, {"file_name", "pumped-shot.png"}}, r, err));
+            expect(r.m_ok);
+            if (r.m_ok) {
+                expect(r.m_result["mime"] == "image/png");
+                path = r.m_result["path"].get<std::string>();
+                std::error_code ec;
+                expect(!path.empty() && std::filesystem::exists(std::filesystem::path(path), ec));
+                expect(std::filesystem::file_size(std::filesystem::path(path), ec) == r.m_result["size"].get<std::size_t>());
+                expect(r.m_result["size"].get<std::size_t>() <= 4u * 1024u * 1024u);
+                expect(r.m_result["source_width"].get<int>() > 0 && r.m_result["width"].get<int>() > 0);
+            }
+            expect(proc.shutdown(err));
+            if (!path.empty()) { std::error_code ec; expect(!std::filesystem::exists(std::filesystem::path(path), ec)); }
+        }
+        PostThreadMessageW(tid.load(), WM_QUIT, 0, 0);
+        pump.join();
+        UnregisterClassW(cls.c_str(), inst);
     };
 };
 int main() {}
