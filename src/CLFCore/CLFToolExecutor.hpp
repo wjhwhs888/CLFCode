@@ -147,6 +147,8 @@ public:
     bool isInterrupted() const { return m_interruptFlag && m_interruptFlag->load(); }
     // 工具查找（调度器分类用）；返回指针仅限调用方即时消费（不存）
     const CLFTool* findTool(const std::string& name) const;
+    // EX-08 隐私：computer_ 前缀工具的 ToolStarted/keyParam 绝不回退原文；只输出安全 action/token。
+    static std::string safeComputerUseKeyParam(const std::string& toolName, const std::string& arguments);
 
     // 兼容壳：串行调度（maxParallel=1——零行为变化承诺；第三批 AgentLoop
     // 切轨 CLFToolScheduler 后，此壳仅剩串行等价回归用途）

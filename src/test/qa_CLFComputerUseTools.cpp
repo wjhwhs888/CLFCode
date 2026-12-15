@@ -3,6 +3,7 @@
 #include <boost/ut.hpp>
 
 #include "CLFCore/CLFAgentLoop.hpp"
+#include "CLFCore/CLFToolExecutor.hpp"
 #include "CLFTools/CLFBuiltinTools.hpp"
 #include "CLFTools/CLFComputerUseTools.hpp"
 
@@ -186,6 +187,38 @@ suite qa_CLFComputerUseTools = [] {
         }
         expect(pluginToolDeclarationAllowed("xcomputer_click", 1, reason));
         expect(pluginToolDeclarationAllowed("computer", 1, reason));
+    };
+
+    "EX-08：computer_ 工具安全摘要只含 action/合法 token，绝不回退原文或回显 type_text 正文"_test = [] {
+        const std::string token = "012345abcdef:7";
+        const std::string secret = "TOPSECRET-秘密-Z9";
+        const auto text = json{{"window_id", token}, {"text", secret}}.dump();
+        const auto summary = CLF::CLFCore::CLFToolExecutor::safeComputerUseKeyParam("computer_type_text", text);
+        expect(summary == "type_text window=" + token);
+        expect(summary.find("TOPSECRET") == std::string::npos);
+        expect(summary.find("秘密") == std::string::npos);
+        expect(summary.find(secret) == std::string::npos);
+        // 坏 JSON / 非对象 / 缺 token：固定 action only，不把原文拼入。
+        expect(CLF::CLFCore::CLFToolExecutor::safeComputerUseKeyParam(
+                   "computer_press_key", "TOPSECRET not-json") == "press_key");
+        expect(CLF::CLFCore::CLFToolExecutor::safeComputerUseKeyParam(
+                   "computer_click", json::array({secret}).dump()) == "click");
+        expect(CLF::CLFCore::CLFToolExecutor::safeComputerUseKeyParam(
+                   "computer_scroll", json{{"x", 1}, {"y", 2}}.dump()) == "scroll");
+        // 恶意 window_id（换行/空格/正文）被丢弃，只剩 action。
+        const auto badToken = json{{"window_id", std::string("tok\nTOPSECRET 秘密")}, {"text", secret}}.dump();
+        const auto badSummary = CLF::CLFCore::CLFToolExecutor::safeComputerUseKeyParam("computer_type_text", badToken);
+        expect(badSummary == "type_text");
+        expect(badSummary.find("TOPSECRET") == std::string::npos);
+        // 非白名单 action 字符 / 过长 action / 非 computer_ 前缀也 fail-closed 到固定 action。
+        expect(CLF::CLFCore::CLFToolExecutor::safeComputerUseKeyParam(
+                   "computer_bad/action\nTOPSECRET", text) == "action window=" + token);
+        expect(CLF::CLFCore::CLFToolExecutor::safeComputerUseKeyParam("echo", text) == "action window=" + token);
+        // 保留合法大写/下划线/连字符 token 形态，超长 128 丢弃。
+        expect(CLF::CLFCore::CLFToolExecutor::safeComputerUseKeyParam(
+                   "computer_screenshot", json{{"window_id", "Abc_def-12"}}.dump()) == "screenshot window=Abc_def-12");
+        expect(CLF::CLFCore::CLFToolExecutor::safeComputerUseKeyParam(
+                   "computer_screenshot", json{{"window_id", std::string(129, 'a')}}.dump()) == "screenshot");
     };
 };
 

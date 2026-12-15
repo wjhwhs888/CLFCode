@@ -428,6 +428,32 @@ const CLFTool* CLFToolExecutor::findTool(const std::string& name) const {
     return it == m_tools.end() ? nullptr : &(*it);
 }
 
+std::string CLFToolExecutor::safeComputerUseKeyParam(const std::string& toolName,
+                                                      const std::string& arguments) {
+    std::string action = toolName.rfind("computer_", 0) == 0 ? toolName.substr(9) : std::string();
+    bool actionOk = !action.empty() && action.size() <= 32;
+    for (char c : action) {
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) { actionOk = false; break; }
+    }
+    if (!actionOk) action = "action";
+    std::string token;
+    try {
+        const auto json = nlohmann::json::parse(arguments);
+        if (json.is_object() && json.contains("window_id") && json["window_id"].is_string()) {
+            const std::string candidate = json["window_id"].get<std::string>();
+            bool tokenOk = !candidate.empty() && candidate.size() <= 128;
+            for (char c : candidate) {
+                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                      c == ':' || c == '-' || c == '_')) { tokenOk = false; break; }
+            }
+            if (tokenOk) token = candidate;
+        }
+    } catch (...) {
+        token.clear();
+    }
+    return token.empty() ? action : action + " window=" + token;
+}
+
 void CLFToolExecutor::beginBatch() {
     m_batchGuard = std::make_unique<BatchProgressGuard>(m_progressOutput);
     m_batchSearchCount = m_stats.searchCount;   // 会话累计为基底
@@ -500,7 +526,9 @@ CLFToolExecutor::PrepareOutcome CLFToolExecutor::prepare(
         return out;
     }
 
-    pc.keyParam = extractKeyParam(call.m_arguments);
+    pc.keyParam = call.m_name.rfind("computer_", 0) == 0
+                      ? safeComputerUseKeyParam(call.m_name, call.m_arguments)
+                      : extractKeyParam(call.m_arguments);
     std::string header = "● " + call.m_name;
     if (!pc.keyParam.empty()) {
         header += "(" + pc.keyParam + ")";
@@ -530,7 +558,8 @@ CLFToolExecutor::PrepareOutcome CLFToolExecutor::prepare(
     // 分册 4：ToolStarted 事件化发射（header 条件 core 算好——非渐进 ||
     // Write 显示 header，与现状 emitContent 条件逐字一致）
     emitToolStarted(call, pc.keyParam,
-                    !pc.useProgressive || tool.m_risk == CLFToolRisk::Write);
+                    !pc.useProgressive || tool.m_risk == CLFToolRisk::Write ||
+                        tool.m_risk == CLFToolRisk::ComputerUse);
 
     // 统计（B1：名字匹配 → 能力标签；口径 B1-4：read 桶含 list_directory。
     // prepare 串行闸门内执行——§3.4 天然串行安全；与现状"查找成功后计数"
