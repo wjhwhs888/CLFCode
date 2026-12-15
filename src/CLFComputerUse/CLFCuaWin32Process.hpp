@@ -31,6 +31,10 @@ public:
     CLFCuaWin32HelperProcess& operator=(const CLFCuaWin32HelperProcess&) = delete;
     bool start(const std::wstring& helperPath, std::string& error);
     bool request(CLFCuaMethod method, const nlohmann::json& params, CLFCuaFrame& response, std::string& error);
+    // 启动唯一握手：hello + validateHelloResult，默认 3s 墙钟上限；保存 helperVersion/sessionLocked。
+    bool handshake(std::string& error);
+    std::string helperVersion() const { return m_helperVersion; }
+    bool sessionLocked() const { return m_sessionLocked; }
     bool shutdown(std::string& error);
     void terminate();   // TerminateJobObject（或进程兜底）并等待/释放；幂等
     void setReadTimeoutMs(unsigned timeoutMs) { m_readTimeoutMs = timeoutMs; } // 0=阻塞；真实墙钟轮询，不是FakeClock
@@ -52,6 +56,8 @@ private:
     std::uint64_t m_lastId = 0;
     unsigned m_readTimeoutMs = 0;
     CLFCuaPendingTable m_pending;
+    std::string m_helperVersion;
+    bool m_sessionLocked = false;
 };
 } // namespace CLF::CLFCua
 #endif
