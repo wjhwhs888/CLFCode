@@ -8,6 +8,12 @@
 #include "CLFComputerUse/CLFCuaWin32Process.hpp"
 using namespace boost::ut;
 using namespace CLF::CLFCua;
+namespace {
+LRESULT CALLBACK slowCharProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_CHAR) { Sleep(80); return 0; }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+}
 suite qa_CLFCuaWin32Process = [] {
     "真实父侧 start→hello→list_windows→shutdown；仅list管道继承、同目录exe、正常退出"_test = [] {
         wchar_t self[MAX_PATH]{}; GetModuleFileNameW(nullptr, self, MAX_PATH);
@@ -196,6 +202,43 @@ suite qa_CLFCuaWin32Process = [] {
         }
         if (done) { SetEvent(done); hung.join(); CloseHandle(done); }
         UnregisterClassW(cls.c_str(), inst);
+    };
+    "真实迟到成功：目标慢80ms但helper自然成功，父20ms已超时；recovery只记ok不交付，ack already_settled，后续请求正常"_test = [] {
+        const auto cls = L"CLFCuaSlowSuccessProbe_" + std::to_wstring(GetCurrentProcessId());
+        HINSTANCE inst = GetModuleHandleW(nullptr);
+        WNDCLASSW wc{}; wc.lpfnWndProc = slowCharProc; wc.hInstance = inst; wc.lpszClassName = cls.c_str();
+        RegisterClassW(&wc);
+        std::promise<HWND> ready; std::atomic<DWORD> tid{0};
+        std::thread pump([&]() { tid = GetCurrentThreadId();
+            HWND h = CreateWindowExW(0, cls.c_str(), L"slow success target", WS_OVERLAPPEDWINDOW,
+                                     60, 60, 260, 160, nullptr, nullptr, inst, nullptr);
+            ShowWindow(h, SW_SHOWNOACTIVATE); UpdateWindow(h); ready.set_value(h);
+            MSG msg{}; while (GetMessageW(&msg, nullptr, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); } });
+        HWND target = ready.get_future().get();
+        wchar_t self[MAX_PATH]{}; GetModuleFileNameW(nullptr, self, MAX_PATH);
+        const std::wstring helper = (std::filesystem::path(self).parent_path() / L"CLFCuaHelper.exe").wstring();
+        CLFCuaWin32HelperProcess proc; std::string err;
+        expect(target != nullptr && proc.start(helper, err));
+        if (target && proc.running()) {
+            CLFCuaFrame r;
+            expect(proc.request(CLFCuaMethod::Hello, nlohmann::json::object(), r, err) && r.m_ok);
+            proc.setReadTimeoutMs(20);
+            wchar_t idbuf[32]{}; std::swprintf(idbuf, 32, L"0x%llX", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(target)));
+            std::string id; for (wchar_t c : std::wstring(idbuf)) id.push_back(static_cast<char>(c));
+            expect(!proc.request(CLFCuaMethod::TypeText, nlohmann::json{{"window_id", id}, {"text", "x"}}, r, err));
+            expect(err == "timeout");
+            const auto targetId = proc.lastId();
+            CLFCuaLateRecovery late;
+            expect(proc.cancelAfterTimeout(targetId, late, err, 2000));
+            expect(late.m_targetTerminalReceived && late.m_targetOk && late.m_targetErrorCode.empty());
+            expect(late.m_cancelAckReceived && !late.m_cancelAccepted && late.m_cancelReason == "already_settled");
+            // 不把 late.m_targetOk 当调用成功；迟到只记录。后续新普通请求仍正常。
+            proc.setReadTimeoutMs(0);
+            expect(proc.request(CLFCuaMethod::ListWindows, nlohmann::json::object(), r, err) && r.m_ok);
+            expect(r.m_id == targetId + 2u);
+            expect(proc.shutdown(err));
+        }
+        PostThreadMessageW(tid.load(), WM_QUIT, 0, 0); pump.join(); UnregisterClassW(cls.c_str(), inst);
     };
 };
 int main() {}
