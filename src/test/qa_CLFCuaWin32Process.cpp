@@ -819,6 +819,7 @@ suite qa_CLFCuaWin32Process = [] {
                     // 慢速type_text仍在途时排队第二普通请求；本request读循环按id分派其BUSY响应。
                     std::string busyErr;
                     expect(proc.sendQueuedRequest(CLFCuaMethod::ListWindows, nlohmann::json::object(), busyErr));
+                    expect(proc.sendQueuedRequest(CLFCuaMethod::ListWindows, nlohmann::json::object(), busyErr));
                 }, &ack));
             expect(ack.m_ok && ack.m_result["accepted"].get<bool>() && ack.m_result["reason"] == "cancel_requested");
             expect(!r.m_ok && r.m_error.m_code == "CUA_CANCELLED");
@@ -829,6 +830,10 @@ suite qa_CLFCuaWin32Process = [] {
             CLFCuaFrame busy;
             expect(proc.takeQueuedResponse(busy));
             expect(!busy.m_ok && busy.m_error.m_code == "CUA_BUSY");
+            CLFCuaFrame busy2;
+            expect(proc.takeQueuedResponse(busy2));
+            expect(!busy2.m_ok && busy2.m_error.m_code == "CUA_BUSY");
+            expect(busy2.m_id == busy.m_id + 1u);
             proc.setReadTimeoutMs(0);
             // 取消后的下一轮：worker已被join、旗标已清；同一helper/窗口可继续正常输入。
             expect(proc.request(CLFCuaMethod::TypeText, nlohmann::json{{"window_id", id}, {"text", "OK"}}, r, err));
