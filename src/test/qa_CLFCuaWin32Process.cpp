@@ -18,7 +18,7 @@ LRESULT CALLBACK typingProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_CHAR) { std::lock_guard<std::mutex> lock(g_typedMutex); g_typed.push_back(static_cast<wchar_t>(wp)); return 0; }
     if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK ||
         msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP || msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP ||
-        msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_MOUSEWHEEL) {
+        msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL) {
         std::lock_guard<std::mutex> lock(g_typedMutex); g_typedRecords.push_back({msg, wp, lp}); return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
@@ -446,6 +446,24 @@ suite qa_CLFCuaWin32Process = [] {
                     expect(g_typedRecords[2].msg == WM_KEYDOWN && g_typedRecords[2].wp == VK_DELETE);
                     expect(g_typedRecords[3].msg == WM_KEYUP && g_typedRecords[3].wp == VK_DELETE);
                     expect(g_typedRecords[4].msg == WM_MOUSEWHEEL && HIWORD(g_typedRecords[4].wp) == 240);
+                }
+            }
+            { std::lock_guard<std::mutex> lock(g_typedMutex); g_typedRecords.clear(); }
+            // HT-07 水平滚动：x正(看左)→WM_MOUSEHWHEEL zDelta=-120*x，lParam为屏幕坐标。
+            POINT horizontalPoint{7, 9};
+            expect(ClientToScreen(target, &horizontalPoint) != 0);
+            expect(proc.request(CLFCuaMethod::Scroll,
+                                nlohmann::json{{"window_id", id}, {"delta_x", 1}, {"delta_y", 0},
+                                               {"screen_x", static_cast<int>(horizontalPoint.x)},
+                                               {"screen_y", static_cast<int>(horizontalPoint.y)}}, r, err));
+            expect(r.m_ok && r.m_result["processed"].get<int>() == 1);
+            {
+                std::lock_guard<std::mutex> lock(g_typedMutex);
+                expect(g_typedRecords.size() == 1u);
+                if (g_typedRecords.size() == 1u) {
+                    expect(g_typedRecords[0].msg == WM_MOUSEHWHEEL);
+                    expect(static_cast<short>(HIWORD(g_typedRecords[0].wp)) == -120);
+                    expect(g_typedRecords[0].lp == MAKELPARAM(horizontalPoint.x, horizontalPoint.y));
                 }
             }
             { std::lock_guard<std::mutex> lock(g_typedMutex); g_typedRecords.clear(); }
