@@ -45,6 +45,7 @@ clf_add_test(qa_CLFCuaInputPlan     clf_cua_helper_core)
 if(WIN32)
     clf_add_test(qa_CLFCuaWin32Input clf_cua_helper_win32)
     clf_add_test(qa_CLFCuaWin32Capture clf_cua_helper_win32)
+    clf_add_test(qa_CLFCuaTempStorage clf_cua_helper_win32)
 endif()
 
 # —— clf_capabilities ——

@@ -72,8 +72,9 @@ if(WIN32)
     add_library(clf_cua_helper_win32 STATIC
         CLFCuaHelper/CLFCuaWin32Input.cpp
         CLFCuaHelper/CLFCuaWin32Capture.cpp
+        CLFCuaHelper/CLFCuaTempStorage.cpp
     )
-    target_link_libraries(clf_cua_helper_win32 PUBLIC clf_cua_helper_core user32 gdiplus)
+    target_link_libraries(clf_cua_helper_win32 PUBLIC clf_cua_helper_core user32 gdiplus bcrypt)
     target_include_directories(clf_cua_helper_win32 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 endif()
 
