@@ -5,6 +5,7 @@
 #include <string>
 
 #include "CLFCuaHelper/CLFCuaWin32Windows.hpp"
+#include <dwmapi.h>
 
 using namespace boost::ut;
 using namespace CLF::CLFCua;
@@ -253,6 +254,36 @@ suite qa_CLFCuaWin32Windows = [] {
         }
         expect(ownCount > 0u && ownCount <= kMaxListedWindows);
         for (HWND h : created) DestroyWindow(h);
+        UnregisterClassW(cls.c_str(), inst);
+    };
+
+    "HT-02 真实 DWM cloaked 顶层窗口被 listTopLevelWindows 过滤（不误列也不误拒正常窗）"_test = [] {
+        HINSTANCE inst = GetModuleHandleW(nullptr);
+        const auto cls = L"CLFCuaWinCloakProbe_" + std::to_wstring(GetCurrentProcessId());
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = inst;
+        wc.lpszClassName = cls.c_str();
+        RegisterClassW(&wc);
+        HWND h = CreateWindowExW(0, cls.c_str(), L"CLFCuaCloakedVisibleWindow", WS_OVERLAPPEDWINDOW,
+                                 50, 50, 260, 140, nullptr, nullptr, inst, nullptr);
+        expect(h != nullptr);
+        if (h) {
+            ShowWindow(h, SW_SHOWNOACTIVATE);
+            UpdateWindow(h);
+            int cloak = 1;
+            expect(DwmSetWindowAttribute(h, DWMWA_CLOAK, &cloak, sizeof(cloak)) == S_OK);
+            int cloaked = 0;
+            expect(SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))));
+            expect(cloaked != 0);
+            Sleep(60);
+            const auto list = listTopLevelWindows();
+            const bool listed = std::any_of(list.begin(), list.end(), [&](const CLFCuaWindowInfo& w) {
+                return w.m_hwnd == reinterpret_cast<std::uintptr_t>(h);
+            });
+            expect(!listed);
+            DestroyWindow(h);
+        }
         UnregisterClassW(cls.c_str(), inst);
     };
 };

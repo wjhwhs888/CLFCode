@@ -10,6 +10,7 @@
 
 #include "CLFCuaHelper/CLFCuaWin32Capture.hpp"
 #include "CLFCuaHelper/CLFCuaHelperCore.hpp"
+#include <dwmapi.h>
 #include <gdiplus.h>
 
 using namespace boost::ut;
@@ -17,6 +18,7 @@ using namespace CLF::CLFCua;
 
 namespace {
 constexpr COLORREF kProbeColor = RGB(12, 34, 56);
+COLORREF g_paintColor = kProbeColor;
 std::vector<std::uint32_t> g_noisePixels;
 int g_noiseWidth = 0;
 int g_noiseHeight = 0;
@@ -28,7 +30,7 @@ LRESULT CALLBACK paintWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         HDC dc = BeginPaint(hwnd, &ps);
         RECT rc{};
         GetClientRect(hwnd, &rc);
-        HBRUSH brush = CreateSolidBrush(kProbeColor);
+        HBRUSH brush = CreateSolidBrush(g_paintColor);
         FillRect(dc, &rc, brush);
         DeleteObject(brush);
         EndPaint(hwnd, &ps);
@@ -285,6 +287,66 @@ suite qa_CLFCuaWin32Capture = [] {
         if (stream) stream->Release();
         GlobalFree(global);
         Gdiplus::GdiplusShutdown(token);
+    };
+
+    "HT-03：合法纯黑客户区照常采集为有效 PNG（不做全零/低熵像素启发式拒绝）"_test = [] {
+        g_paintColor = RGB(0, 0, 0);
+        PaintWindow black(180, 110);
+        expect(black.m_hwnd != nullptr);
+        if (black.m_hwnd) {
+            RECT rc{};
+            GetClientRect(black.m_hwnd, &rc);
+            const int cw = rc.right - rc.left;
+            const int ch = rc.bottom - rc.top;
+            const auto shot = captureClientPngBounded(black.m_hwnd);
+            expect(shot.ok());
+            if (shot.ok()) {
+                expect(shot.m_png.size() > 32u);
+                expect(shot.m_width == cw && shot.m_height == ch);
+                static const unsigned char sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+                expect(std::equal(sig, sig + 8, shot.m_png.begin()));
+                Gdiplus::GdiplusStartupInput input;
+                ULONG_PTR token = 0;
+                expect(Gdiplus::GdiplusStartup(&token, &input, nullptr) == Gdiplus::Ok);
+                IStream* stream = nullptr;
+                const HGLOBAL global = GlobalAlloc(GMEM_MOVEABLE, shot.m_png.size());
+                void* dst = GlobalLock(global);
+                std::memcpy(dst, shot.m_png.data(), shot.m_png.size());
+                GlobalUnlock(global);
+                expect(SUCCEEDED(CreateStreamOnHGlobal(global, FALSE, &stream)));
+                {
+                    Gdiplus::Bitmap decoded(stream, FALSE);
+                    expect(decoded.GetLastStatus() == Gdiplus::Ok);
+                    expect(static_cast<int>(decoded.GetWidth()) == cw);
+                    expect(static_cast<int>(decoded.GetHeight()) == ch);
+                    Gdiplus::Color color;
+                    expect(decoded.GetPixel(cw / 2, ch / 2, &color) == Gdiplus::Ok);
+                    expect(color.GetA() == 255);
+                    expect(color.GetR() == 0 && color.GetG() == 0 && color.GetB() == 0);
+                }
+                if (stream) stream->Release();
+                GlobalFree(global);
+                Gdiplus::GdiplusShutdown(token);
+            }
+        }
+        g_paintColor = kProbeColor;
+    };
+
+    "HT-03：真实 DWM cloaked 窗口→captureClientPng/Bounded 均 Cloaked 失败且不返假图"_test = [] {
+        PaintWindow window(200, 120);
+        expect(window.m_hwnd != nullptr);
+        if (!window.m_hwnd) return;
+        int cloak = 1;
+        expect(DwmSetWindowAttribute(window.m_hwnd, DWMWA_CLOAK, &cloak, sizeof(cloak)) == S_OK);
+        int cloaked = 0;
+        expect(SUCCEEDED(DwmGetWindowAttribute(window.m_hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))));
+        expect(cloaked != 0);
+        const auto raw = captureClientPng(window.m_hwnd);
+        expect(!raw.ok() && raw.m_status == CLFCuaCaptureStatus::Cloaked);
+        expect(raw.m_png.empty());
+        const auto bounded = captureClientPngBounded(window.m_hwnd);
+        expect(!bounded.ok() && bounded.m_status == CLFCuaCaptureStatus::Cloaked);
+        expect(bounded.m_png.empty());
     };
 };
 
