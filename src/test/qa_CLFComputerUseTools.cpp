@@ -220,6 +220,32 @@ suite qa_CLFComputerUseTools = [] {
         expect(CLF::CLFCore::CLFToolExecutor::safeComputerUseKeyParam(
                    "computer_screenshot", json{{"window_id", std::string(129, 'a')}}.dump()) == "screenshot");
     };
+
+    "EX-07：CUA结果信封分类：captured/dispatched_unverified成功语义；error/cancelled/partial/uncertain非成功；未知fail-closed"_test = [] {
+        using View = CLF::CLFCore::CLFToolExecutor::CuaResultView;
+        const auto classify = [](const json& j) {
+            return CLF::CLFCore::CLFToolExecutor::classifyComputerUseResult(j.dump());
+        };
+        const auto captured = classify(json{{"cua", true}, {"status", "captured"}});
+        expect(captured.semanticOk && !captured.needsReverify && captured.status == "captured");
+        const auto dispatched = classify(json{{"cua", true}, {"status", "dispatched_unverified"}});
+        expect(dispatched.semanticOk && dispatched.needsReverify && dispatched.status == "dispatched_unverified");
+        const auto error = classify(json{{"cua", true}, {"status", "error"}, {"error_code", "CUA_WINDOW_INVALID"}});
+        expect(!error.semanticOk && !error.needsReverify && error.errorCode == "CUA_WINDOW_INVALID");
+        const auto cancelled = classify(json{{"cua", true}, {"status", "cancelled"}, {"error_code", "CUA_CANCELLED"}});
+        expect(!cancelled.semanticOk && !cancelled.needsReverify && cancelled.errorCode == "CUA_CANCELLED");
+        const auto partial = classify(json{{"cua", true}, {"status", "partial"}, {"error_code", "CUA_TIMEOUT"}});
+        expect(!partial.semanticOk && partial.needsReverify && partial.errorCode == "CUA_TIMEOUT");
+        const auto uncertain = classify(json{{"cua", true}, {"status", "uncertain"}, {"error_code", "CUA_HELPER_CRASHED"}});
+        expect(!uncertain.semanticOk && uncertain.needsReverify && uncertain.errorCode == "CUA_HELPER_CRASHED");
+        const auto unknown = classify(json{{"cua", true}, {"status", "future_status"}});
+        expect(!unknown.semanticOk && unknown.errorCode == "CUA_UNKNOWN_STATUS");
+        const auto listEnvelope = classify(json{{"cua", true}, {"windows", json::array()}});
+        expect(listEnvelope.semanticOk && listEnvelope.status.empty());
+        const auto plain = classify(json{{"success", true}, {"content", "hi"}});
+        expect(plain.semanticOk && plain.status.empty());
+        expect(CLF::CLFCore::CLFToolExecutor::classifyComputerUseResult("not-json").semanticOk);
+    };
 };
 
 int main() {}

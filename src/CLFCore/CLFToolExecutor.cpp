@@ -484,6 +484,37 @@ std::string CLFToolExecutor::safeComputerUseKeyParam(const std::string& toolName
     return token.empty() ? action : action + " window=" + token;
 }
 
+CLFToolExecutor::CuaResultView CLFToolExecutor::classifyComputerUseResult(const std::string& resultJson) {
+    CuaResultView view;
+    try {
+        const auto json = nlohmann::json::parse(resultJson);
+        if (!json.is_object() || !json.value("cua", false)) return view;
+        if (!json.contains("status") || !json["status"].is_string()) return view;
+        view.status = json["status"].get<std::string>();
+        view.errorCode = json.value("error_code", std::string());
+        if (view.status == "captured" || view.status == "ok") {
+            view.semanticOk = true;
+        } else if (view.status == "dispatched_unverified") {
+            view.semanticOk = true;
+            view.needsReverify = true;
+        } else if (view.status == "partial" || view.status == "uncertain") {
+            view.semanticOk = false;
+            view.needsReverify = true;
+            if (view.errorCode.empty()) view.errorCode = view.status;
+        } else if (view.status == "error" || view.status == "cancelled") {
+            view.semanticOk = false;
+            if (view.errorCode.empty()) view.errorCode = view.status;
+        } else {
+            // 未知 CUA 状态 fail-closed，不当作成功。
+            view.semanticOk = false;
+            if (view.errorCode.empty()) view.errorCode = "CUA_UNKNOWN_STATUS";
+        }
+    } catch (...) {
+        return view;
+    }
+    return view;
+}
+
 void CLFToolExecutor::beginBatch() {
     m_batchGuard = std::make_unique<BatchProgressGuard>(m_progressOutput);
     m_batchSearchCount = m_stats.searchCount;   // 会话累计为基底
@@ -843,6 +874,19 @@ CLFToolExecutor::RunOutcome CLFToolExecutor::run(
         out.resultText = rd.text;
         out.resultLines = rd.lines;
         out.resultChars = rd.chars;
+        if (pc.isCuaTool) {
+            const auto cuaView = classifyComputerUseResult(out.result.m_content);
+            if (!cuaView.status.empty()) {
+                out.ok = cuaView.semanticOk;
+                if (cuaView.semanticOk) {
+                    out.resultText = cuaView.needsReverify
+                        ? "dispatched_unverified（已派发，待重新截图确认）"
+                        : cuaView.status;
+                } else {
+                    out.resultText = cuaView.errorCode;
+                }
+            }
+        }
     }
     return out;
 }
@@ -877,7 +921,21 @@ CLFToolExecutor::FinalizeOutcome CLFToolExecutor::finalize(
         // displayResult；空 = 不显示（渐进读工具成功仅进度条））。
         // F10: 失败（!toolOk）也必须进永久内容——读工具失败的可见性
         std::string displayResult;
-        if (!pc.useProgressive || pc.isWriteTool || !toolOk) {
+        const auto cuaView = pc.isCuaTool ? classifyComputerUseResult(out.result.m_content)
+                                          : CLFToolExecutor::CuaResultView{};
+        if (pc.isCuaTool && !cuaView.status.empty()) {
+            const std::string tail = "(" + pc.keyParam + ")";
+            if (cuaView.status == "captured") {
+                displayResult = "  ✓ " + call.m_name + tail + " — captured（已捕获，等待模型实际收到图）\n";
+            } else if (cuaView.semanticOk && cuaView.needsReverify) {
+                displayResult = "  ⚠ " + call.m_name + tail +
+                                " — dispatched_unverified（已派发，待重新截图确认）\n";
+            } else if (!cuaView.semanticOk) {
+                displayResult = "  ✗ " + call.m_name + tail + " — " + cuaView.errorCode + "\n";
+            } else {
+                displayResult = "  ✓ " + call.m_name + tail + " — " + cuaView.status + "\n";
+            }
+        } else if (!pc.useProgressive || pc.isWriteTool || !toolOk) {
             // 渐进模式下仅写类工具/失败走永久内容；读类工具成功仅 showProgress
             if (pc.isWriteTool && pc.previewHasDiffLines) {
                 if (pc.previewAdded + pc.previewRemoved > 0 && !pc.previewDiffTruncated) {

@@ -155,6 +155,15 @@ public:
     const CLFTool* findTool(const std::string& name) const;
     // EX-08 隐私：computer_ 前缀工具的 ToolStarted/keyParam 绝不回退原文；只输出安全 action/token。
     static std::string safeComputerUseKeyParam(const std::string& toolName, const std::string& arguments);
+    // EX-07：CUA 结果信封语义分类（error/partial/uncertain/cancelled 非成功；
+    // dispatched_unverified 属可继续但必须提示待重新截图核实）。
+    struct CuaResultView {
+        bool semanticOk = true;
+        bool needsReverify = false;
+        std::string status;
+        std::string errorCode;
+    };
+    static CuaResultView classifyComputerUseResult(const std::string& resultJson);
 
     // 兼容壳：串行调度（maxParallel=1——零行为变化承诺；第三批 AgentLoop
     // 切轨 CLFToolScheduler 后，此壳仅剩串行等价回归用途）

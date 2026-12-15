@@ -1459,6 +1459,7 @@ suite qa_CLFComputerUseManager = [] {
         expect(pcShot.isCuaTool && pcShot.keyParam == "screenshot window=" + token);
         auto shotRun = executor.run(shotCall, pcShot);
         expect(!shotRun.exceptionCaught && shotRun.ok);
+        expect(shotRun.resultText == "captured");
         expect(shotRun.result.m_images.size() == 1u);
         if (shotRun.result.m_images.size() == 1u) {
             const auto& ref = shotRun.result.m_images[0];
@@ -1487,6 +1488,7 @@ suite qa_CLFComputerUseManager = [] {
         expect(pcClick.isCuaTool && pcClick.keyParam == "click window=" + token);
         auto clickRun = executor.run(clickCall, pcClick);
         expect(!clickRun.exceptionCaught && clickRun.ok);
+        expect(clickRun.resultText.find("dispatched_unverified") != std::string::npos);
         const auto clickJson = nlohmann::json::parse(clickRun.result.m_content);
         expect(clickJson.value("status", "") == "dispatched_unverified");
         expect(clickJson.value("dispatched", false) == true && clickJson.value("uncertain", true) == false);
