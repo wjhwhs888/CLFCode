@@ -243,7 +243,7 @@ CLFComputerUseToolResult mapInputFailure(const std::string& action, const std::s
         status = dispatchedTrue ? "partial" : "uncertain";
     } else if (code == "CUA_CANCELLED") {
         status = "cancelled";
-    } else if (reply.m_faulted || !reply.m_fromHelper || code == "CUA_HELPER_CRASHED" ||
+    } else if (reply.m_faulted || code == "CUA_HELPER_CRASHED" ||
                code == "CUA_PROTOCOL_ERROR") {
         status = "uncertain";
     } else {

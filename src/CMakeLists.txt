@@ -133,6 +133,7 @@ endif()
 add_library(clf_core STATIC
     CLFCore/CLFAgentLoop.cpp
     CLFCore/CLFArgParser.cpp
+    CLFCore/CLFComputerUseClientBackend.cpp
     CLFCore/CLFComputerUseManager.cpp
     CLFCore/CLFConfigLoader.cpp
     CLFCore/CLFContext.cpp
@@ -163,6 +164,9 @@ add_library(clf_core STATIC
     CLFCore/CLFToolScheduler.cpp
 )
 target_link_libraries(clf_core PUBLIC clf_types clf_network clf_capabilities clf_plugin_api clf_cua)
+if(WIN32)
+    target_link_libraries(clf_core PUBLIC user32)
+endif()
 if(MINGW)
     # ${CLF_OPENSSL_LIBS}：clf_core 成员（SummaryCache/Summarizer/AgentLoop）
     # 经 httplib 直接引用 OpenSSL 符号——仅 MinGW 收窄（GNU ld 单遍解析静态库

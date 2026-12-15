@@ -5,6 +5,15 @@
 #include <boost/ut.hpp>
 
 #include "CLFCore/CLFComputerUseManager.hpp"
+#include "CLFCore/CLFComputerUseClientBackend.hpp"
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <filesystem>
+#endif
 
 #include <atomic>
 #include <array>
@@ -194,12 +203,12 @@ nlohmann::json screenshotResult(const std::string& path, int width = 800, int he
 }
 
 CLFImageDeliveryManifest cuaManifest(std::uint64_t generation, std::uint64_t captureSeq,
-                                     const std::string& path) {
+                                     const std::string& path, std::uintmax_t sizeBytes = 1234) {
     CLFImageDeliveryManifest manifest;
     CLFImageDeliveryManifestItem item;
     item.m_ref.m_path = path;
     item.m_ref.m_mimeType = "image/png";
-    item.m_ref.m_sizeBytes = 1234;
+    item.m_ref.m_sizeBytes = sizeBytes;
     item.m_ref.m_source = "tool:computer_screenshot";
     item.m_ref.m_cuaCaptureTag = CLFCuaCaptureTag{generation, captureSeq};
     item.m_toolCallId = "call-1";
@@ -265,6 +274,89 @@ ArmedFixture armWindow(ManagerFixture& m, std::uint64_t responseId = 7,
     expect(m->observation().m_state == CLFComputerUseObservationState::Armed);
     return armed;
 }
+
+#ifdef _WIN32
+std::mutex g_realMu;
+std::wstring g_realText;
+int g_realMouseDowns = 0;
+int g_realKeyDowns = 0;
+int g_realWheels = 0;
+int g_realLastWheelDelta = 0;
+
+LRESULT CALLBACK managerRealWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_CHAR) {
+        std::lock_guard<std::mutex> lk(g_realMu);
+        g_realText.push_back(static_cast<wchar_t>(wp));
+        return 0;
+    }
+    if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN) {
+        std::lock_guard<std::mutex> lk(g_realMu);
+        ++g_realMouseDowns;
+        return 0;
+    }
+    if (msg == WM_LBUTTONUP || msg == WM_RBUTTONUP || msg == WM_MBUTTONUP) return 0;
+    if (msg == WM_KEYDOWN) {
+        std::lock_guard<std::mutex> lk(g_realMu);
+        ++g_realKeyDowns;
+        return 0;
+    }
+    if (msg == WM_MOUSEWHEEL) {
+        std::lock_guard<std::mutex> lk(g_realMu);
+        ++g_realWheels;
+        g_realLastWheelDelta = static_cast<short>(HIWORD(wp));
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+struct RealManagerWindow {
+    HINSTANCE m_instance = GetModuleHandleW(nullptr);
+    std::wstring m_class;
+    std::wstring m_title;
+    std::thread m_thread;
+    HWND m_hwnd = nullptr;
+    std::atomic<DWORD> m_threadId{0};
+
+    RealManagerWindow() {
+        const std::wstring suffix = std::to_wstring(GetCurrentProcessId());
+        m_class = L"CLFManagerRealWindow_" + suffix;
+        m_title = L"CLFManagerRealTarget_" + suffix;
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = managerRealWndProc;
+        wc.hInstance = m_instance;
+        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+        wc.lpszClassName = m_class.c_str();
+        RegisterClassW(&wc);
+        std::promise<HWND> ready;
+        m_thread = std::thread([this, &ready] {
+            m_threadId = GetCurrentThreadId();
+            HWND h = CreateWindowExW(0, m_class.c_str(), m_title.c_str(), WS_OVERLAPPEDWINDOW,
+                                     60, 60, 420, 260, nullptr, nullptr, m_instance, nullptr);
+            if (h) {
+                ShowWindow(h, SW_SHOWNOACTIVATE);
+                UpdateWindow(h);
+            }
+            ready.set_value(h);
+            MSG msg{};
+            while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        });
+        m_hwnd = ready.get_future().get();
+    }
+    ~RealManagerWindow() {
+        if (m_thread.joinable()) {
+            const DWORD tid = m_threadId.load();
+            if (tid != 0) PostThreadMessageW(tid, WM_QUIT, 0, 0);
+            m_thread.join();
+        }
+        UnregisterClassW(m_class.c_str(), m_instance);
+    }
+    RealManagerWindow(const RealManagerWindow&) = delete;
+    RealManagerWindow& operator=(const RealManagerWindow&) = delete;
+};
+#endif
 } // namespace
 
 suite qa_CLFComputerUseManager = [] {
@@ -1310,6 +1402,146 @@ suite qa_CLFComputerUseManager = [] {
             expect(m->state() == CLFComputerUseState::Ready);
         }
     };
+
+#ifdef _WIN32
+    "真实集成（_WIN32）：Manager+真实CLFCuaClientBackend+真实helper：list→截图→manifest Armed→click/type/press/scroll→off清理"_test = [] {
+        {
+            std::lock_guard<std::mutex> lk(g_realMu);
+            g_realText.clear();
+            g_realMouseDowns = g_realKeyDowns = g_realWheels = g_realLastWheelDelta = 0;
+        }
+        RealManagerWindow window;
+        expect(window.m_hwnd != nullptr);
+        if (!window.m_hwnd) return;
+        std::string titleNarrow;
+        for (wchar_t c : window.m_title) titleNarrow.push_back(static_cast<char>(c));
+        auto backend = std::make_shared<CLFComputerUseClientBackend>();
+        CLFComputerUseManager manager(backend);
+        manager.setMasterEnabled(true);
+        manager.setModelVisionCapable(true);
+        manager.setVisionEnabled(true);
+        manager.setHelperPresent(true);
+        expect(manager.on().m_ok);
+        expect(eventually([&] { return manager.state() == CLFComputerUseState::Ready; }, 8000));
+        expect(manager.helperVersion().find("cua-helper-") == 0u);
+        expect(backend->client().ready());
+
+        std::string token;
+        for (int attempt = 0; attempt < 30 && token.empty(); ++attempt) {
+            const auto listed = manager.listWindows();
+            expect(listed.m_ok);
+            if (!listed.m_ok) break;
+            for (const auto& w : listed.m_json["windows"]) {
+                if (w.value("title", "") == titleNarrow) {
+                    token = w.value("window_id", "");
+                    expect(w.value("app", "").find("qa_CLFComputerUseManager") != std::string::npos);
+                    expect(w.value("client_width", 0) > 0 && w.value("client_height", 0) > 0);
+                    break;
+                }
+            }
+            if (token.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        }
+        expect(!token.empty());
+        if (!token.empty()) {
+            expect(token.find("0x") == std::string::npos);
+            int confirms = 0;
+            std::vector<std::string> actions;
+            manager.setConfirmHandler([&](const CLFComputerUseConfirmRequest& request) {
+                ++confirms;
+                actions.push_back(request.m_action);
+                return CLFCuaConfirmDecision::Allow;
+            });
+            const auto shot = manager.screenshot(token);
+            expect(shot.m_ok && shot.m_json.value("status", "") == "captured");
+            const auto observation1 = manager.observation();
+            expect(observation1.m_state == CLFComputerUseObservationState::Captured);
+            expect(observation1.m_captureSeq == 1u);
+            expect(std::filesystem::exists(std::filesystem::path(observation1.m_pngPath)));
+            expect(observation1.m_pngSizeBytes > 0u && observation1.m_pngSizeBytes <= 4u * 1024u * 1024u);
+            expect(observation1.m_shotWidth > 0 && observation1.m_shotHeight > 0);
+            expect(observation1.m_clientWidth > 0 && observation1.m_clientHeight > 0);
+            expect(observation1.m_dpi > 0);
+            expect(manager.snapshot().m_generation == 1u);
+            expect(manager.snapshot().m_observationState == CLFComputerUseObservationState::Captured);
+            const std::uint64_t generation = manager.snapshot().m_generation;
+            const std::string firstPath = observation1.m_pngPath;
+            manager.onImagesDelivered(
+                cuaManifest(generation, observation1.m_captureSeq, observation1.m_pngPath,
+                            observation1.m_pngSizeBytes), 41);
+            expect(manager.observation().m_state == CLFComputerUseObservationState::Armed);
+            expect(manager.observation().m_boundResponseId == 41u);
+
+            const auto click = manager.input("click", token, nlohmann::json{{"x", 20}, {"y", 20}}, 41);
+            expect(click.m_ok && click.m_json.value("status", "") == "dispatched_unverified");
+            {
+                std::lock_guard<std::mutex> lk(g_realMu);
+                expect(g_realMouseDowns >= 1);
+            }
+            expect(manager.observation().m_state == CLFComputerUseObservationState::Closed);
+
+            const auto armNext = [&](std::uint64_t responseId, std::string* pathOut) {
+                const auto nextShot = manager.screenshot(token);
+                expect(nextShot.m_ok && nextShot.m_json.value("status", "") == "captured");
+                if (!nextShot.m_ok) return false;
+                const auto obs = manager.observation();
+                if (pathOut) *pathOut = obs.m_pngPath;
+                manager.onImagesDelivered(cuaManifest(generation, obs.m_captureSeq, obs.m_pngPath, obs.m_pngSizeBytes),
+                                          responseId);
+                return manager.observation().m_state == CLFComputerUseObservationState::Armed &&
+                       manager.observation().m_boundResponseId == responseId;
+            };
+            expect(armNext(42, nullptr));
+            const auto typed = manager.input("type_text", token, nlohmann::json{{"text", "Hi你"}}, 42);
+            expect(typed.m_ok && typed.m_json.value("status", "") == "dispatched_unverified");
+            {
+                std::lock_guard<std::mutex> lk(g_realMu);
+                expect(g_realText == L"Hi\u4F60");
+            }
+            expect(armNext(43, nullptr));
+            const auto key = manager.input("press_key", token, nlohmann::json{{"key", "delete"}}, 43);
+            expect(key.m_ok);
+            {
+                std::lock_guard<std::mutex> lk(g_realMu);
+                expect(g_realKeyDowns >= 1);
+            }
+            std::string lastPath;
+            expect(armNext(44, &lastPath));
+            const auto scroll = manager.input("scroll", token,
+                                              nlohmann::json{{"x", 20}, {"y", 20}, {"delta_x", 0}, {"delta_y", 2}}, 44);
+            expect(scroll.m_ok && scroll.m_json.value("status", "") == "dispatched_unverified");
+            {
+                std::lock_guard<std::mutex> lk(g_realMu);
+                expect(g_realWheels >= 1);
+                expect(g_realLastWheelDelta == 240);
+            }
+            expect(manager.observation().m_state == CLFComputerUseObservationState::Closed);
+            expect(confirms == 8);
+            expect(actions.size() == 8u);
+            if (actions.size() == 8u) {
+                expect(actions[0] == "screenshot" && actions[1] == "click");
+                expect(actions[2] == "screenshot" && actions[3] == "type_text");
+                expect(actions[4] == "screenshot" && actions[5] == "press_key");
+                expect(actions[6] == "screenshot" && actions[7] == "scroll");
+            }
+            expect(manager.snapshot().m_deniedCount == 0u);
+            expect(manager.requestOff().m_ok);
+            expect(eventually([&] { return manager.state() == CLFComputerUseState::Disabled; }, 8000));
+            expect(backend->client().state() == CLF::CLFCua::CLFCuaClientState::Stopped);
+            expect(!std::filesystem::exists(std::filesystem::path(firstPath)));
+            expect(!std::filesystem::exists(std::filesystem::path(lastPath)));
+        }
+    };
+#endif
 };
 
-int main() {}
+int main() {
+#ifdef _WIN32
+    // 夹具进程与 helper 同为 Per-Monitor v2，保证 ClientToScreen/adapter scroll 坐标一致。
+    using SetProcessDpiAwarenessContextFn = BOOL(WINAPI*)(HANDLE);
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    const auto setContext = user32 ? reinterpret_cast<SetProcessDpiAwarenessContextFn>(
+                                         GetProcAddress(user32, "SetProcessDpiAwarenessContext"))
+                                   : nullptr;
+    if (setContext) (void)setContext(reinterpret_cast<HANDLE>(static_cast<LONG_PTR>(-4)));
+#endif
+}

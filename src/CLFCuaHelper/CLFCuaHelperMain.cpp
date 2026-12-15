@@ -289,10 +289,17 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown,
         std::wstring path;
         if (tempDir.empty() || !CLFCuaTempStorage::writeNewFile(tempDir, leaf, shot.m_png, path))
             return sendError(id, "CUA_CAPTURE_FAILED", "temp write");
+        RECT clientRect{};
+        GetClientRect(*hwnd, &clientRect);
+        UINT dpi = GetDpiForWindow(*hwnd);
+        if (dpi == 0) dpi = 96;
         return sendOk(id, nlohmann::json{{"path", utf8(path)}, {"mime", "image/png"},
             {"size", shot.m_png.size()}, {"source_width", shot.m_sourceWidth},
             {"source_height", shot.m_sourceHeight}, {"width", shot.m_width},
-            {"height", shot.m_height}, {"scaled", shot.m_scaled}});
+            {"height", shot.m_height},
+            {"client_width", static_cast<int>(clientRect.right - clientRect.left)},
+            {"client_height", static_cast<int>(clientRect.bottom - clientRect.top)},
+            {"dpi", static_cast<int>(dpi)}, {"scaled", shot.m_scaled}});
     }
     }
     return sendError(id, "CUA_INTERNAL", "unknown dispatch");
