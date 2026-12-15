@@ -24,6 +24,7 @@ public:
     bool request(CLFCuaMethod method, const nlohmann::json& params, CLFCuaFrame& response, std::string& error);
     bool shutdown(std::string& error);
     void terminate();   // TerminateJobObject（或进程兜底）并等待/释放；幂等
+    void setReadTimeoutMs(unsigned timeoutMs) { m_readTimeoutMs = timeoutMs; } // 0=阻塞；真实墙钟轮询，不是FakeClock
     bool running() const { return m_process != nullptr; }
     std::uint32_t processId() const { return m_process ? GetProcessId(m_process) : 0; }
     std::uint64_t lastId() const { return m_lastId; }
@@ -32,6 +33,7 @@ private:
     bool readFrame(CLFCuaFrame& frame, std::string& error);
     HANDLE m_job = nullptr, m_process = nullptr, m_input = nullptr, m_output = nullptr;
     std::uint64_t m_lastId = 0;
+    unsigned m_readTimeoutMs = 0;
 };
 } // namespace CLF::CLFCua
 #endif

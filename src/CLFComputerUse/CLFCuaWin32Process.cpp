@@ -65,11 +65,34 @@ bool CLFCuaWin32HelperProcess::writeFrame(const std::vector<std::uint8_t>& bytes
 }
 bool CLFCuaWin32HelperProcess::readFrame(CLFCuaFrame& frame, std::string& error) {
     std::uint32_t len = 0;
-    auto readExact = [&](void* dst, DWORD n) { DWORD off = 0; auto* p = static_cast<char*>(dst); while (off < n) { DWORD r = 0; if (!ReadFile(m_output, p + off, n - off, &r, nullptr) || !r) return false; off += r; } return true; };
-    if (!readExact(&len, 4)) { error = "EOF reading header"; return false; }
+    const ULONGLONG deadline = m_readTimeoutMs ? GetTickCount64() + m_readTimeoutMs : 0;
+    auto readExact = [&](void* dst, DWORD n) {
+        DWORD off = 0; auto* p = static_cast<char*>(dst);
+        while (off < n) {
+            if (m_readTimeoutMs) {
+                DWORD available = 0;
+                if (!PeekNamedPipe(m_output, nullptr, 0, nullptr, &available, nullptr)) return false;
+                if (available == 0) {
+                    if (GetTickCount64() >= deadline) { error = "timeout"; return false; }
+                    Sleep(1);
+                    continue;
+                }
+                const DWORD ask = available < (n - off) ? available : (n - off);
+                DWORD r = 0;
+                if (!ReadFile(m_output, p + off, ask, &r, nullptr) || !r) return false;
+                off += r;
+                continue;
+            }
+            DWORD r = 0;
+            if (!ReadFile(m_output, p + off, n - off, &r, nullptr) || !r) return false;
+            off += r;
+        }
+        return true;
+    };
+    if (!readExact(&len, 4)) { if (error.empty()) error = "EOF reading header"; return false; }
     if (len == 0 || len > kMaxResponseBytes) { error = "bad length"; return false; }
     std::vector<char> b(4 + len); std::memcpy(b.data(), &len, 4);
-    if (!readExact(b.data() + 4, len)) { error = "EOF reading body"; return false; }
+    if (!readExact(b.data() + 4, len)) { if (error.empty()) error = "EOF reading body"; return false; }
     const auto d = decodeFrame(std::string_view(b.data(), b.size()));
     if (d.m_status != CLFDecodeStatus::Ok || !d.m_frame.m_isResponse) { error = d.m_error.empty() ? "bad response" : d.m_error; return false; }
     frame = d.m_frame; return true;

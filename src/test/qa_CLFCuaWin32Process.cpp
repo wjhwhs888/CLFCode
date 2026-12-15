@@ -119,5 +119,39 @@ suite qa_CLFCuaWin32Process = [] {
         pump.join();
         UnregisterClassW(cls.c_str(), inst);
     };
+    "真实读超时：helper对不泵消息窗口SendMessageTimeoutW阻塞期间，父Peek轮询20ms返回 timeout"_test = [] {
+        const auto cls = L"CLFCuaHungProbe_" + std::to_wstring(GetCurrentProcessId());
+        HINSTANCE inst = GetModuleHandleW(nullptr);
+        WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = inst; wc.lpszClassName = cls.c_str();
+        RegisterClassW(&wc);
+        std::promise<HWND> ready; HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        std::thread hung([&]() {
+            HWND h = CreateWindowExW(0, cls.c_str(), L"hung target", WS_OVERLAPPEDWINDOW,
+                                     60, 60, 260, 160, nullptr, nullptr, inst, nullptr);
+            ready.set_value(h);
+            WaitForSingleObject(done, INFINITE);
+            if (h) DestroyWindow(h);
+        });
+        HWND target = ready.get_future().get();
+        expect(target != nullptr && done != nullptr);
+        wchar_t self[MAX_PATH]{}; GetModuleFileNameW(nullptr, self, MAX_PATH);
+        const std::wstring helper = (std::filesystem::path(self).parent_path() / L"CLFCuaHelper.exe").wstring();
+        CLFCuaWin32HelperProcess proc; std::string err;
+        expect(proc.start(helper, err));
+        if (target && proc.running()) {
+            CLFCuaFrame r;
+            expect(proc.request(CLFCuaMethod::Hello, nlohmann::json::object(), r, err) && r.m_ok);
+            proc.setReadTimeoutMs(20);
+            wchar_t idbuf[32]{}; std::swprintf(idbuf, 32, L"0x%llX", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(target)));
+            std::string id; for (wchar_t c : std::wstring(idbuf)) id.push_back(static_cast<char>(c));
+            const ULONGLONG t0 = GetTickCount64();
+            expect(!proc.request(CLFCuaMethod::TypeText, nlohmann::json{{"window_id", id}, {"text", "x"}}, r, err));
+            expect(err == "timeout");
+            expect(GetTickCount64() - t0 < 2000);
+            proc.terminate();
+        }
+        if (done) { SetEvent(done); hung.join(); CloseHandle(done); }
+        UnregisterClassW(cls.c_str(), inst);
+    };
 };
 int main() {}
