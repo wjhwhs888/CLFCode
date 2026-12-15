@@ -305,6 +305,17 @@ suite qa_CLFCuaWin32Process = [] {
         expect(!proc.running() && proc.generation() == 0u && !proc.ready());
         expect(err.find("CreateProcessW") == 0u);
     };
+    "错误 helper（不实现协议）handshake失败→faulted；不把进程存活误当Ready"_test = [] {
+        wchar_t sys[MAX_PATH]{}; GetSystemDirectoryW(sys, MAX_PATH);
+        const std::wstring other = std::wstring(sys) + L"\\ping.exe";
+        CLFCuaWin32HelperProcess proc; std::string err;
+        expect(proc.start(other, err));
+        if (!proc.running()) return;
+        // ping.exe 无参数很快打印用法并退出，不产生协议 hello；父握手必须有界失败。
+        expect(!proc.handshake(err));
+        expect(proc.faulted() && !proc.ready());
+        proc.terminate();
+    };
     "真实父Client→helper type_text→独立泵窗口 WM_CHAR：中文/ASCII逐码元实际到达"_test = [] {
         { std::lock_guard<std::mutex> lock(g_typedMutex); g_typed.clear(); g_typedRecords.clear(); }
         const auto cls = L"CLFCuaTypedProbe_" + std::to_wstring(GetCurrentProcessId());
