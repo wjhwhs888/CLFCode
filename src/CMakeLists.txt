@@ -57,6 +57,7 @@ target_include_directories(clf_types PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # ============================================================================
 add_library(clf_cua STATIC
     CLFComputerUse/CLFCuaProtocol.cpp
+    CLFComputerUse/CLFCuaClient.cpp
 )
 target_link_libraries(clf_cua PUBLIC clf_types)
 target_include_directories(clf_cua PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
