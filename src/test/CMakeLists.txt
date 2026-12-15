@@ -67,6 +67,7 @@ endif()
 # —— clf_core ——
 clf_add_test(qa_CLFToolExecutor     clf_core clf_tui)
 clf_add_test(qa_CLFToolScheduler    clf_core)
+clf_add_test(qa_CLFComputerUseManager clf_core clf_cua)
 clf_add_test(qa_CLFRetryPolicy      clf_core)
 clf_add_test(qa_CLFMessageCodec     clf_core)
 clf_add_test(qa_CLFPasserby         clf_core)
