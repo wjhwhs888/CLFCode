@@ -96,6 +96,26 @@ suite qa_CLFCuaWin32Windows = [] {
         }
         UnregisterClassW(cls.c_str(), inst);
     };
+    "hitTestDescendant：不可见/禁用/透明子窗被跳过，不误投递；可命中兄弟不被遮挡误判"_test = [] {
+        HINSTANCE inst = GetModuleHandleW(nullptr);
+        HWND parent = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPEDWINDOW, 50, 50, 420, 260,
+                                      nullptr, nullptr, inst, nullptr);
+        expect(parent != nullptr);
+        if (!parent) return;
+        HWND hidden = CreateWindowExW(0, L"STATIC", L"", WS_CHILD, 5, 5, 60, 30, parent, nullptr, inst, nullptr);
+        HWND disabled = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | WS_DISABLED,
+                                        80, 5, 60, 30, parent, nullptr, inst, nullptr);
+        HWND transparent = CreateWindowExW(WS_EX_TRANSPARENT, L"STATIC", L"", WS_CHILD | WS_VISIBLE,
+                                            150, 5, 60, 30, parent, nullptr, inst, nullptr);
+        ShowWindow(parent, SW_SHOWNOACTIVATE); UpdateWindow(parent); Sleep(80);
+        expect(hidden && disabled && transparent);
+        for (const POINT pt : {POINT{10, 10}, POINT{90, 10}, POINT{160, 10}}) {
+            const auto hit = hitTestDescendant(parent, pt.x, pt.y);
+            expect(hit.has_value() && hit->m_hwnd == reinterpret_cast<std::uintptr_t>(parent));
+            expect(hit && hit->m_x == pt.x && hit->m_y == pt.y);
+        }
+        DestroyWindow(parent);
+    };
 };
 
 int main() {}
