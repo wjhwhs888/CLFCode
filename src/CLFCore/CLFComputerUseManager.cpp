@@ -3,6 +3,8 @@
 #include "CLFCore/CLFComputerUseManager.hpp"
 
 #include <exception>
+#include <initializer_list>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <utility>
@@ -20,6 +22,244 @@ std::string randomListingNonce() {
         nonce.push_back(kHex[value & 0x0Fu]);
     }
     return nonce;
+}
+
+bool onlyKeys(const nlohmann::json& object, std::initializer_list<const char*> allowed) {
+    if (!object.is_object()) return false;
+    for (auto it = object.begin(); it != object.end(); ++it) {
+        bool found = false;
+        for (const char* key : allowed) {
+            if (it.key() == key) { found = true; break; }
+        }
+        if (!found) return false;
+    }
+    return true;
+}
+
+bool intValue(const nlohmann::json& value, int& out) {
+    if (value.is_number_unsigned()) {
+        const auto v = value.get<std::uint64_t>();
+        if (v > static_cast<std::uint64_t>((std::numeric_limits<int>::max)())) return false;
+        out = static_cast<int>(v);
+        return true;
+    }
+    if (value.is_number_integer()) {
+        const auto v = value.get<std::int64_t>();
+        if (v < static_cast<std::int64_t>((std::numeric_limits<int>::min)()) ||
+            v > static_cast<std::int64_t>((std::numeric_limits<int>::max)())) return false;
+        out = static_cast<int>(v);
+        return true;
+    }
+    return false;
+}
+
+bool intField(const nlohmann::json& object, const char* key, int& out) {
+    auto it = object.find(key);
+    return it != object.end() && intValue(*it, out);
+}
+
+std::string canonicalKeyName(const std::string& name) {
+    if (name.size() == 1) {
+        const char c = name[0];
+        if (c >= 'A' && c <= 'Z') return name;
+        if (c >= 'a' && c <= 'z') return std::string(1, static_cast<char>(c - 'a' + 'A'));
+        if (c >= '0' && c <= '9') return name;
+        return {};
+    }
+    std::string lower = name;
+    for (char& c : lower) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    if (lower == "enter") return "Enter";
+    if (lower == "esc" || lower == "escape") return "Escape";
+    if (lower == "tab") return "Tab";
+    if (lower == "space") return "Space";
+    if (lower == "backspace") return "Backspace";
+    if (lower == "delete") return "Delete";
+    if (lower == "insert") return "Insert";
+    if (lower == "home") return "Home";
+    if (lower == "end") return "End";
+    if (lower == "pageup") return "PageUp";
+    if (lower == "pagedown") return "PageDown";
+    if (lower == "up" || lower == "arrowup") return "ArrowUp";
+    if (lower == "down" || lower == "arrowdown") return "ArrowDown";
+    if (lower == "left" || lower == "arrowleft") return "ArrowLeft";
+    if (lower == "right" || lower == "arrowright") return "ArrowRight";
+    if (lower.size() >= 2 && lower.size() <= 3 && lower[0] == 'f') {
+        if (lower[1] == '0') return {};
+        int n = 0;
+        for (std::size_t i = 1; i < lower.size(); ++i) {
+            if (lower[i] < '0' || lower[i] > '9') return {};
+            n = n * 10 + (lower[i] - '0');
+        }
+        if (n >= 1 && n <= 12) return "F" + std::to_string(n);
+    }
+    return {};
+}
+
+// 1..2048 个 Unicode BMP 可打印码点；拒绝 C0/C1、DEL、代理、非 BMP(四字节)、非法/截断 UTF-8。
+bool validBmpText(const std::string& text) {
+    if (text.empty()) return false;
+    std::size_t count = 0;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const auto b0 = static_cast<unsigned char>(text[i]);
+        unsigned int cp = 0;
+        if (b0 < 0x80) {
+            if (b0 < 0x20 || b0 == 0x7F) return false;
+            cp = b0;
+            ++i;
+        } else if ((b0 & 0xE0) == 0xC0) {
+            if (i + 1 >= text.size()) return false;
+            const auto b1 = static_cast<unsigned char>(text[i + 1]);
+            if ((b1 & 0xC0) != 0x80) return false;
+            cp = ((b0 & 0x1Fu) << 6) | (b1 & 0x3Fu);
+            if (cp < 0x80 || (cp >= 0x80 && cp <= 0x9F)) return false;
+            i += 2;
+        } else if ((b0 & 0xF0) == 0xE0) {
+            if (i + 2 >= text.size()) return false;
+            const auto b1 = static_cast<unsigned char>(text[i + 1]);
+            const auto b2 = static_cast<unsigned char>(text[i + 2]);
+            if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80) return false;
+            cp = ((b0 & 0x0Fu) << 12) | ((b1 & 0x3Fu) << 6) | (b2 & 0x3Fu);
+            if (cp < 0x800 || cp > 0xFFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return false;
+            i += 3;
+        } else {
+            return false; // 非 BMP 四字节或非法续字节
+        }
+        (void)cp;
+        ++count;
+        if (count > 2048) return false;
+    }
+    return count >= 1;
+}
+
+struct PreparedInput {
+    CLF::CLFCua::CLFCuaMethod m_method = CLF::CLFCua::CLFCuaMethod::Click;
+    nlohmann::json m_params = nlohmann::json::object();
+};
+
+bool isInsideShot(int x, int y, const CLFComputerUseObservation& obs) {
+    return x >= 0 && y >= 0 && x < obs.m_shotWidth && y < obs.m_shotHeight;
+}
+
+bool prepareInput(const std::string& action, const nlohmann::json& args, const std::string& rawId,
+                  const CLFComputerUseObservation& obs, PreparedInput& out,
+                  std::string& errorCode, std::string& errorMessage) {
+    const auto fail = [&](const char* code, const char* message) {
+        errorCode = code;
+        errorMessage = message;
+        return false;
+    };
+    if (!args.is_object()) return fail("CUA_INPUT_UNSUPPORTED", "arguments must be an object");
+    if (action == "click") {
+        if (!onlyKeys(args, {"x", "y", "button", "count"}))
+            return fail("CUA_INPUT_UNSUPPORTED", "unexpected click field");
+        int x = 0, y = 0;
+        if (!intField(args, "x", x) || !intField(args, "y", y))
+            return fail("CUA_INPUT_UNSUPPORTED", "click x/y integer required");
+        if (!isInsideShot(x, y, obs))
+            return fail("CUA_COORDINATES_OUT_OF_RANGE", "click point outside captured screenshot");
+        std::string button = "left";
+        if (args.contains("button")) {
+            if (!args["button"].is_string()) return fail("CUA_INPUT_UNSUPPORTED", "button must be string");
+            button = args["button"].get<std::string>();
+            if (button != "left" && button != "right" && button != "middle")
+                return fail("CUA_INPUT_UNSUPPORTED", "button must be left/right/middle");
+        }
+        int count = 1;
+        if (args.contains("count") && !intField(args, "count", count))
+            return fail("CUA_INPUT_UNSUPPORTED", "count must be integer");
+        if (!((button == "left" && (count == 1 || count == 2)) ||
+              (button != "left" && count == 1)))
+            return fail("CUA_INPUT_UNSUPPORTED", "only left supports count 2");
+        const int realX = static_cast<int>((static_cast<std::int64_t>(x) * obs.m_clientWidth) / obs.m_shotWidth);
+        const int realY = static_cast<int>((static_cast<std::int64_t>(y) * obs.m_clientHeight) / obs.m_shotHeight);
+        out.m_method = CLF::CLFCua::CLFCuaMethod::Click;
+        out.m_params = {{"window_id", rawId}, {"x", realX}, {"y", realY}, {"button", button}, {"count", count}};
+        return true;
+    }
+    if (action == "scroll") {
+        if (!onlyKeys(args, {"x", "y", "delta_x", "delta_y"}))
+            return fail("CUA_INPUT_UNSUPPORTED", "unexpected scroll field");
+        int x = 0, y = 0, dx = 0, dy = 0;
+        if (!intField(args, "x", x) || !intField(args, "y", y) || !intField(args, "delta_x", dx) ||
+            !intField(args, "delta_y", dy))
+            return fail("CUA_INPUT_UNSUPPORTED", "scroll requires integer x/y/delta_x/delta_y");
+        if (!isInsideShot(x, y, obs))
+            return fail("CUA_COORDINATES_OUT_OF_RANGE", "scroll point outside captured screenshot");
+        if (dx < -10 || dx > 10 || dy < -10 || dy > 10)
+            return fail("CUA_INPUT_UNSUPPORTED", "scroll delta must be within -10..10");
+        if (dx == 0 && dy == 0) return fail("CUA_INPUT_UNSUPPORTED", "scroll delta must be non-zero");
+        const int realX = static_cast<int>((static_cast<std::int64_t>(x) * obs.m_clientWidth) / obs.m_shotWidth);
+        const int realY = static_cast<int>((static_cast<std::int64_t>(y) * obs.m_clientHeight) / obs.m_shotHeight);
+        out.m_method = CLF::CLFCua::CLFCuaMethod::Scroll;
+        out.m_params = {{"window_id", rawId}, {"x", realX}, {"y", realY}, {"delta_x", dx}, {"delta_y", dy}};
+        return true;
+    }
+    if (action == "type_text") {
+        if (!onlyKeys(args, {"text"}) || !args.contains("text") || !args["text"].is_string())
+            return fail("CUA_INPUT_UNSUPPORTED", "type_text requires only a text string");
+        const std::string text = args["text"].get<std::string>();
+        if (!validBmpText(text))
+            return fail("CUA_INPUT_UNSUPPORTED", "text must be 1..2048 printable BMP characters");
+        out.m_method = CLF::CLFCua::CLFCuaMethod::TypeText;
+        out.m_params = {{"window_id", rawId}, {"text", text}};
+        return true;
+    }
+    if (action == "press_key") {
+        if (!onlyKeys(args, {"key"}) || !args.contains("key") || !args["key"].is_string())
+            return fail("CUA_INPUT_UNSUPPORTED", "press_key requires only a key string");
+        const std::string key = canonicalKeyName(args["key"].get<std::string>());
+        if (key.empty()) return fail("CUA_INPUT_UNSUPPORTED", "single whitelisted key only");
+        out.m_method = CLF::CLFCua::CLFCuaMethod::PressKey;
+        out.m_params = {{"window_id", rawId}, {"key", key}};
+        return true;
+    }
+    return fail("CUA_INPUT_UNSUPPORTED", "unknown input action");
+}
+
+CLFComputerUseToolResult mapInputSuccess(const std::string& action, const std::string& token) {
+    CLFComputerUseToolResult out;
+    out.m_ok = true;
+    out.m_json = {{"cua", true}, {"status", "dispatched_unverified"}, {"dispatched", true},
+                  {"uncertain", false}, {"action", action}, {"window_id", token},
+                  {"note", "请重新截图确认"}};
+    return out;
+}
+
+CLFComputerUseToolResult mapInputFailure(const std::string& action, const std::string& token,
+                                         const CLF::CLFCua::CLFCuaCallResult& reply) {
+    CLFComputerUseToolResult out;
+    out.m_ok = false;
+    std::string code = reply.m_code;
+    if (code.empty()) code = reply.m_faulted ? "CUA_HELPER_CRASHED" : "CUA_INPUT_FAILED";
+    out.m_errorCode = code;
+    out.m_message = reply.m_message;
+    const bool dispatchedTrue = reply.m_dispatched.has_value() && *reply.m_dispatched;
+    const bool uncertainLike = reply.m_uncertain || dispatchedTrue;
+    std::string status;
+    if (uncertainLike) {
+        status = dispatchedTrue ? "partial" : "uncertain";
+    } else if (code == "CUA_CANCELLED") {
+        status = "cancelled";
+    } else if (reply.m_faulted || !reply.m_fromHelper || code == "CUA_HELPER_CRASHED" ||
+               code == "CUA_PROTOCOL_ERROR") {
+        status = "uncertain";
+    } else {
+        status = "error";
+    }
+    nlohmann::json json{{"cua", true}, {"status", status}, {"error_code", code},
+                        {"action", action}, {"window_id", token}};
+    if (status == "uncertain" && !reply.m_dispatched.has_value()) json["dispatched"] = nullptr;
+    else if (reply.m_dispatched.has_value()) json["dispatched"] = *reply.m_dispatched;
+    else if (status == "error") json["dispatched"] = false;
+    if (status != "error" && status != "cancelled") json["uncertain"] = true;
+    else json["uncertain"] = false;
+    if (reply.m_sentUtf16Units.has_value()) json["sent_utf16_units"] = *reply.m_sentUtf16Units;
+    if (!reply.m_message.empty() && status == "error") json["error"] = reply.m_message;
+    out.m_json = std::move(json);
+    return out;
 }
 } // namespace
 
@@ -647,6 +887,147 @@ void CLFComputerUseManager::onTurnEnded(CLFImageTurnEndReason reason) {
     const auto snapshot = publishLocked();
     lock.unlock();
     deliver(snapshot);
+}
+
+CLFComputerUseToolResult CLFComputerUseManager::input(const std::string& action,
+                                                       const std::string& windowToken,
+                                                       const nlohmann::json& args,
+                                                       std::uint64_t responseId) {
+    CLFComputerUseToolResult out;
+    const auto fail = [&out](std::string code, std::string message) {
+        out.m_ok = false;
+        out.m_errorCode = std::move(code);
+        out.m_message = std::move(message);
+        out.m_json = {{"cua", true}, {"status", "error"}, {"error_code", out.m_errorCode},
+                      {"error", out.m_message}};
+        return out;
+    };
+    std::lock_guard<std::mutex> confirmLock(m_confirmMu);
+    CLFComputerUseConfirmHandler confirm;
+    CLFComputerUseConfirmRequest request;
+    std::uint64_t generation = 0;
+    RawWindow raw;
+    PreparedInput prepared;
+    {
+        std::lock_guard<std::mutex> lock(m_mu);
+        if (m_state == CLFComputerUseState::Disabled)
+            return fail("CUA_DISABLED", "computer use is off");
+        if (m_state != CLFComputerUseState::Ready)
+            return fail("CUA_NOT_READY", "computer use is not ready");
+        if (!m_masterEnabled) return fail("CUA_DISABLED", "computer_use.enabled is false");
+        if (!m_modelVisionCapable) return fail("CUA_MODEL_UNSUPPORTED", "current model is not vision capable");
+        if (!m_visionEnabled) return fail("CUA_VISION_OFF", "image input is off; run /vision on first");
+        const auto it = m_windows.find(windowToken);
+        if (it == m_windows.end()) return fail("CUA_WINDOW_INVALID", "unknown or expired window token");
+        if (m_deniedTokens.count(windowToken) != 0)
+            return fail("CUA_ACCESS_DENIED", "confirmation was already denied for this window token");
+        if (responseId == 0 || m_observation.m_state != CLFComputerUseObservationState::Armed ||
+            m_observation.m_windowToken != windowToken || m_observation.m_boundResponseId != responseId)
+            return fail("CUA_STALE_OBSERVATION", "no Armed observation for this response/window");
+        std::string errorCode;
+        std::string errorMessage;
+        if (!prepareInput(action, args, it->second.m_rawId, m_observation, prepared,
+                          errorCode, errorMessage)) {
+            return fail(std::move(errorCode), std::move(errorMessage));
+        }
+        generation = m_generation;
+        raw = it->second;
+        request.m_windowToken = windowToken;
+        request.m_title = raw.m_title;
+        request.m_app = raw.m_app;
+        request.m_pid = raw.m_pid;
+        request.m_action = action;
+        confirm = m_confirm;
+    }
+
+    const CLFCuaConfirmDecision decision = confirm ? confirm(request) : CLFCuaConfirmDecision::Deny;
+    if (decision != CLFCuaConfirmDecision::Allow) {
+        CLFComputerUseUiSnapshot snapshot;
+        bool changed = false;
+        {
+            std::lock_guard<std::mutex> lock(m_mu);
+            if (m_state == CLFComputerUseState::Ready && m_generation == generation &&
+                m_windows.count(windowToken) != 0) {
+                m_deniedTokens.insert(windowToken);
+                m_deniedCount = m_deniedTokens.size();
+                if (m_observation.m_state == CLFComputerUseObservationState::Armed &&
+                    m_observation.m_windowToken == windowToken &&
+                    m_observation.m_boundResponseId == responseId) {
+                    m_observation = CLFComputerUseObservation{};
+                    m_observationState = CLFComputerUseObservationState::Closed;
+                }
+                snapshot = publishLocked();
+                changed = true;
+            }
+        }
+        if (changed) deliver(snapshot);
+        return fail("CUA_ACCESS_DENIED",
+                    decision == CLFCuaConfirmDecision::Timeout ? "confirmation timed out" : "confirmation denied");
+    }
+
+    CLFComputerUseUiSnapshot closedSnapshot;
+    {
+        std::lock_guard<std::mutex> lock(m_mu);
+        if (m_state == CLFComputerUseState::Disabled)
+            return fail("CUA_DISABLED", "computer use was turned off during confirmation");
+        if (m_state != CLFComputerUseState::Ready)
+            return fail("CUA_NOT_READY", "computer use is not ready");
+        if (m_generation != generation)
+            return fail("CUA_NOT_READY", "generation changed during confirmation");
+        if (!m_masterEnabled) return fail("CUA_DISABLED", "computer_use.enabled is false");
+        if (!m_modelVisionCapable) return fail("CUA_MODEL_UNSUPPORTED", "current model is not vision capable");
+        if (!m_visionEnabled) return fail("CUA_VISION_OFF", "image input is off; run /vision on first");
+        const auto it = m_windows.find(windowToken);
+        if (it == m_windows.end()) return fail("CUA_WINDOW_INVALID", "window listing changed during confirmation");
+        if (m_deniedTokens.count(windowToken) != 0)
+            return fail("CUA_ACCESS_DENIED", "confirmation was denied for this window token");
+        if (m_observation.m_state != CLFComputerUseObservationState::Armed ||
+            m_observation.m_windowToken != windowToken ||
+            m_observation.m_boundResponseId != responseId)
+            return fail("CUA_STALE_OBSERVATION", "observation changed during confirmation");
+        // 通过确认即立即 Close 活动观察（无论后端随后成功/失败/取消），本次确认只消费一次。
+        m_observation = CLFComputerUseObservation{};
+        m_observationState = CLFComputerUseObservationState::Closed;
+        closedSnapshot = publishLocked();
+    }
+    deliver(closedSnapshot);
+
+    CLF::CLFCua::CLFCuaCallResult reply;
+    {
+        std::lock_guard<std::mutex> callLock(m_callMu);
+        try {
+            reply = m_backend ? m_backend->call(prepared.m_method, prepared.m_params)
+                              : CLF::CLFCua::CLFCuaCallResult{};
+        } catch (...) {
+            reply = CLF::CLFCua::CLFCuaCallResult{};
+            reply.m_faulted = true;
+            reply.m_code = "CUA_HELPER_CRASHED";
+            reply.m_message = "backend input exception";
+        }
+    }
+    if (reply.m_faulted) {
+        const std::string code = reply.m_code.empty() ? "CUA_HELPER_CRASHED" : reply.m_code;
+        CLFComputerUseUiSnapshot snapshot;
+        bool changed = false;
+        {
+            std::lock_guard<std::mutex> lock(m_mu);
+            if (m_state == CLFComputerUseState::Ready && m_generation == generation) {
+                m_state = CLFComputerUseState::Faulted;
+                m_reasonCode = code;
+                m_reasonMessage = reply.m_message;
+                m_windows.clear();
+                m_deniedTokens.clear();
+                m_deniedCount = 0;
+                m_observation = CLFComputerUseObservation{};
+                m_observationState = CLFComputerUseObservationState::Closed;
+                snapshot = publishLocked();
+                changed = true;
+            }
+        }
+        if (changed) deliver(snapshot);
+    }
+    if (reply.m_ok) return mapInputSuccess(action, windowToken);
+    return mapInputFailure(action, windowToken, reply);
 }
 
 CLFComputerUseState CLFComputerUseManager::state() const {

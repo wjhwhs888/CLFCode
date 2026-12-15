@@ -139,6 +139,11 @@ public:
     // 拒绝/超时记该 window token denied；后续同 token 直接 CUA_ACCESS_DENIED 不再弹确认。
     void setConfirmHandler(CLFComputerUseConfirmHandler handler);
     CLFComputerUseToolResult screenshot(const std::string& windowToken);
+    // 输入四类：click/scroll/type_text/press_key。严格参数校验→Armed/responseId/窗口静态验证→
+    // 本次动作确认（脱敏）→允许后复验并立即 Close 观察（拒绝也 Close）→参数映射→backend.call→
+    // 统一结果映射（dispatched_unverified/partial/cancelled/uncertain/error）。拒绝/超时记 token denied。
+    CLFComputerUseToolResult input(const std::string& action, const std::string& windowToken,
+                                   const nlohmann::json& args, std::uint64_t responseId);
     // 只读内部观察副本（captureId/path 等仅供 Executor/Attempt/manifest 后续使用）。
     CLFComputerUseObservation observation() const;
     // /vision off/on 或模型能力变化：关闭仍存活的 Captured/Armed；不清 captureSeq。

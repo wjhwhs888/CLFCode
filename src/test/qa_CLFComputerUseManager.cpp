@@ -234,6 +234,37 @@ struct ManagerFixture {
     CLFComputerUseManager* operator->() { return manager.get(); }
     CLFComputerUseManager& operator*() { return *manager; }
 };
+
+struct ArmedFixture {
+    std::string token;
+    std::uint64_t generation = 0;
+    std::uint64_t responseId = 0;
+    CLFComputerUseObservation observation;
+};
+
+ArmedFixture armWindow(ManagerFixture& m, std::uint64_t responseId = 7,
+                       const std::string& path = "C:/private/armed.png",
+                       int shotWidth = 800, int shotHeight = 600, bool scaled = false) {
+    expect(m->on().m_ok);
+    expect(eventually([&] { return m->state() == CLFComputerUseState::Ready; }));
+    m.backend->enqueueCall(scriptedOk(oneWindowListResult()));
+    const auto listed = m->listWindows();
+    expect(listed.m_ok && listed.m_json["windows"].size() == 1u);
+    ArmedFixture armed;
+    armed.token = listed.m_json["windows"][0]["window_id"].get<std::string>();
+    armed.responseId = responseId;
+    m->setConfirmHandler([](const CLFComputerUseConfirmRequest&) { return CLFCuaConfirmDecision::Allow; });
+    m.backend->enqueueCall(scriptedOk(screenshotResult(path, shotWidth, shotHeight, scaled)));
+    const auto shot = m->screenshot(armed.token);
+    expect(shot.m_ok);
+    armed.observation = m->observation();
+    armed.generation = m->snapshot().m_generation;
+    expect(armed.observation.m_state == CLFComputerUseObservationState::Captured);
+    m->onImagesDelivered(cuaManifest(armed.generation, armed.observation.m_captureSeq,
+                                      armed.observation.m_pngPath), responseId);
+    expect(m->observation().m_state == CLFComputerUseObservationState::Armed);
+    return armed;
+}
 } // namespace
 
 suite qa_CLFComputerUseManager = [] {
@@ -949,6 +980,335 @@ suite qa_CLFComputerUseManager = [] {
         m.backend->enqueueCall(scriptedOk(screenshotResult("C:/private/after-gate2.png")));
         expect(m->screenshot(token).m_ok);
         expect(m->observation().m_captureSeq == obs.m_captureSeq + 1u);
+    };
+
+    "MG-05/08：Armed+responseId 后动作确认允许→立即 Close→backend参数映射→dispatched_unverified；第二次动作 stale 零确认"_test = [] {
+        ManagerFixture m;
+        const ArmedFixture a = armWindow(m, 7);
+        int confirms = 0;
+        CLFComputerUseConfirmRequest lastRequest;
+        m->setConfirmHandler([&](const CLFComputerUseConfirmRequest& request) {
+            ++confirms;
+            lastRequest = request;
+            expect(m->observation().m_state == CLFComputerUseObservationState::Armed);
+            return CLFCuaConfirmDecision::Allow;
+        });
+        const int backendCallsBefore = m.backend->callCalls();
+        auto wrongResponse = m->input("click", a.token, nlohmann::json{{"x", 10}, {"y", 20}}, 6);
+        expect(!wrongResponse.m_ok && wrongResponse.m_errorCode == "CUA_STALE_OBSERVATION");
+        expect(confirms == 0 && m.backend->callCalls() == backendCallsBefore);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Armed);
+
+        m.backend->enqueueCall(scriptedOk(nlohmann::json{{"status", "ok"}, {"processed", 2}}));
+        const auto result = m->input("click", a.token, nlohmann::json{{"x", 400}, {"y", 300}}, 7);
+        expect(result.m_ok);
+        expect(result.m_json.value("cua", false) == true);
+        expect(result.m_json.value("status", "") == "dispatched_unverified");
+        expect(result.m_json.value("dispatched", false) == true);
+        expect(result.m_json.value("uncertain", true) == false);
+        expect(result.m_json.value("action", "") == "click");
+        expect(result.m_json.value("window_id", "") == a.token);
+        expect(result.m_json.value("note", "").find("重新截图") != std::string::npos);
+        expect(result.m_json.find("error_code") == result.m_json.end());
+        expect(confirms == 1);
+        expect(lastRequest.m_windowToken == a.token && lastRequest.m_title == "Alpha");
+        expect(lastRequest.m_app == "alpha.exe" && lastRequest.m_pid == 111u);
+        expect(lastRequest.m_action == "click");
+        expect(m.backend->callCalls() == backendCallsBefore + 1);
+        expect(m.backend->lastMethod() == CLF::CLFCua::CLFCuaMethod::Click);
+        const auto params = m.backend->lastParams();
+        expect(params.value("window_id", "") == "0x1001");
+        expect(params.value("x", -1) == 400 && params.value("y", -1) == 300);
+        expect(params.value("button", "") == "left" && params.value("count", 0) == 1);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+        expect(m->snapshot().m_observationState == CLFComputerUseObservationState::Closed);
+        expect(m->state() == CLFComputerUseState::Ready);
+
+        const auto second = m->input("click", a.token, nlohmann::json{{"x", 10}, {"y", 20}}, 7);
+        expect(!second.m_ok && second.m_errorCode == "CUA_STALE_OBSERVATION");
+        expect(confirms == 1 && m.backend->callCalls() == backendCallsBefore + 1);
+    };
+
+    "MG-05/08：动作确认拒绝/超时→记denied并Close观察、零backend；同token后续动作直接ACCESS_DENIED不重弹"_test = [] {
+        {
+            ManagerFixture m;
+            const ArmedFixture a = armWindow(m, 7);
+            int confirms = 0;
+            m->setConfirmHandler([&](const CLFComputerUseConfirmRequest&) {
+                ++confirms;
+                return CLFCuaConfirmDecision::Deny;
+            });
+            const int callsBefore = m.backend->callCalls();
+            auto r = m->input("click", a.token, nlohmann::json{{"x", 5}, {"y", 6}}, 7);
+            expect(!r.m_ok && r.m_errorCode == "CUA_ACCESS_DENIED");
+            expect(confirms == 1 && m.backend->callCalls() == callsBefore);
+            expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+            expect(m->snapshot().m_observationState == CLFComputerUseObservationState::Closed);
+            expect(m->snapshot().m_deniedCount == 1u);
+            const auto again = m->input("type_text", a.token, nlohmann::json{{"text", "abc"}}, 7);
+            expect(!again.m_ok && again.m_errorCode == "CUA_ACCESS_DENIED");
+            const auto other = m->input("press_key", a.token, nlohmann::json{{"key", "Delete"}}, 8);
+            expect(!other.m_ok && other.m_errorCode == "CUA_ACCESS_DENIED");
+            expect(confirms == 1 && m.backend->callCalls() == callsBefore);
+            expect(m->snapshot().m_deniedCount == 1u);
+        }
+        {
+            ManagerFixture m;
+            const ArmedFixture a = armWindow(m, 9);
+            int confirms = 0;
+            m->setConfirmHandler([&](const CLFComputerUseConfirmRequest&) {
+                ++confirms;
+                return CLFCuaConfirmDecision::Timeout;
+            });
+            const int callsBefore = m.backend->callCalls();
+            const auto r = m->input("scroll", a.token,
+                                    nlohmann::json{{"x", 1}, {"y", 1}, {"delta_x", 0}, {"delta_y", 1}}, 9);
+            expect(!r.m_ok && r.m_errorCode == "CUA_ACCESS_DENIED");
+            expect(r.m_message.find("timed out") != std::string::npos);
+            expect(confirms == 1 && m.backend->callCalls() == callsBefore);
+            expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+            expect(m->snapshot().m_deniedCount == 1u);
+            const auto again = m->input("press_key", a.token, nlohmann::json{{"key", "Delete"}}, 9);
+            expect(!again.m_ok && again.m_errorCode == "CUA_ACCESS_DENIED");
+            expect(confirms == 1);
+        }
+    };
+
+    "MG-11：四类输入严格参数/modifiers/错类型/越界全部前置拒绝：零确认零backend、观察保持Armed"_test = [] {
+        ManagerFixture m;
+        const ArmedFixture a = armWindow(m, 7);
+        int confirms = 0;
+        m->setConfirmHandler([&](const CLFComputerUseConfirmRequest&) {
+            ++confirms;
+            return CLFCuaConfirmDecision::Allow;
+        });
+        const int callsBefore = m.backend->callCalls();
+        const auto rejected = [&](const std::string& action, const nlohmann::json& args,
+                                  const std::string& expectedCode) {
+            const auto r = m->input(action, a.token, args, 7);
+            expect(!r.m_ok && r.m_errorCode == expectedCode);
+            expect(confirms == 0);
+            expect(m.backend->callCalls() == callsBefore);
+            expect(m->observation().m_state == CLFComputerUseObservationState::Armed);
+        };
+        const std::string unsupported = "CUA_INPUT_UNSUPPORTED";
+        rejected("click", nlohmann::json{{"x", 1}}, unsupported);
+        rejected("click", nlohmann::json{{"x", 1}, {"y", 1}, {"modifiers", nlohmann::json::array()}}, unsupported);
+        rejected("click", nlohmann::json{{"x", 1}, {"y", 1}, {"button", "side"}}, unsupported);
+        rejected("click", nlohmann::json{{"x", 1}, {"y", 1}, {"button", "right"}, {"count", 2}}, unsupported);
+        rejected("click", nlohmann::json{{"x", 1}, {"y", 1}, {"button", "middle"}, {"count", 2}}, unsupported);
+        rejected("click", nlohmann::json{{"x", 1}, {"y", 1}, {"count", 3}}, unsupported);
+        rejected("click", nlohmann::json{{"x", 1}, {"y", 1}, {"count", 0}}, unsupported);
+        rejected("click", nlohmann::json{{"x", "1"}, {"y", 1}}, unsupported);
+        rejected("click", nlohmann::json{{"x", 1}, {"y", 1}, {"count", "2"}}, unsupported);
+        rejected("click", nlohmann::json{{"x", -1}, {"y", 1}}, "CUA_COORDINATES_OUT_OF_RANGE");
+        rejected("click", nlohmann::json{{"x", 800}, {"y", 1}}, "CUA_COORDINATES_OUT_OF_RANGE");
+        rejected("click", nlohmann::json{{"x", 1}, {"y", 600}}, "CUA_COORDINATES_OUT_OF_RANGE");
+        rejected("scroll", nlohmann::json{{"x", 1}, {"y", 1}, {"delta_x", 1}}, unsupported);
+        rejected("scroll", nlohmann::json{{"x", 1}, {"y", 1}, {"delta_x", 0}, {"delta_y", 0}}, unsupported);
+        rejected("scroll", nlohmann::json{{"x", 1}, {"y", 1}, {"delta_x", 11}, {"delta_y", 0}}, unsupported);
+        rejected("scroll", nlohmann::json{{"x", 1}, {"y", 1}, {"delta_x", 0}, {"delta_y", -11}}, unsupported);
+        rejected("scroll", nlohmann::json{{"x", 1}, {"y", 1}, {"delta_x", 0}, {"delta_y", 1}, {"modifiers", nlohmann::json::array()}}, unsupported);
+        rejected("scroll", nlohmann::json{{"x", 800}, {"y", 1}, {"delta_x", 0}, {"delta_y", 1}}, "CUA_COORDINATES_OUT_OF_RANGE");
+        rejected("type_text", nlohmann::json{{"text", ""}}, unsupported);
+        rejected("type_text", nlohmann::json{{"text", std::string(2049, 'a')}}, unsupported);
+        rejected("type_text", nlohmann::json{{"text", "TOPSECRET\n"}}, unsupported);
+        rejected("type_text", nlohmann::json{{"text", "\xF0\x9F\x98\x80"}}, unsupported);
+        rejected("type_text", nlohmann::json{{"text", std::string("bad\xFF", 4)}}, unsupported);
+        rejected("type_text", nlohmann::json{{"text", "abc"}, {"modifiers", nlohmann::json::array({"Ctrl"})}}, unsupported);
+        rejected("type_text", nlohmann::json{{"text", 123}}, unsupported);
+        rejected("press_key", nlohmann::json{{"key", "Delete"}, {"modifiers", nlohmann::json::array({"Ctrl"})}}, unsupported);
+        rejected("press_key", nlohmann::json{{"key", "Ctrl+A"}}, unsupported);
+        rejected("press_key", nlohmann::json{{"key", "F13"}}, unsupported);
+        rejected("press_key", nlohmann::json{{"key", "F0"}}, unsupported);
+        rejected("press_key", nlohmann::json{{"key", ""}}, unsupported);
+        rejected("press_key", nlohmann::json{{"key", "!"}}, unsupported);
+        rejected("press_key", nlohmann::json{{"key", 9}}, unsupported);
+        rejected("press_key", nlohmann::json{{"key", "Delete"}, {"down_up", true}}, unsupported);
+        rejected("drag", nlohmann::json{{"x", 1}, {"y", 1}}, unsupported);
+        rejected("click", nlohmann::json::array(), unsupported);
+        const auto badText = m->input("type_text", a.token, nlohmann::json{{"text", "TOPSECRET\n"}}, 7);
+        expect(badText.m_json.dump().find("TOPSECRET") == std::string::npos);
+        expect(m->snapshot().m_deniedCount == 0u);
+    };
+
+    "MG-05/11/16：合法边界缩放映射/双轴scroll/2048字符/大小写按键规范化"_test = [] {
+        {
+            ManagerFixture m;
+            const ArmedFixture a = armWindow(m, 9, "C:/private/scaled.png", 400, 300, true);
+            m->setConfirmHandler([](const CLFComputerUseConfirmRequest&) { return CLFCuaConfirmDecision::Allow; });
+            m.backend->enqueueCall(scriptedOk(nlohmann::json{{"status", "ok"}, {"processed", 4}}));
+            const auto r = m->input("click", a.token,
+                                    nlohmann::json{{"x", 200}, {"y", 150}, {"count", 2}}, 9);
+            expect(r.m_ok && r.m_json.value("status", "") == "dispatched_unverified");
+            const auto p = m.backend->lastParams();
+            expect(p.value("x", -1) == 400 && p.value("y", -1) == 300);
+            expect(p.value("button", "") == "left" && p.value("count", 0) == 2);
+        }
+        {
+            ManagerFixture m;
+            const ArmedFixture a = armWindow(m, 11);
+            m->setConfirmHandler([](const CLFComputerUseConfirmRequest&) { return CLFCuaConfirmDecision::Allow; });
+            m.backend->enqueueCall(scriptedOk(nlohmann::json{{"status", "ok"}, {"processed", 1}}));
+            const auto r = m->input("scroll", a.token,
+                                    nlohmann::json{{"x", 0}, {"y", 0}, {"delta_x", 10}, {"delta_y", -10}}, 11);
+            expect(r.m_ok && r.m_json.value("action", "") == "scroll");
+            const auto p = m.backend->lastParams();
+            expect(p.value("delta_x", 0) == 10 && p.value("delta_y", 0) == -10);
+            expect(p.value("x", -1) == 0 && p.value("y", -1) == 0);
+        }
+        {
+            ManagerFixture m;
+            const ArmedFixture a = armWindow(m, 12);
+            int confirms = 0;
+            CLFComputerUseConfirmRequest lastRequest;
+            m->setConfirmHandler([&](const CLFComputerUseConfirmRequest& request) {
+                ++confirms;
+                lastRequest = request;
+                return CLFCuaConfirmDecision::Allow;
+            });
+            const std::string secret(2048, 'Z');
+            m.backend->enqueueCall(scriptedOk(nlohmann::json{{"status", "ok"}, {"sent_utf16_units", 2048}}));
+            const auto r = m->input("type_text", a.token, nlohmann::json{{"text", secret}}, 12);
+            expect(r.m_ok && r.m_json.value("status", "") == "dispatched_unverified");
+            expect(m.backend->lastParams().value("text", "") == secret);
+            expect(confirms == 1 && lastRequest.m_action == "type_text");
+            expect(r.m_json.dump().find(std::string(16, 'Z')) == std::string::npos);
+            expect(lastRequest.m_windowToken == a.token);
+        }
+        {
+            ManagerFixture m;
+            const ArmedFixture a = armWindow(m, 13);
+            m->setConfirmHandler([](const CLFComputerUseConfirmRequest&) { return CLFCuaConfirmDecision::Allow; });
+            m.backend->enqueueCall(scriptedOk(nlohmann::json{{"status", "ok"}, {"processed", 2}}));
+            const auto r = m->input("press_key", a.token, nlohmann::json{{"key", "delete"}}, 13);
+            expect(r.m_ok && r.m_json.value("action", "") == "press_key");
+            expect(m.backend->lastParams().value("key", "") == "Delete");
+            expect(m.backend->lastMethod() == CLF::CLFCua::CLFCuaMethod::PressKey);
+        }
+    };
+
+    "MG-16：输入结果映射 dispatched_unverified/partial/cancelled/uncertain/error 与三态字段；错误不回显text"_test = [] {
+        using CLF::CLFCua::CLFCuaCallResult;
+        const auto run = [](const std::string& action, const nlohmann::json& args,
+                            const CLFCuaCallResult& reply) {
+            ManagerFixture m;
+            const ArmedFixture a = armWindow(m, 7);
+            m.backend->enqueueCall(reply);
+            const auto r = m->input(action, a.token, args, 7);
+            expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+            return std::make_pair(r, m->state());
+        };
+        {
+            CLFCuaCallResult reply;
+            reply.m_ok = false; reply.m_fromHelper = true; reply.m_code = "CUA_CANCELLED";
+            reply.m_dispatched = true; reply.m_uncertain = true; reply.m_sentUtf16Units = 2;
+            const auto [r, state] = run("type_text", nlohmann::json{{"text", "ABCD"}}, reply);
+            expect(state == CLFComputerUseState::Ready);
+            expect(!r.m_ok && r.m_errorCode == "CUA_CANCELLED");
+            expect(r.m_json.value("status", "") == "partial");
+            expect(r.m_json.value("dispatched", false) == true);
+            expect(r.m_json.value("uncertain", false) == true);
+            expect(r.m_json.value("sent_utf16_units", 0) == 2);
+            expect(r.m_json.dump().find("ABCD") == std::string::npos);
+        }
+        {
+            CLFCuaCallResult reply;
+            reply.m_ok = false; reply.m_fromHelper = true; reply.m_code = "CUA_CANCELLED";
+            reply.m_dispatched = false; reply.m_uncertain = false;
+            const auto [r, state] = run("click", nlohmann::json{{"x", 1}, {"y", 1}}, reply);
+            expect(state == CLFComputerUseState::Ready);
+            expect(!r.m_ok && r.m_json.value("status", "") == "cancelled");
+            expect(r.m_json.value("error_code", "") == "CUA_CANCELLED");
+            expect(r.m_json.value("dispatched", true) == false);
+            expect(r.m_json.value("uncertain", true) == false);
+        }
+        {
+            CLFCuaCallResult reply;
+            reply.m_ok = false; reply.m_fromHelper = true; reply.m_code = "CUA_TIMEOUT";
+            reply.m_dispatched = false; reply.m_uncertain = true; reply.m_message = "partial timeout";
+            const auto [r, state] = run("scroll", nlohmann::json{{"x", 1}, {"y", 1}, {"delta_x", 0}, {"delta_y", 1}}, reply);
+            expect(state == CLFComputerUseState::Ready);
+            expect(!r.m_ok && r.m_json.value("status", "") == "uncertain");
+            expect(r.m_json.value("error_code", "") == "CUA_TIMEOUT");
+            expect(r.m_json.contains("dispatched") && r.m_json["dispatched"].is_boolean() &&
+                   r.m_json["dispatched"] == false);
+            expect(r.m_json.value("uncertain", false) == true);
+        }
+        {
+            CLFCuaCallResult reply;
+            reply.m_ok = false; reply.m_fromHelper = false; reply.m_faulted = true;
+            reply.m_code = "CUA_HELPER_CRASHED"; reply.m_message = "helper EOF"; reply.m_uncertain = true;
+            const auto [r, state] = run("click", nlohmann::json{{"x", 1}, {"y", 1}}, reply);
+            expect(state == CLFComputerUseState::Faulted);
+            expect(!r.m_ok && r.m_json.value("status", "") == "uncertain");
+            expect(r.m_json.value("error_code", "") == "CUA_HELPER_CRASHED");
+            expect(r.m_json.contains("dispatched") && r.m_json["dispatched"].is_null());
+            expect(r.m_json.value("uncertain", false) == true);
+        }
+        {
+            CLFCuaCallResult reply;
+            reply.m_ok = false; reply.m_fromHelper = false; reply.m_code = "CUA_TIMEOUT";
+            reply.m_message = "host deadline"; reply.m_uncertain = true;
+            const auto [r, state] = run("click", nlohmann::json{{"x", 1}, {"y", 1}}, reply);
+            expect(state == CLFComputerUseState::Ready);
+            expect(r.m_json.value("status", "") == "uncertain");
+            expect(r.m_json.contains("dispatched") && r.m_json["dispatched"].is_null());
+            expect(r.m_json.value("uncertain", false) == true);
+        }
+        {
+            CLFCuaCallResult reply;
+            reply.m_ok = false; reply.m_fromHelper = true; reply.m_code = "CUA_INPUT_UNSUPPORTED";
+            reply.m_dispatched = false; reply.m_uncertain = false;
+            const auto [r, state] = run("click", nlohmann::json{{"x", 1}, {"y", 1}}, reply);
+            expect(state == CLFComputerUseState::Ready);
+            expect(!r.m_ok && r.m_json.value("status", "") == "error");
+            expect(r.m_json.value("error_code", "") == "CUA_INPUT_UNSUPPORTED");
+            expect(r.m_json.value("dispatched", true) == false);
+            expect(r.m_json.value("uncertain", true) == false);
+        }
+    };
+
+    "MG-12：动作确认期间 off/vision关闭→允许后复验拒绝、零backend、观察Closed；不保留同意"_test = [] {
+        {
+            ManagerFixture m;
+            const ArmedFixture a = armWindow(m, 7);
+            int confirms = 0;
+            m.backend->blockShutdown(true);
+            const int callsBefore = m.backend->callCalls();
+            m->setConfirmHandler([&](const CLFComputerUseConfirmRequest&) {
+                ++confirms;
+                expect(m->requestOff().m_ok);
+                return CLFCuaConfirmDecision::Allow;
+            });
+            const auto r = m->input("click", a.token, nlohmann::json{{"x", 1}, {"y", 1}}, 7);
+            expect(!r.m_ok && (r.m_errorCode == "CUA_NOT_READY" || r.m_errorCode == "CUA_DISABLED"));
+            expect(confirms == 1 && m.backend->callCalls() == callsBefore);
+            expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+            m.backend->blockShutdown(false);
+            m.backend->releaseShutdown();
+            expect(eventually([&] { return m->state() == CLFComputerUseState::Disabled; }));
+        }
+        {
+            ManagerFixture m;
+            const ArmedFixture a = armWindow(m, 8);
+            int confirms = 0;
+            const int callsBefore = m.backend->callCalls();
+            m->setConfirmHandler([&](const CLFComputerUseConfirmRequest& request) {
+                ++confirms;
+                expect(request.m_action == "type_text");
+                expect(request.m_title == "Alpha" && request.m_app == "alpha.exe");
+                m->setVisionEnabled(false);
+                m->onImageGateChanged();
+                return CLFCuaConfirmDecision::Allow;
+            });
+            const auto r = m->input("type_text", a.token, nlohmann::json{{"text", "TOPSECRET"}}, 8);
+            expect(!r.m_ok && r.m_errorCode == "CUA_VISION_OFF");
+            expect(r.m_json.dump().find("TOPSECRET") == std::string::npos);
+            expect(confirms == 1 && m.backend->callCalls() == callsBefore);
+            expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+            expect(m->state() == CLFComputerUseState::Ready);
+        }
     };
 };
 
