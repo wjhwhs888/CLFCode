@@ -52,6 +52,8 @@ bool sendError(std::uint64_t id, const char* code, const std::string& message = 
 }
 bool sendInputFailure(std::uint64_t id, const CLFCuaSendOutcome& outcome, bool utf16Units = false) {
     CLFCuaError e{outcome.m_timedOut ? "CUA_TIMEOUT" : "CUA_INPUT_FAILED", {}, false, false, std::nullopt};
+    // SendMessageTimeout 超时：目标可能随后仍处理已排队的消息；即使尚无成功事件也不宣称未送达。
+    e.m_uncertain = outcome.m_timedOut;
     if (outcome.m_processed > 0) {
         e.m_dispatched = true;
         e.m_uncertain = true;   // 已处理部分事件后失败：不可宣称全成，也不可自动重试
