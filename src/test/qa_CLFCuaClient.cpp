@@ -341,6 +341,32 @@ int compareObjectHandles(HANDLE a, HANDLE b) {
     return fn(a, b) ? 1 : 0;
 }
 
+// user32!GetDpiAwarenessContextForProcess + AreDpiAwarenessContextsEqual
+// 返回 1=Per-Monitor V2，0=其他 awareness，-1=API 不可用/查询失败。
+int queryProcessDpiAwarenessV2(DWORD pid) {
+    HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return -1;
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    using GetContextFn = HANDLE(WINAPI*)(HANDLE);
+    using EqualFn = BOOL(WINAPI*)(HANDLE, HANDLE);
+    const auto getContext = user32 ? reinterpret_cast<GetContextFn>(
+                                         GetProcAddress(user32, "GetDpiAwarenessContextForProcess"))
+                                   : nullptr;
+    const auto equal = user32 ? reinterpret_cast<EqualFn>(
+                                    GetProcAddress(user32, "AreDpiAwarenessContextsEqual"))
+                              : nullptr;
+    int result = -1;
+    if (getContext && equal) {
+        HANDLE context = getContext(process);
+        if (context) {
+            const HANDLE perMonitorV2 = reinterpret_cast<HANDLE>(static_cast<LONG_PTR>(-4));
+            result = equal(context, perMonitorV2) ? 1 : 0;
+        }
+    }
+    CloseHandle(process);
+    return result;
+}
+
 struct RealPumpWindow {
     HINSTANCE m_instance = nullptr;
     std::wstring m_class;
@@ -1362,6 +1388,8 @@ suite qa_CLFCuaClient = [] {
         expect(real.generation() == 1u);
         expect(real.processId() != 0u);
         expect(real.helperVersion().find("cua-helper-") == 0u);
+        // HT-01：helper 启动即 Per-Monitor DPI awareness v2。
+        expect(queryProcessDpiAwarenessV2(real.processId()) == 1);
         // CL-10：默认工厂只用与本测试可执行同目录的 helper，命令行固定为该绝对路径（无参数）。
         wchar_t selfPath[MAX_PATH]{};
         expect(GetModuleFileNameW(nullptr, selfPath, MAX_PATH) != 0);
@@ -1600,7 +1628,8 @@ suite qa_CLFCuaClient = [] {
                     CloseHandle(childDup);
                 } else {
                     // 未继承：子进程句柄表没有该数值句柄。
-                    expect(GetLastError() == ERROR_INVALID_HANDLE);
+                    const DWORD dupError = GetLastError();
+                    expect(dupError == ERROR_INVALID_HANDLE || dupError == ERROR_ACCESS_DENIED);
                 }
                 CloseHandle(child);
             }

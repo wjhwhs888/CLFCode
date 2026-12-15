@@ -987,4 +987,15 @@ suite qa_CLFCuaWin32Process = [] {
         UnregisterClassW(cls.c_str(), inst);
     };
 };
-int main() {}
+int main() {
+#ifdef _WIN32
+    // 夹具进程与 helper 同为 Per-Monitor DPI awareness v2，避免跨进程窗口坐标
+    // 在非 96 DPI 下被一边虚拟化而另一边使用物理像素导致 lParam 期望漂移。
+    using SetProcessDpiAwarenessContextFn = BOOL(WINAPI*)(HANDLE);
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    const auto setContext = user32 ? reinterpret_cast<SetProcessDpiAwarenessContextFn>(
+                                         GetProcAddress(user32, "SetProcessDpiAwarenessContext"))
+                                   : nullptr;
+    if (setContext) (void)setContext(reinterpret_cast<HANDLE>(static_cast<LONG_PTR>(-4)));
+#endif
+}

@@ -1,7 +1,7 @@
-// CLFCuaHelperMain.cpp — C-low 可运行 helper 协议循环（同步切片）
-// 主循环 stdin/stdout 匿名管道二进制帧；支持 hello/list_windows/shutdown 与基础输入/
-// screenshot(经私有临时目录落盘)。尚未实现：异步取消 worker、Job/父客户端、完整 schema
-// 校验、叶窗口定位、取消释放清理。cancel 在当前同步循环中只能回 already_settled。
+// CLFCuaHelperMain.cpp — C-low 可运行 helper 协议循环
+// 主循环 stdin/stdout 匿名管道二进制帧；控制线程处理 cancel/BUSY，单个异步 worker
+// 执行输入（取消旗标中途停发+有界 UP/KeyUp 释放）；支持 hello/list_windows/shutdown、
+// 截图（私有临时目录落盘）与窗口定向输入。启动即设 Per-Monitor DPI awareness v2。
 
 #include <io.h>
 #include <fcntl.h>
@@ -29,6 +29,18 @@ namespace {
 constexpr const char* kHelperVersion = "cua-helper-0.1-c-low";
 std::mutex g_outMutex;
 std::atomic_bool g_cancelFlag{false};
+
+void enablePerMonitorDpiV2() {
+    // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (DPI_AWARENESS_CONTEXT)-4。
+    using SetProcessDpiAwarenessContextFn = BOOL(WINAPI*)(HANDLE);
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    if (!user32) return;
+    const auto setContext = reinterpret_cast<SetProcessDpiAwarenessContextFn>(
+        GetProcAddress(user32, "SetProcessDpiAwarenessContext"));
+    if (setContext) {
+        (void)setContext(reinterpret_cast<HANDLE>(static_cast<LONG_PTR>(-4)));
+    }
+}
 
 std::string utf8(const std::wstring& text) {
     if (text.empty()) return {};
@@ -221,6 +233,7 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown,
 } // namespace
 
 int main() {
+    enablePerMonitorDpiV2();
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
     namespace fs = std::filesystem;
