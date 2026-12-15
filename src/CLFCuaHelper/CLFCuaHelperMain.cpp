@@ -131,7 +131,18 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown)
         const auto plan = planClick(b, count, leaf->m_x, leaf->m_y);
         if (!plan.ok()) return sendError(id, "CUA_INPUT_UNSUPPORTED", "click params");
         const auto out = sendInputMessagesBounded(reinterpret_cast<HWND>(leaf->m_hwnd), plan.m_messages);
-        if (!out.m_ok) return sendInputFailure(id, out);
+        if (!out.m_ok) {
+            // 已发出部分事件后才失败：在单事件上限内尽量重发计划中的最终 up 释放。
+            if (out.m_processed > 0 && !plan.m_messages.empty()) {
+                const auto& last = plan.m_messages.back();
+                if (last.m_message == CLFWinMessage::LeftButtonUp ||
+                    last.m_message == CLFWinMessage::RightButtonUp ||
+                    last.m_message == CLFWinMessage::MiddleButtonUp) {
+                    (void)sendInputMessagesBounded(reinterpret_cast<HWND>(leaf->m_hwnd), {last}, kEventTimeoutMs);
+                }
+            }
+            return sendInputFailure(id, out);
+        }
         return sendOk(id, nlohmann::json{{"status", "ok"}, {"processed", out.m_processed}});
     }
     case CLFCuaMethod::Scroll: {

@@ -31,9 +31,10 @@ LRESULT CALLBACK partialTypeProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_CHAR) { if (++g_partialChars == 2) Sleep(1000); return 0; }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
+std::atomic<int> g_partialUps{0};
 LRESULT CALLBACK partialClickProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_LBUTTONDOWN) return 0;
-    if (msg == WM_LBUTTONUP) { Sleep(1000); return 0; }
+    if (msg == WM_LBUTTONUP) { if (++g_partialUps == 1) Sleep(300); return 0; }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 }
@@ -438,6 +439,7 @@ suite qa_CLFCuaWin32Process = [] {
         PostThreadMessageW(tid.load(), WM_QUIT, 0, 0); pump.join(); UnregisterClassW(cls.c_str(), inst);
     };
     "真实部分click：DOWN正常返回、UP超时→CUA_TIMEOUT uncertain/dispatched true且无sent_utf16_units"_test = [] {
+        g_partialUps = 0;
         const auto cls = L"CLFCuaPartialClickProbe_" + std::to_wstring(GetCurrentProcessId());
         HINSTANCE inst = GetModuleHandleW(nullptr);
         WNDCLASSW wc{}; wc.lpfnWndProc = partialClickProc; wc.hInstance = inst; wc.lpszClassName = cls.c_str();
@@ -468,6 +470,7 @@ suite qa_CLFCuaWin32Process = [] {
             expect(proc.shutdown(err));
         }
         PostThreadMessageW(tid.load(), WM_QUIT, 0, 0); pump.join(); UnregisterClassW(cls.c_str(), inst);
+        expect(g_partialUps.load() == 2);   // 原始 UP 超时后 helper 在预算内又尝试一次释放 UP
     };
 };
 int main() {}
