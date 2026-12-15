@@ -117,6 +117,11 @@ suite qa_CLFCuaWin32Process = [] {
         expect(proc.generation() == 1u);
         expect(!proc.faulted() && !proc.ready());
         {
+            std::string qerr;
+            expect(!proc.sendQueuedRequest(CLFCuaMethod::ListWindows, nlohmann::json::object(), qerr));
+            expect(qerr == "not ready");
+        }
+        {
             CLFCuaFrame early;
             expect(!proc.request(CLFCuaMethod::ListWindows, nlohmann::json::object(), early, err));
             expect(err == "not ready");
@@ -126,12 +131,22 @@ suite qa_CLFCuaWin32Process = [] {
         expect(!proc.handshake(err) && err == "already ready" && proc.ready() && !proc.faulted());
         expect(proc.helperVersion() == "cua-helper-0.1-c-low");
         expect(!proc.sessionLocked());
+        {
+            std::string qerr;
+            expect(!proc.sendQueuedRequest(CLFCuaMethod::Shutdown, nlohmann::json::object(), qerr));
+            expect(qerr == "not an ordinary queued method");
+        }
         CLFCuaFrame r;
         expect(proc.request(CLFCuaMethod::ListWindows, nlohmann::json::object(), r, err));
         expect(r.m_ok && r.m_id == 2u); expect(r.m_result.contains("windows"));
         expect(proc.shutdown(err));
         expect(!proc.running());
         expect(!proc.faulted() && !proc.ready());
+        {
+            std::string qerr;
+            expect(!proc.sendQueuedRequest(CLFCuaMethod::ListWindows, nlohmann::json::object(), qerr));
+            expect(qerr == "not started");
+        }
     };
     "Job KILL_ON_JOB_CLOSE：真实helper存活时析构父对象→外部进程句柄观察到终止且Job关闭"_test = [] {
         wchar_t self[MAX_PATH]{}; GetModuleFileNameW(nullptr, self, MAX_PATH);
