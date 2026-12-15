@@ -1494,6 +1494,56 @@ suite qa_CLFComputerUseManager = [] {
         expect(m.backend->lastParams().value("x", -1) == 12 &&
                m.backend->lastParams().value("y", -1) == 14);
     };
+    "接线：AgentLoop setImageInputEnabled/setModelName 自动同步Manager gate并关闭Captured/Armed；重开后可重拍"_test = [] {
+        ManagerFixture m;
+        expect(m->on().m_ok);
+        expect(eventually([&] { return m->state() == CLFComputerUseState::Ready; }));
+        m.backend->enqueueCall(scriptedOk(oneWindowListResult()));
+        const std::string token = m->listWindows().m_json["windows"][0]["window_id"].get<std::string>();
+        m->setConfirmHandler([](const CLFComputerUseConfirmRequest&) { return CLFCuaConfirmDecision::Allow; });
+        m.backend->enqueueCall(scriptedOk(screenshotResult("C:/private/gate-sync-1.png")));
+        expect(m->screenshot(token).m_ok);
+        const auto first = m->observation();
+        expect(first.m_state == CLFComputerUseObservationState::Captured && first.m_captureSeq == 1u);
+
+        CLFAgentConfig config;
+        config.m_apiKey = "test-key";
+        CLFAgentLoop agent(config);
+        agent.setComputerUseManager(&*m);
+        expect(agent.getComputerUseManager() == &*m);
+        // /vision off：AgentLoop setter 必须自动同步 Manager vision gate 并清观察。
+        agent.setImageInputEnabled(false);
+        expect(!agent.isImageInputEnabled());
+        expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+        const int callsBeforeRejected = m.backend->callCalls();
+        const auto visionOff = m->screenshot(token);
+        expect(!visionOff.m_ok && visionOff.m_errorCode == "CUA_VISION_OFF");
+        expect(m.backend->callCalls() == callsBeforeRejected);
+        agent.setImageInputEnabled(true);
+        expect(agent.isImageInputEnabled());
+        m.backend->enqueueCall(scriptedOk(screenshotResult("C:/private/gate-sync-2.png")));
+        expect(m->screenshot(token).m_ok);
+        const auto second = m->observation();
+        expect(second.m_state == CLFComputerUseObservationState::Captured && second.m_captureSeq == 2u);
+        m->onImagesDelivered(cuaManifest(m->snapshot().m_generation, second.m_captureSeq, second.m_pngPath,
+                                          second.m_pngSizeBytes), 123);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Armed);
+        // /model 切换到非视觉模型：自动 model gate=false + Close Armed。
+        agent.setModelName("plain-no-vision");
+        expect(!agent.isVisionCapableModel());
+        expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+        expect(m->snapshot().m_observationState == CLFComputerUseObservationState::Closed);
+        const auto modelOff = m->screenshot(token);
+        expect(!modelOff.m_ok && modelOff.m_errorCode == "CUA_MODEL_UNSUPPORTED");
+        // 切回视觉模型后允许新采集，captureSeq 单调继续（不清零/不复活旧观察）。
+        agent.setModelName("deepseek-flash");
+        expect(agent.isVisionCapableModel());
+        m.backend->enqueueCall(scriptedOk(screenshotResult("C:/private/gate-sync-3.png")));
+        expect(m->screenshot(token).m_ok);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Captured);
+        expect(m->observation().m_captureSeq == 3u);
+    };
+
 #ifdef _WIN32
     "真实集成（_WIN32）：Manager+真实CLFCuaClientBackend+真实helper：list→截图→manifest Armed→click/type/press/scroll→off清理"_test = [] {
         {

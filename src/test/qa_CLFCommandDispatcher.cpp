@@ -91,7 +91,7 @@ struct CmdSetup {
 // 注册序全集（registerBuiltinCommands 顺序钉——防误删命令，
 // qa_CLFConfigLoader 26 字段先例）
 const std::vector<std::string> kAllCommands = {
-    "/exit", "/help", "/clear", "/plugin", "/model", "/vision", "/mode",
+    "/exit", "/help", "/clear", "/plugin", "/model", "/vision", "/computer", "/mode",
     "/config", "/context", "/skill", "/history", "/resume", "/init", "/version",
 };
 
@@ -115,10 +115,11 @@ suite<"CLFCommandDispatcher"> cmdSuite = [] {
     "M3 /c 前缀过滤（注册序）"_test = [] {
         CmdSetup s;
         const auto matches = s.dispatcher->matchingCommands("/c");
-        expect(matches.size() == 3u);
+        expect(matches.size() == 4u);
         expect(matches[0]->m_name == "/clear");
-        expect(matches[1]->m_name == "/config");
-        expect(matches[2]->m_name == "/context");
+        expect(matches[1]->m_name == "/computer");
+        expect(matches[2]->m_name == "/config");
+        expect(matches[3]->m_name == "/context");
     };
 
     "M4 /plug 长前缀唯一命中"_test = [] {

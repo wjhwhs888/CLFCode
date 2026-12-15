@@ -173,15 +173,14 @@ public:
     bool isImageInputEnabled() const {
         return m_imageInputEnabled.load(std::memory_order_acquire);
     }
-    void setImageInputEnabled(bool on) {
-        m_imageInputEnabled.store(on, std::memory_order_release);
-    }
+    void setImageInputEnabled(bool on);
     // v2.4 §4.11：交付观察者（非拥有；nullptr=无 CUA，不影响普通图片链）。
     void setImageDeliveryObserver(ICLFImageDeliveryObserver* observer) {
         m_imageDeliveryObserver = observer;
     }
     // C-high：由 main 装配后注入（非拥有）；Executor 对 ComputerUse 工具只走此 Manager gate。
     void setComputerUseManager(CLFComputerUseManager* manager) { m_computerUseManager = manager; }
+    CLFComputerUseManager* getComputerUseManager() const { return m_computerUseManager; }
 
     // 获取上下文（/context 命令用）
     const CLFContext& getContext() const { return m_context; }

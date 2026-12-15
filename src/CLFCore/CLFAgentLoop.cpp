@@ -16,6 +16,7 @@
 #include "CLFNetwork/CLFThinkingIndicator.hpp"
 #include "CLFCore/CLFToolExecutor.hpp"
 #include "CLFCore/CLFToolScheduler.hpp"   // 分册 3 第三批：工具执行切轨调度器
+#include "CLFCore/CLFComputerUseManager.hpp"
 #include "CLFNetwork/CLFHttpClient.hpp"
 #include "CLFCapabilities/FileOps/CLFFileServiceImpl.hpp"
 #include "CLFPluginApi/CLFFileService.hpp"
@@ -1068,7 +1069,19 @@ void CLFAgentLoop::setModelName(const std::string& name) {
         CLFLogger::instance().info("[Model] max_tokens overridden by table: "
             + std::to_string(it->second));
     }
+    if (m_computerUseManager) {
+        m_computerUseManager->setModelVisionCapable(isVisionCapableModel());
+        m_computerUseManager->onImageGateChanged();
+    }
     CLFLogger::instance().info("[Model] switched to: " + name);
+}
+
+void CLFAgentLoop::setImageInputEnabled(bool on) {
+    m_imageInputEnabled.store(on, std::memory_order_release);
+    if (m_computerUseManager) {
+        m_computerUseManager->setVisionEnabled(on);
+        m_computerUseManager->onImageGateChanged();
+    }
 }
 
 void CLFAgentLoop::generateAndCacheSummary() {

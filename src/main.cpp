@@ -2,8 +2,10 @@
 #include <exception>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <string>
+#include <utility>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -13,6 +15,8 @@
 #endif
 
 #include "CLFCore/CLFAgentLoop.hpp"
+#include "CLFCore/CLFComputerUseClientBackend.hpp"
+#include "CLFCore/CLFComputerUseManager.hpp"
 #include "CLFCore/CLFArgParser.hpp"
 #include "CLFCore/CLFConfigLoader.hpp"
 #include "CLFTypes/CLFPlatform.hpp"   // 平台层收敛（2026-09-23）：initConsoleEncoding 原语
@@ -24,6 +28,7 @@
 #include "CLFTUI/CLFRepl.hpp"
 #include "CLFTUI/CLFTerminal.hpp"
 #include "CLFTools/CLFBuiltinTools.hpp"
+#include "CLFTools/CLFComputerUseTools.hpp"
 
 namespace {
 
@@ -142,9 +147,23 @@ int main(int argc, char* argv[]) {
     CLF::CLFCore::CLFPluginManager pluginManager;      // 缺省 = exe 目录/plugins
     pluginManager.loadAll();                           // 无插件 → 0，静默降级
     CLF::CLFCore::CLFFileServiceProxy fileProxy(&pluginManager);
+    // C-high：计算机使用默认不装配；配置 enabled=true 仅解锁能力，会话仍需 /computer on。
+    // 声明在 agent 之前，保证析构时 Manager 晚于 Agent/REPL 释放。
+    std::unique_ptr<CLF::CLFCore::CLFComputerUseManager> cuaManager;
     CLF::CLFCore::CLFAgentLoop agent(config, nullptr, {}, &fileProxy);   // fileService 第 4 参
     CLF::CLFTools::registerBuiltinTools(agent);        // core 内建工具（5 工具 + 2 core）
     CLF::CLFTools::registerPluginTools(agent, pluginManager);   // 插件工具装配
+    if (config.m_computerUseEnabled) {
+        auto backend = std::make_shared<CLF::CLFCore::CLFComputerUseClientBackend>();
+        cuaManager = std::make_unique<CLF::CLFCore::CLFComputerUseManager>(std::move(backend));
+        cuaManager->setMasterEnabled(true);
+        cuaManager->setModelVisionCapable(agent.isVisionCapableModel());
+        cuaManager->setVisionEnabled(agent.isImageInputEnabled());
+        cuaManager->setHelperPresent(true);
+        agent.setComputerUseManager(cuaManager.get());
+        agent.setImageDeliveryObserver(cuaManager.get());
+        CLF::CLFTools::registerComputerUseTools(agent, cuaManager.get(), true);
+    }
 
     if (nonInteractive) {
         agent.setSecurityMode(args.allowWrite
