@@ -47,6 +47,7 @@ if(WIN32)
     clf_add_test(qa_CLFCuaWin32Capture clf_cua_helper_win32)
     clf_add_test(qa_CLFCuaTempStorage clf_cua_helper_win32)
     clf_add_test(qa_CLFCuaWin32Windows clf_cua_helper_win32)
+    clf_add_test(qa_CLFCuaHelperProcess clf_cua)
 endif()
 
 # —— clf_capabilities ——
