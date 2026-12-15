@@ -820,6 +820,10 @@ suite qa_CLFCuaWin32Process = [] {
             expect(r.m_error.m_sentUtf16Units.has_value() && *r.m_error.m_sentUtf16Units == 1);
             expect(g_cancelChars.load() == 1);
             proc.setReadTimeoutMs(0);
+            // 取消后的下一轮：worker已被join、旗标已清；同一helper/窗口可继续正常输入。
+            expect(proc.request(CLFCuaMethod::TypeText, nlohmann::json{{"window_id", id}, {"text", "OK"}}, r, err));
+            expect(r.m_ok && r.m_result["sent_utf16_units"].get<int>() == 2);
+            expect(g_cancelChars.load() == 3);
             expect(proc.shutdown(err));
         }
         g_firstCancelChar = nullptr;
