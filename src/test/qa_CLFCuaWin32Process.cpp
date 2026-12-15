@@ -348,6 +348,19 @@ suite qa_CLFCuaWin32Process = [] {
                     expect(g_typedRecords[4].msg == WM_MOUSEWHEEL && HIWORD(g_typedRecords[4].wp) == 240);
                 }
             }
+            { std::lock_guard<std::mutex> lock(g_typedMutex); g_typedRecords.clear(); }
+            expect(proc.request(CLFCuaMethod::Click, nlohmann::json{{"window_id", id}, {"button", "left"}, {"count", 2}, {"x", 11}, {"y", 13}}, r, err));
+            expect(r.m_ok && r.m_result["processed"].get<int>() == 4);
+            { std::lock_guard<std::mutex> lock(g_typedMutex);
+                expect(g_typedRecords.size() == 4u);
+                if (g_typedRecords.size() == 4u) {
+                    expect(g_typedRecords[0].msg == WM_LBUTTONDOWN && g_typedRecords[0].wp == MK_LBUTTON);
+                    expect(g_typedRecords[1].msg == WM_LBUTTONUP && g_typedRecords[1].wp == 0);
+                    expect(g_typedRecords[2].msg == WM_LBUTTONDBLCLK && g_typedRecords[2].wp == MK_LBUTTON);
+                    expect(g_typedRecords[3].msg == WM_LBUTTONUP && g_typedRecords[3].wp == 0);
+                    for (const auto& rec : g_typedRecords) expect(rec.lp == MAKELPARAM(11, 13));
+                }
+            }
             expect(proc.shutdown(err));
         }
         PostThreadMessageW(tid.load(), WM_QUIT, 0, 0); pump.join(); UnregisterClassW(cls.c_str(), inst);
