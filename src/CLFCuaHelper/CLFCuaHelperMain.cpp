@@ -50,6 +50,16 @@ bool sendError(std::uint64_t id, const char* code, const std::string& message = 
     std::vector<std::uint8_t> out; std::string err;
     return encodeResponseError(id, e, out, err) && writeAll(out);
 }
+bool sendInputFailure(std::uint64_t id, const CLFCuaSendOutcome& outcome, bool utf16Units = false) {
+    CLFCuaError e{outcome.m_timedOut ? "CUA_TIMEOUT" : "CUA_INPUT_FAILED", {}, false, false, std::nullopt};
+    if (outcome.m_processed > 0) {
+        e.m_dispatched = true;
+        e.m_uncertain = true;   // 已处理部分事件后失败：不可宣称全成，也不可自动重试
+        if (utf16Units) e.m_sentUtf16Units = outcome.m_processed;
+    }
+    std::vector<std::uint8_t> out; std::string err;
+    return encodeResponseError(id, e, out, err) && writeAll(out);
+}
 
 bool boolTrue(const nlohmann::json& p, const char* key) {
     auto it = p.find(key); return it != p.end() && it->is_boolean() && it->get<bool>();
@@ -121,7 +131,7 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown)
         const auto plan = planClick(b, count, leaf->m_x, leaf->m_y);
         if (!plan.ok()) return sendError(id, "CUA_INPUT_UNSUPPORTED", "click params");
         const auto out = sendInputMessagesBounded(reinterpret_cast<HWND>(leaf->m_hwnd), plan.m_messages);
-        if (!out.m_ok) return sendError(id, out.m_timedOut ? "CUA_TIMEOUT" : "CUA_INPUT_FAILED");
+        if (!out.m_ok) return sendInputFailure(id, out);
         return sendOk(id, nlohmann::json{{"status", "ok"}, {"processed", out.m_processed}});
     }
     case CLFCuaMethod::Scroll: {
@@ -136,7 +146,7 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown)
         const auto plan = planScroll(p["delta_x"].get<int>(), p["delta_y"].get<int>(), screenX, screenY);
         if (!plan.ok()) return sendError(id, "CUA_INPUT_UNSUPPORTED", "scroll params");
         const auto out = sendInputMessagesBounded(reinterpret_cast<HWND>(leaf->m_hwnd), plan.m_messages);
-        if (!out.m_ok) return sendError(id, out.m_timedOut ? "CUA_TIMEOUT" : "CUA_INPUT_FAILED");
+        if (!out.m_ok) return sendInputFailure(id, out);
         return sendOk(id, nlohmann::json{{"status", "ok"}, {"processed", out.m_processed}});
     }
     case CLFCuaMethod::TypeText: {
@@ -146,7 +156,7 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown)
         const auto plan = planTypeText(p["text"].get<std::string>());
         if (!plan.ok()) return sendError(id, "CUA_INPUT_UNSUPPORTED", "text must be BMP printable");
         const auto out = sendInputMessagesBounded(*hwnd, plan.m_messages);
-        if (!out.m_ok) return sendError(id, out.m_timedOut ? "CUA_TIMEOUT" : "CUA_INPUT_FAILED");
+        if (!out.m_ok) return sendInputFailure(id, out, true);
         return sendOk(id, nlohmann::json{{"status", "ok"}, {"sent_utf16_units", out.m_processed}});
     }
     case CLFCuaMethod::PressKey: {
@@ -156,7 +166,7 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown)
         const auto plan = planPressKey(p["key"].get<std::string>());
         if (!plan.ok()) return sendError(id, "CUA_INPUT_UNSUPPORTED", "single whitelisted key only");
         const auto out = sendInputMessagesBounded(*hwnd, plan.m_messages);
-        if (!out.m_ok) return sendError(id, out.m_timedOut ? "CUA_TIMEOUT" : "CUA_INPUT_FAILED");
+        if (!out.m_ok) return sendInputFailure(id, out);
         return sendOk(id, nlohmann::json{{"status", "ok"}, {"processed", out.m_processed}});
     }
     case CLFCuaMethod::Screenshot: {
