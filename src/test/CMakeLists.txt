@@ -39,6 +39,7 @@ clf_add_test(qa_CLFTextUtil         clf_types)
 
 # —— CUA 独立底层（C-low 新 target；不触共享 core/tui）——
 clf_add_test(qa_CLFCuaProtocol      clf_cua)
+clf_add_test(qa_CLFCuaHelperCore    clf_cua_helper_core)
 
 # —— clf_capabilities ——
 clf_add_test(qa_CLFFileOps          clf_capabilities)
