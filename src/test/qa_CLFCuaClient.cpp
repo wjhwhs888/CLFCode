@@ -329,6 +329,18 @@ bool queryProcessCommandLine(DWORD pid, std::wstring& out) {
     return ok;
 }
 
+// kernelbase!CompareObjectHandles 动态取址（Win10+）；返回 -1=不可用，0=不同对象，1=同一对象。
+int compareObjectHandles(HANDLE a, HANDLE b) {
+    using CompareFn = BOOL(WINAPI*)(HANDLE, HANDLE);
+    static const CompareFn fn = [] {
+        HMODULE module = GetModuleHandleW(L"kernelbase.dll");
+        if (!module) module = GetModuleHandleW(L"kernel32.dll");
+        return module ? reinterpret_cast<CompareFn>(GetProcAddress(module, "CompareObjectHandles")) : nullptr;
+    }();
+    if (!fn) return -1;
+    return fn(a, b) ? 1 : 0;
+}
+
 struct RealPumpWindow {
     HINSTANCE m_instance = nullptr;
     std::wstring m_class;
@@ -1546,6 +1558,60 @@ suite qa_CLFCuaClient = [] {
             CloseHandle(watched);
         }
     };
+
+#if defined(_WIN64)
+    "CL-10（_WIN32）：新 Win32Transport 的继承句柄白名单——额外 inheritable Event 不在 helper 句柄表"_test = [] {
+        SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+        HANDLE sentinel = CreateEventW(&sa, TRUE, FALSE, nullptr);
+        expect(sentinel != nullptr);
+        if (!sentinel) return;
+        DWORD flags = 0;
+        expect(GetHandleInformation(sentinel, &flags) != 0);
+        expect((flags & HANDLE_FLAG_INHERIT) != 0);
+
+        CLFCuaClient real;
+        std::string err;
+        const bool started = real.start(err);
+        expect(started);
+        if (started) {
+            expect(real.ready());
+            // 自复制 sanity：CompareObjectHandles 能识别同一内核对象。
+            HANDLE selfDup = nullptr;
+            expect(DuplicateHandle(GetCurrentProcess(), sentinel, GetCurrentProcess(), &selfDup, 0,
+                                   FALSE, DUPLICATE_SAME_ACCESS) != 0);
+            expect(selfDup != nullptr);
+            if (selfDup) {
+                expect(compareObjectHandles(sentinel, selfDup) == 1);
+                CloseHandle(selfDup);
+            }
+            // 若继承发生，子进程会保留相同数值的句柄且指向同一 Event。通过
+            // PROCESS_DUP_HANDLE 复制该数值句柄（若存在）并用 CompareObjectHandles 核对；
+            // 不存在（ERROR_INVALID_HANDLE）或数值被无关对象占用（Compare=false）都不算继承。
+            HANDLE child = OpenProcess(PROCESS_DUP_HANDLE, FALSE, real.processId());
+            expect(child != nullptr);
+            bool inheritedSameObject = false;
+            if (child) {
+                HANDLE childDup = nullptr;
+                if (DuplicateHandle(child, sentinel, GetCurrentProcess(), &childDup, 0, FALSE,
+                                    DUPLICATE_SAME_ACCESS) != 0 && childDup) {
+                    const int compared = compareObjectHandles(sentinel, childDup);
+                    expect(compared == 0); // 未继承：即便子进程数值碰巧占用同值句柄也非同一对象。
+                    inheritedSameObject = compared == 1;
+                    CloseHandle(childDup);
+                } else {
+                    // 未继承：子进程句柄表没有该数值句柄。
+                    expect(GetLastError() == ERROR_INVALID_HANDLE);
+                }
+                CloseHandle(child);
+            }
+            expect(!inheritedSameObject);
+            expect(real.shutdown(err));
+            expect(err.empty());
+            expect(real.state() == CLFCuaClientState::Stopped);
+        }
+        CloseHandle(sentinel);
+    };
+#endif
 #endif
 };
 
