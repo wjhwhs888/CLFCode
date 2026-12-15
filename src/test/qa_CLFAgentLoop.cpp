@@ -22,6 +22,7 @@ using namespace boost::ut;
 using CLF::CLFCore::CLFAgentLoop;
 using CLF::CLFCore::CLFAgentConfig;
 using CLF::CLFCore::CLFMessage;
+using CLF::CLFCore::CLFImageRef;
 using CLF::CLFCore::CLFMessageCodec;
 using CLF::CLFCore::CLFSessionManager;
 using CLF::CLFCore::CLFTodoItem;
@@ -1635,7 +1636,9 @@ const boost::ut::suite<"CLFAgentLoop"> tests = [] {
         expect(observer.ended.size() == 1u &&
                observer.ended[0] == CLF::CLFCore::CLFImageTurnEndReason::Normal);
 
-        // 第二次请求：同一 tag 已 spent，只输出文字占位，不重发 base64/图片。
+        // 第二次请求前经历 /vision off->on：同一 tag 已 spent，只输出文字占位，不重发。
+        loop->setImageInputEnabled(false);
+        loop->setImageInputEnabled(true);
         mock->pushResponse(stopBody("second"));
         expect(loop->runTurn("again") == std::string("second"));
         expect(mock->syncCallCount() == 2);
@@ -1659,6 +1662,87 @@ const boost::ut::suite<"CLFAgentLoop"> tests = [] {
         expect(observer.finished.empty());
         expect(observer.ended.size() == 1u &&
                observer.ended[0] == CLF::CLFCore::CLFImageTurnEndReason::Error);
+    };
+
+    "wrap-up：待交付 CUA 图只占位，普通 read_file 图仍按 rounds 保留；不回调交付"_test = [] {
+        CLFTest::CLFTestTempDir dir("clf_agent_wrapup_img_");
+        const std::string cuaPath = dir.string() + "/cua.png";
+        const std::string readPath = dir.string() + "/read.png";
+        const std::string cuaBytes = std::string("\x89PNG\r\n\x1a\n", 8) + "CUAPAYLOAD";
+        const std::string readBytes = std::string("\x89PNG\r\n\x1a\n", 8) + "READPAYLOAD";
+        {
+            std::ofstream f(cuaPath, std::ios::binary | std::ios::trunc);
+            f.write(cuaBytes.data(), static_cast<std::streamsize>(cuaBytes.size()));
+        }
+        {
+            std::ofstream f(readPath, std::ios::binary | std::ios::trunc);
+            f.write(readBytes.data(), static_cast<std::streamsize>(readBytes.size()));
+        }
+        CLFAgentConfig cfg;
+        cfg.m_apiKey = "test-key";
+        cfg.m_modelName = "deepseek-v4-flash";
+        cfg.m_stream = false;
+        cfg.m_securityMode = "auto";
+        cfg.m_imageInput = true;
+        cfg.m_maxToolCallIterations = 1;   // 一轮 tool_calls 后触发触顶 wrap-up
+        auto mock = std::make_shared<MockHttpClient>();
+        auto loop = std::make_unique<CLFAgentLoop>(cfg, mock);
+        CLFTool echo;
+        echo.m_name = "echo";
+        echo.m_risk = CLF::CLFCore::CLFToolRisk::Read;
+        echo.m_handler = [](const std::string& args) { return "Echo:" + args; };
+        loop->registerTool(echo);
+
+        CLF::CLFCore::CLFContext& ctx =
+            const_cast<CLF::CLFCore::CLFContext&>(loop->getContext());
+        CLFMessage cuaMsg;
+        cuaMsg.m_role = "tool";
+        cuaMsg.m_toolCallId = "call_cua";
+        cuaMsg.m_name = "computer_screenshot";
+        cuaMsg.m_content = "{\"status\":\"captured\"}";
+        CLFImageRef cuaRef;
+        cuaRef.m_path = cuaPath;
+        cuaRef.m_mimeType = "image/png";
+        cuaRef.m_sizeBytes = cuaBytes.size();
+        cuaRef.m_source = "tool:computer_screenshot";
+        cuaRef.m_cuaCaptureTag.m_generation = 8;
+        cuaRef.m_cuaCaptureTag.m_captureSeq = 3;
+        cuaMsg.m_images.push_back(cuaRef);
+        ctx.appendMessage(cuaMsg);
+        CLFMessage readMsg;
+        readMsg.m_role = "tool";
+        readMsg.m_toolCallId = "call_read";
+        readMsg.m_name = "read_file";
+        readMsg.m_content = "{\"success\":true,\"content\":\"[图片: read]\"}";
+        CLFImageRef readRef;
+        readRef.m_path = readPath;
+        readRef.m_mimeType = "image/png";
+        readRef.m_sizeBytes = readBytes.size();
+        readRef.m_source = "tool:read_file";
+        readMsg.m_images.push_back(readRef);
+        ctx.appendMessage(readMsg);
+
+        RecordingImageObserver observer;
+        loop->setImageDeliveryObserver(&observer);
+        mock->pushResponse(toolCallBody("echo", "call_e"));
+        mock->pushResponse(stopBody("wrapped"));
+        (void)loop->runTurn("go");
+
+        expect(mock->syncCallCount() == 2);
+        expect(mock->lastBodies.size() == 2u);
+        const std::string cuaB64 = CLF::CLFCore::CLFImageInput::encodeBase64(cuaBytes);
+        const std::string readB64 = CLF::CLFCore::CLFImageInput::encodeBase64(readBytes);
+        expect(mock->lastBodies[1].find(cuaB64) == std::string::npos);
+        expect(mock->lastBodies[1].find(readB64) != std::string::npos);
+        expect(mock->lastBodies[1].find("图片已省略") != std::string::npos);
+        // 首次 tool_calls 响应是合法接受响应（manifest 含两图，交付一次）；
+        // wrap-up 请求虽带 read_file 图但不产生第二次交付回调。
+        expect(observer.delivered.size() == 1u);
+        expect(observer.delivered[0].m_responseId == 1u);
+        expect(observer.delivered[0].m_manifest.m_items.size() == 2u);
+        expect(observer.finished.size() == 1u && observer.finished[0] == 1u);
+        expect(observer.ended.size() == 1u &&
+               observer.ended[0] == CLF::CLFCore::CLFImageTurnEndReason::WrapUp);
     };
 };
 
