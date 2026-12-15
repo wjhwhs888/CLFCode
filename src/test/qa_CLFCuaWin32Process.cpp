@@ -331,5 +331,49 @@ suite qa_CLFCuaWin32Process = [] {
         }
         PostThreadMessageW(tid.load(), WM_QUIT, 0, 0); pump.join(); UnregisterClassW(cls.c_str(), inst);
     };
+    "真实父helper click叶窗口：root坐标(35,27)命中(10,20)子窗并以叶坐标(25,7)投递记录"_test = [] {
+        const std::wstring parentCls = L"CLFCuaLeafParentProbe_" + std::to_wstring(GetCurrentProcessId());
+        const std::wstring childCls = L"CLFCuaLeafChildProbe_" + std::to_wstring(GetCurrentProcessId());
+        HINSTANCE inst = GetModuleHandleW(nullptr);
+        WNDCLASSW pw{}; pw.lpfnWndProc = DefWindowProcW; pw.hInstance = inst; pw.lpszClassName = parentCls.c_str();
+        RegisterClassW(&pw);
+        WNDCLASSW cw{}; cw.lpfnWndProc = typingProc; cw.hInstance = inst; cw.lpszClassName = childCls.c_str();
+        RegisterClassW(&cw);
+        std::promise<HWND> ready; std::atomic<DWORD> tid{0};
+        std::thread pump([&]() { tid = GetCurrentThreadId();
+            HWND parent = CreateWindowExW(0, parentCls.c_str(), L"leaf parent", WS_OVERLAPPEDWINDOW,
+                                          60, 60, 340, 220, nullptr, nullptr, inst, nullptr);
+            HWND child = CreateWindowExW(0, childCls.c_str(), L"", WS_CHILD | WS_VISIBLE,
+                                         10, 20, 120, 40, parent, nullptr, inst, nullptr);
+            ShowWindow(parent, SW_SHOWNOACTIVATE); UpdateWindow(parent);
+            ready.set_value(child ? child : nullptr);
+            MSG msg{}; while (GetMessageW(&msg, nullptr, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); } });
+        HWND child = ready.get_future().get();
+        wchar_t self[MAX_PATH]{}; GetModuleFileNameW(nullptr, self, MAX_PATH);
+        const std::wstring helper = (std::filesystem::path(self).parent_path() / L"CLFCuaHelper.exe").wstring();
+        CLFCuaWin32HelperProcess proc; std::string err;
+        expect(child != nullptr && proc.start(helper, err));
+        if (child && proc.running()) {
+            { std::lock_guard<std::mutex> lock(g_typedMutex); g_typedRecords.clear(); }
+            expect(proc.handshake(err));
+            HWND root = GetParent(child);
+            wchar_t idbuf[32]{}; std::swprintf(idbuf, 32, L"0x%llX", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(root)));
+            std::string id; for (wchar_t c : std::wstring(idbuf)) id.push_back(static_cast<char>(c));
+            CLFCuaFrame r;
+            expect(proc.request(CLFCuaMethod::Click, nlohmann::json{{"window_id", id}, {"button", "left"}, {"count", 1}, {"x", 35}, {"y", 27}}, r, err));
+            expect(r.m_ok && r.m_result["processed"].get<int>() == 2);
+            { std::lock_guard<std::mutex> lock(g_typedMutex);
+                expect(g_typedRecords.size() == 2u);
+                if (g_typedRecords.size() == 2u) {
+                    expect(g_typedRecords[0].msg == WM_LBUTTONDOWN && g_typedRecords[0].wp == MK_LBUTTON);
+                    expect(g_typedRecords[0].lp == MAKELPARAM(25, 7));
+                    expect(g_typedRecords[1].msg == WM_LBUTTONUP && g_typedRecords[1].lp == MAKELPARAM(25, 7));
+                }
+            }
+            expect(proc.shutdown(err));
+        }
+        PostThreadMessageW(tid.load(), WM_QUIT, 0, 0); pump.join();
+        UnregisterClassW(parentCls.c_str(), inst); UnregisterClassW(childCls.c_str(), inst);
+    };
 };
 int main() {}

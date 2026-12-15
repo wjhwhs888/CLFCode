@@ -115,9 +115,12 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown)
             CLFMouseButton::Middle : button == "left" ? CLFMouseButton::Left : CLFMouseButton::Left;
         if (button != "left" && button != "right" && button != "middle")
             return sendError(id, "CUA_INPUT_UNSUPPORTED", "button");
-        const auto plan = planClick(b, count, p["x"].get<int>(), p["y"].get<int>());
+        // 截图/坐标基于已确认 root 客户区；命中 root 后代时用叶窗口客户坐标投递。
+        const auto leaf = hitTestDescendant(*hwnd, p["x"].get<int>(), p["y"].get<int>());
+        if (!leaf) return sendError(id, "CUA_INVALID_PARAMS", "point outside root client");
+        const auto plan = planClick(b, count, leaf->m_x, leaf->m_y);
         if (!plan.ok()) return sendError(id, "CUA_INPUT_UNSUPPORTED", "click params");
-        const auto out = sendInputMessagesBounded(*hwnd, plan.m_messages);
+        const auto out = sendInputMessagesBounded(reinterpret_cast<HWND>(leaf->m_hwnd), plan.m_messages);
         if (!out.m_ok) return sendError(id, out.m_timedOut ? "CUA_TIMEOUT" : "CUA_INPUT_FAILED");
         return sendOk(id, nlohmann::json{{"status", "ok"}, {"processed", out.m_processed}});
     }
