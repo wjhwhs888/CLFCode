@@ -8,6 +8,7 @@
 #include "CLFCore/CLFComputerUseClientBackend.hpp"
 #include "CLFCore/CLFComputerUsePrompt.hpp"
 #include "CLFCore/CLFAgentLoop.hpp"
+#include "CLFNetwork/CLFHttpClient.hpp"
 #include "CLFCore/CLFToolExecutor.hpp"
 #include "CLFTools/CLFComputerUseTools.hpp"
 
@@ -22,6 +23,8 @@
 #include <atomic>
 #include <array>
 #include <chrono>
+#include <deque>
+#include <fstream>
 #include <condition_variable>
 #include <deque>
 #include <future>
@@ -277,6 +280,47 @@ ArmedFixture armWindow(ManagerFixture& m, std::uint64_t responseId = 7,
                                       armed.observation.m_pngPath), responseId);
     expect(m->observation().m_state == CLFComputerUseObservationState::Armed);
     return armed;
+}
+
+class ScriptedCuaHttp final : public CLF::CLFNetwork::ICLFHttpClient {
+public:
+    std::deque<CLF::CLFNetwork::CLFHttpResponse> responses;
+    std::vector<std::string> bodies;
+    void setTimeout(int) override {}
+    void abort() override {}
+    void push(std::string body) {
+        CLF::CLFNetwork::CLFHttpResponse response;
+        response.m_statusCode = 200;
+        response.m_body = std::move(body);
+        responses.push_back(std::move(response));
+    }
+    CLF::CLFNetwork::CLFHttpResponse postJson(const std::string&, const std::string& body) override {
+        bodies.push_back(body);
+        if (responses.empty()) throw std::runtime_error("ScriptedCuaHttp exhausted");
+        auto response = std::move(responses.front());
+        responses.pop_front();
+        return response;
+    }
+    CLF::CLFNetwork::CLFHttpResponse postJsonStream(
+        const std::string&, const std::string&, std::function<void(const std::string&)>) override {
+        throw std::runtime_error("ScriptedCuaHttp: stream not expected");
+    }
+};
+
+std::string cuaToolCallBody(const std::string& name, const std::string& id,
+                            const nlohmann::json& arguments) {
+    nlohmann::json function{{"name", name}, {"arguments", arguments.dump()}};
+    nlohmann::json call{{"id", id}, {"type", "function"}, {"function", std::move(function)}};
+    nlohmann::json message{{"role", "assistant"}, {"content", nullptr},
+                           {"tool_calls", nlohmann::json::array({std::move(call)})}};
+    nlohmann::json choice{{"message", std::move(message)}, {"finish_reason", "tool_calls"}};
+    return nlohmann::json{{"choices", nlohmann::json::array({std::move(choice)})}}.dump();
+}
+
+std::string cuaStopBody(const std::string& content) {
+    nlohmann::json choice{{"message", {{"role", "assistant"}, {"content", content}}},
+                          {"finish_reason", "stop"}};
+    return nlohmann::json{{"choices", nlohmann::json::array({std::move(choice)})}}.dump();
 }
 
 #ifdef _WIN32
@@ -1579,6 +1623,67 @@ suite qa_CLFComputerUseManager = [] {
         expect(bounded.find("(未知)") != std::string::npos);
         req.m_title.clear();
         expect(formatComputerUseConfirmPrompt(req).find("(无标题)") != std::string::npos);
+    };
+
+    "真实AgentLoop多模态工具链：模型screenshot→工具结果带tag图片→下一请求manifest自动Armed→click→最终答复"_test = [] {
+        ManagerFixture m;
+        expect(m->on().m_ok);
+        expect(eventually([&] { return m->state() == CLFComputerUseState::Ready; }));
+        m.backend->enqueueCall(scriptedOk(oneWindowListResult()));
+        const auto listed = m->listWindows();
+        expect(listed.m_ok);
+        const std::string token = listed.m_json["windows"][0]["window_id"].get<std::string>();
+        std::vector<std::string> actions;
+        m->setConfirmHandler([&](const CLFComputerUseConfirmRequest& request) {
+            actions.push_back(request.m_action);
+            return CLFCuaConfirmDecision::Allow;
+        });
+
+        auto mock = std::make_shared<ScriptedCuaHttp>();
+        mock->push(cuaToolCallBody("computer_screenshot", "call-shot", nlohmann::json{{"window_id", token}}));
+        mock->push(cuaToolCallBody("computer_click", "call-click",
+                                   nlohmann::json{{"window_id", token}, {"x", 9}, {"y", 11}}));
+        mock->push(cuaStopBody("CUA完成"));
+        CLFAgentConfig config;
+        config.m_apiKey = "test-key";
+        config.m_imageInput = true;
+        config.m_stream = false;
+        config.m_modelName = "deepseek-flash";
+        config.m_maxToolCallIterations = 12;
+        CLFAgentLoop agent(config, mock);
+        agent.setComputerUseManager(&*m);
+        agent.setImageDeliveryObserver(&*m);
+        CLF::CLFTools::registerComputerUseTools(agent, &*m, true);
+        expect(agent.isImageInputEnabled() && agent.isVisionCapableModel());
+        const std::filesystem::path shotPath =
+            std::filesystem::temp_directory_path() / "clf_qa_cua_agentloop_shot.png";
+        {
+            std::ofstream file(shotPath, std::ios::binary | std::ios::trunc);
+            const std::string bytes = std::string("\x89PNG\r\n\x1a\n", 8) + "img";
+            file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        }
+        m.backend->enqueueCall(scriptedOk(screenshotResult(shotPath.string())));
+        m.backend->enqueueCall(scriptedOk(nlohmann::json{{"status", "ok"}, {"processed", 2}}));
+
+        const std::string finalText = agent.runTurn("请操作窗口");
+        expect(finalText.find("CUA完成") != std::string::npos);
+        expect(mock->bodies.size() == 3u);
+        expect(actions.size() == 2u);
+        std::error_code ec;
+        std::filesystem::remove(shotPath, ec);
+        if (actions.size() == 2u) {
+            expect(actions[0] == "screenshot" && actions[1] == "click");
+        }
+        // 第二轮请求（screenshot 工具结果之后）真实携带 PNG 图片；这是 manifest 交付证据。
+        if (mock->bodies.size() >= 2u) {
+            expect(mock->bodies[1].find("image_url") != std::string::npos ||
+                   mock->bodies[1].find("data:image/png;base64,") != std::string::npos);
+        }
+        expect(m.backend->lastMethod() == CLF::CLFCua::CLFCuaMethod::Click);
+        expect(m.backend->lastParams().value("x", -1) == 9 &&
+               m.backend->lastParams().value("y", -1) == 11);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+        expect(m->snapshot().m_deniedCount == 0u);
     };
 
 #ifdef _WIN32
