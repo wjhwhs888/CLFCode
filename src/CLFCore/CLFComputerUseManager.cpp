@@ -3,9 +3,25 @@
 #include "CLFCore/CLFComputerUseManager.hpp"
 
 #include <exception>
+#include <random>
+#include <stdexcept>
 #include <utility>
 
 namespace CLF::CLFCore {
+namespace {
+std::string randomListingNonce() {
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::random_device device;
+    std::string nonce;
+    nonce.reserve(32);
+    for (int i = 0; i < 16; ++i) {
+        const unsigned value = static_cast<unsigned>(device()) & 0xFFu;
+        nonce.push_back(kHex[value >> 4]);
+        nonce.push_back(kHex[value & 0x0Fu]);
+    }
+    return nonce;
+}
+} // namespace
 
 CLFComputerUseManager::CLFComputerUseManager(std::shared_ptr<ICLFCuaBackend> backend,
                                              std::shared_ptr<CLF::CLFCua::ICLFCuaClock> clock)
@@ -95,6 +111,7 @@ CLFComputerUseOperationResult CLFComputerUseManager::on() {
     m_reasonMessage.clear();
     m_observationState = CLFComputerUseObservationState::Closed;
     m_deniedCount = 0;
+    m_windows.clear();
     m_helperVersion.clear();
     m_sessionLocked = false;
     const auto snapshot = publishLocked();
@@ -126,6 +143,7 @@ CLFComputerUseOperationResult CLFComputerUseManager::requestOff() {
     m_reasonMessage.clear();
     m_observationState = CLFComputerUseObservationState::Closed;
     m_deniedCount = 0;
+    m_windows.clear();
     const auto snapshot = publishLocked();
     const std::uint64_t generation = m_generation;
     try {
@@ -204,10 +222,159 @@ void CLFComputerUseManager::runStop(std::uint64_t generation) {
             m_reasonMessage = result.m_error;
         }
         m_observationState = CLFComputerUseObservationState::Closed;
+        m_windows.clear();
+        m_deniedCount = 0;
         snapshot = publishLocked();
         publish = true;
     }
     if (publish) deliver(snapshot);
+}
+
+CLFComputerUseListResult CLFComputerUseManager::listWindows() {
+    CLFComputerUseListResult out;
+    std::lock_guard<std::mutex> callLock(m_callMu);
+    std::uint64_t generation = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_mu);
+        if (m_state == CLFComputerUseState::Disabled) {
+            out.m_errorCode = "CUA_DISABLED";
+            out.m_message = "computer use is off";
+            return out;
+        }
+        if (m_state != CLFComputerUseState::Ready) {
+            out.m_errorCode = "CUA_NOT_READY";
+            out.m_message = "computer use is not ready";
+            return out;
+        }
+        if (!m_masterEnabled) {
+            out.m_errorCode = "CUA_DISABLED";
+            out.m_message = "computer_use.enabled is false";
+            return out;
+        }
+        generation = m_generation;
+    }
+
+    CLF::CLFCua::CLFCuaCallResult reply;
+    try {
+        reply = m_backend ? m_backend->call(CLF::CLFCua::CLFCuaMethod::ListWindows,
+                                            nlohmann::json::object())
+                          : CLF::CLFCua::CLFCuaCallResult{};
+    } catch (...) {
+        reply = CLF::CLFCua::CLFCuaCallResult{};
+        reply.m_faulted = true;
+        reply.m_code = "CUA_HELPER_CRASHED";
+        reply.m_message = "backend list_windows exception";
+    }
+    if (!reply.m_ok) {
+        out.m_ok = false;
+        out.m_errorCode = reply.m_code.empty() ? "CUA_NOT_READY" : reply.m_code;
+        out.m_message = reply.m_message;
+        if (reply.m_faulted) {
+            CLFComputerUseUiSnapshot snapshot;
+            {
+                std::lock_guard<std::mutex> lock(m_mu);
+                if (m_state == CLFComputerUseState::Ready && m_generation == generation) {
+                    m_state = CLFComputerUseState::Faulted;
+                    m_reasonCode = out.m_errorCode;
+                    m_reasonMessage = out.m_message;
+                    m_observationState = CLFComputerUseObservationState::Closed;
+                    m_deniedCount = 0;
+                    m_windows.clear();
+                    snapshot = publishLocked();
+                } else {
+                    return out;
+                }
+            }
+            deliver(snapshot);
+        }
+        return out;
+    }
+
+    try {
+        const auto& result = reply.m_frame.m_result;
+        if (!result.is_object() || !result.contains("windows") || !result["windows"].is_array())
+            throw std::runtime_error("list_windows result missing windows array");
+        const auto& rawWindows = result["windows"];
+        if (rawWindows.size() > 100u) throw std::runtime_error("list_windows exceeded 100 entries");
+        const std::string nonce = randomListingNonce();
+        std::map<std::string, RawWindow> fresh;
+        nlohmann::json publicWindows = nlohmann::json::array();
+        std::size_t sequence = 0;
+        for (const auto& entry : rawWindows) {
+            if (!entry.is_object()) throw std::runtime_error("invalid list_windows entry");
+            const std::string rawId = entry.value("window_id", std::string());
+            if (rawId.empty()) throw std::runtime_error("list_windows entry missing window_id");
+            RawWindow window;
+            window.m_rawId = rawId;
+            window.m_pid = entry.value("pid", std::uint64_t{0});
+            window.m_title = entry.value("title", std::string());
+            window.m_app = entry.value("app", std::string());
+            window.m_clientWidth = entry.value("client_width", 0);
+            window.m_clientHeight = entry.value("client_height", 0);
+            window.m_minimized = entry.value("minimized", false);
+            ++sequence;
+            const std::string token = nonce + ":" + std::to_string(sequence);
+            fresh.emplace(token, std::move(window));
+            const auto& stored = fresh.at(token);
+            publicWindows.push_back({{"window_id", token},
+                                     {"title", stored.m_title},
+                                     {"app", stored.m_app},
+                                     {"pid", stored.m_pid},
+                                     {"client_width", stored.m_clientWidth},
+                                     {"client_height", stored.m_clientHeight},
+                                     {"minimized", stored.m_minimized}});
+        }
+
+        std::string platform = "windows";
+        nlohmann::json routes = nlohmann::json::array({"window_messages"});
+        bool locked = false;
+        {
+            std::lock_guard<std::mutex> lock(m_mu);
+            locked = m_sessionLocked;
+        }
+        if (result.contains("environment") && result["environment"].is_object()) {
+            const auto& environment = result["environment"];
+            if (environment.contains("platform") && environment["platform"].is_string())
+                platform = environment["platform"].get<std::string>();
+            if (environment.contains("input_routes") && environment["input_routes"].is_array())
+                routes = environment["input_routes"];
+            if (environment.contains("session_locked") && environment["session_locked"].is_boolean())
+                locked = environment["session_locked"].get<bool>();
+        }
+        if (platform != "windows" || routes != nlohmann::json::array({"window_messages"})) {
+            throw std::runtime_error("list_windows environment mismatch");
+        }
+        const nlohmann::json publicEnvironment{{"platform", platform},
+                                               {"input_routes", routes},
+                                               {"session_locked", locked}};
+
+        CLFComputerUseUiSnapshot snapshot;
+        {
+            std::lock_guard<std::mutex> lock(m_mu);
+            if (m_state != CLFComputerUseState::Ready || m_generation != generation) {
+                out.m_ok = false;
+                out.m_errorCode = "CUA_NOT_READY";
+                out.m_message = "computer use state changed during list_windows";
+                return out;
+            }
+            m_windows = std::move(fresh);
+            m_observationState = CLFComputerUseObservationState::Closed;
+            m_deniedCount = 0;
+            m_sessionLocked = locked;
+            snapshot = publishLocked();
+        }
+        deliver(snapshot);
+        out.m_ok = true;
+        out.m_json = {{"cua", true}, {"status", "ok"},
+                      {"environment", publicEnvironment},
+                      {"windows", std::move(publicWindows)}};
+        return out;
+    } catch (const std::exception& e) {
+        out.m_ok = false;
+        out.m_errorCode = "CUA_PROTOCOL_ERROR";
+        out.m_message = e.what();
+        return out;
+    }
 }
 
 CLFComputerUseState CLFComputerUseManager::state() const {

@@ -1,23 +1,25 @@
 // CLFComputerUseManager.hpp — CUA 产品会话 Manager（设计 v1.1 §2.2/§3.1/§4；C-high 切片）
 // 本文件是 core 自有 C++ 接口（不跨 DLL ABI、不进入插件 API）。当前切片先落：
-//   - 可注入 ICLFCuaBackend（start/shutdown）与 ICLFCuaClock（复用 CLF::CLFCua）
+//   - 可注入 ICLFCuaBackend（start/shutdown/call）与 ICLFCuaClock（复用 CLF::CLFCua）
 //   - Disabled/Starting/Ready/Stopping/Faulted 状态机、generation、快照 revision
 //   - 逐次 on 前置门禁（master/视觉模型/vision/helper present）
 //   - 非阻塞后台 start/shutdown；旧 generation 结果忽略；UI 快照锁外回调
-// 逐次确认/窗口 token/观察 Armed/工具 authorize 在后续切片接入，本切片不声称那些用例通过。
+//   - list_windows：随机 nonce 窗口 token（绝不透出裸 HWND）+ 元数据净化/新列表替换旧 token
+// 逐次确认/观察 Armed/工具 authorize 在后续切片接入，本切片不声称那些用例通过。
 
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
-#include "CLFComputerUse/CLFCuaClock.hpp"
+#include "CLFComputerUse/CLFCuaClient.hpp"
 
 namespace CLF::CLFCore {
 
@@ -45,12 +47,21 @@ public:
     virtual ~ICLFCuaBackend() = default;
     virtual CLFCuaBackendStartResult start() = 0;
     virtual CLFCuaBackendShutdownResult shutdown() = 0;
+    virtual CLF::CLFCua::CLFCuaCallResult call(CLF::CLFCua::CLFCuaMethod method,
+                                               const nlohmann::json& params) = 0;
 };
 
 struct CLFComputerUseOperationResult {
     bool m_ok = false;
     std::string m_errorCode;
     std::string m_message;
+};
+
+struct CLFComputerUseListResult {
+    bool m_ok = false;
+    std::string m_errorCode;
+    std::string m_message;
+    nlohmann::json m_json = nlohmann::json::object();
 };
 
 // 只读 UI 快照：无 HWND、无正文、无路径、无授权能力；仅显示用。
@@ -82,6 +93,9 @@ public:
     CLFComputerUseOperationResult on();
     // /computer off、F12、reset 初版：立即停用/拒新并 generation++；后台有界 shutdown→Disabled/Faulted。
     CLFComputerUseOperationResult requestOff();
+    // computer_list_windows：Ready 时调用 backend.call(ListWindows,{})；成功将 helper 的裸 HWND
+    // 映射成随机 nonce token（只返回 token 元数据），新列表使全部旧 token/观察失效并重置 denied。
+    CLFComputerUseListResult listWindows();
 
     CLFComputerUseState state() const;
     CLFComputerUseUiSnapshot snapshot() const;
@@ -96,6 +110,18 @@ private:
     void deliver(const CLFComputerUseUiSnapshot& snapshot);
     void runStart(std::uint64_t generation);
     void runStop(std::uint64_t generation);
+
+    struct RawWindow {
+        std::string m_rawId; // helper wire window_id（私有不外露）
+        std::uint64_t m_pid = 0;
+        std::string m_title;
+        std::string m_app;
+        int m_clientWidth = 0;
+        int m_clientHeight = 0;
+        bool m_minimized = false;
+    };
+    std::map<std::string, RawWindow> m_windows; // opaque random token -> raw identity
+    std::mutex m_callMu;                        // 串行化 backend.call（不持状态锁等后端）
 
     std::shared_ptr<ICLFCuaBackend> m_backend;
     std::shared_ptr<CLF::CLFCua::ICLFCuaClock> m_clock;

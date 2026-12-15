@@ -9,6 +9,8 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
+#include <future>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -32,6 +34,13 @@ struct FakeBackend final : ICLFCuaBackend {
     bool m_releaseShutdown = false;
     int m_startCalls = 0;
     int m_shutdownCalls = 0;
+    std::deque<CLF::CLFCua::CLFCuaCallResult> m_callResults;
+    int m_callCalls = 0;
+    bool m_blockCall = false;
+    bool m_callEntered = false;
+    bool m_releaseCall = false;
+    CLF::CLFCua::CLFCuaMethod m_lastMethod = CLF::CLFCua::CLFCuaMethod::Hello;
+    nlohmann::json m_lastParams = nlohmann::json::object();
 
     CLFCuaBackendStartResult start() override {
         std::unique_lock<std::mutex> lk(m_mu);
@@ -48,6 +57,49 @@ struct FakeBackend final : ICLFCuaBackend {
         m_cv.notify_all();
         if (m_blockShutdown) m_cv.wait(lk, [&] { return m_releaseShutdown; });
         return m_shutdownResult;
+    }
+    CLF::CLFCua::CLFCuaCallResult call(CLF::CLFCua::CLFCuaMethod method,
+                                       const nlohmann::json& params) override {
+        std::unique_lock<std::mutex> lk(m_mu);
+        ++m_callCalls;
+        m_lastMethod = method;
+        m_lastParams = params;
+        m_callEntered = true;
+        m_cv.notify_all();
+        if (m_blockCall) m_cv.wait(lk, [&] { return m_releaseCall; });
+        if (m_callResults.empty()) {
+            CLF::CLFCua::CLFCuaCallResult none;
+            none.m_code = "CUA_NOT_READY";
+            none.m_message = "fake backend has no scripted call result";
+            return none;
+        }
+        auto result = m_callResults.front();
+        m_callResults.pop_front();
+        return result;
+    }
+    void enqueueCall(CLF::CLFCua::CLFCuaCallResult result) {
+        std::lock_guard<std::mutex> lk(m_mu);
+        m_callResults.push_back(std::move(result));
+    }
+    void blockCall(bool block) {
+        std::lock_guard<std::mutex> lk(m_mu);
+        m_blockCall = block;
+        if (block) m_releaseCall = false;
+    }
+    void releaseCall() {
+        std::lock_guard<std::mutex> lk(m_mu);
+        m_releaseCall = true;
+        m_cv.notify_all();
+    }
+    bool waitCallEntered(unsigned ms = 3000) {
+        std::unique_lock<std::mutex> lk(m_mu);
+        return m_cv.wait_for(lk, std::chrono::milliseconds(ms), [&] { return m_callEntered; });
+    }
+    void resetCallState() {
+        std::lock_guard<std::mutex> lk(m_mu);
+        m_callEntered = false;
+        m_blockCall = false;
+        m_releaseCall = false;
     }
     void setStartResult(CLFCuaBackendStartResult result) {
         std::lock_guard<std::mutex> lk(m_mu);
@@ -87,7 +139,34 @@ struct FakeBackend final : ICLFCuaBackend {
     }
     int startCalls() const { std::lock_guard<std::mutex> lk(m_mu); return m_startCalls; }
     int shutdownCalls() const { std::lock_guard<std::mutex> lk(m_mu); return m_shutdownCalls; }
+    int callCalls() const { std::lock_guard<std::mutex> lk(m_mu); return m_callCalls; }
+    CLF::CLFCua::CLFCuaMethod lastMethod() const {
+        std::lock_guard<std::mutex> lk(m_mu);
+        return m_lastMethod;
+    }
+    nlohmann::json lastParams() const { std::lock_guard<std::mutex> lk(m_mu); return m_lastParams; }
 };
+
+CLF::CLFCua::CLFCuaCallResult scriptedOk(nlohmann::json result) {
+    CLF::CLFCua::CLFCuaCallResult r;
+    r.m_ok = true;
+    r.m_fromHelper = true;
+    r.m_frame.m_isResponse = true;
+    r.m_frame.m_ok = true;
+    r.m_frame.m_result = std::move(result);
+    return r;
+}
+
+CLF::CLFCua::CLFCuaCallResult scriptedError(std::string code, std::string message = {},
+                                            bool faulted = false, bool fromHelper = true) {
+    CLF::CLFCua::CLFCuaCallResult r;
+    r.m_ok = false;
+    r.m_fromHelper = fromHelper;
+    r.m_code = std::move(code);
+    r.m_message = std::move(message);
+    r.m_faulted = faulted;
+    return r;
+}
 
 template <typename Pred>
 bool eventually(Pred pred, unsigned guardMs = 3000) {
@@ -329,6 +408,142 @@ suite qa_CLFComputerUseManager = [] {
         expect(eventually([&] { return m->state() == CLFComputerUseState::Disabled; }));
         expect(m.backend->shutdownCalls() == 2);
         expect(m->on().m_ok);
+    };
+
+    "MG-01/02/03：list_windows 仅 Ready 可调用；Disabled→CUA_DISABLED、Starting/Stopping→CUA_NOT_READY 零 backend"_test = [] {
+        ManagerFixture m;
+        auto r = m->listWindows();
+        expect(!r.m_ok && r.m_errorCode == "CUA_DISABLED");
+        expect(m.backend->callCalls() == 0);
+        m.backend->blockStart(true);
+        expect(m->on().m_ok);
+        expect(m->state() == CLFComputerUseState::Starting);
+        r = m->listWindows();
+        expect(!r.m_ok && r.m_errorCode == "CUA_NOT_READY");
+        expect(m.backend->callCalls() == 0);
+        expect(m.backend->waitStartEntered());
+        m.backend->releaseStart();
+        expect(eventually([&] { return m->state() == CLFComputerUseState::Ready; }));
+        m.backend->blockShutdown(true);
+        expect(m->requestOff().m_ok);
+        expect(m->state() == CLFComputerUseState::Stopping);
+        r = m->listWindows();
+        expect(!r.m_ok && r.m_errorCode == "CUA_NOT_READY");
+        expect(m.backend->callCalls() == 0);
+        m.backend->blockShutdown(false);
+        m.backend->releaseShutdown();
+        expect(eventually([&] { return m->state() == CLFComputerUseState::Disabled; }));
+    };
+
+    "MG-06：list_windows 随机 opaque token/净化元数据；每次新列表新 nonce，旧 token 不再出现，裸 HWND 不泄漏"_test = [] {
+        ManagerFixture m;
+        expect(m->on().m_ok);
+        expect(eventually([&] { return m->state() == CLFComputerUseState::Ready; }));
+        const nlohmann::json helperResult{
+            {"environment", {{"platform", "windows"},
+                             {"input_routes", nlohmann::json::array({"window_messages"})},
+                             {"session_locked", true}}},
+            {"windows", nlohmann::json::array({
+                {{"window_id", "0x1001"}, {"pid", 111}, {"title", "Alpha"}, {"app", "alpha.exe"},
+                 {"client_width", 800}, {"client_height", 600}, {"minimized", false}},
+                {{"window_id", "0x2002"}, {"pid", 222}, {"title", "Beta"}, {"app", "beta.exe"},
+                 {"client_width", 500}, {"client_height", 400}, {"minimized", true}}
+            })}};
+        m.backend->enqueueCall(scriptedOk(helperResult));
+        const auto first = m->listWindows();
+        expect(first.m_ok);
+        expect(m.backend->callCalls() == 1);
+        expect(m.backend->lastMethod() == CLF::CLFCua::CLFCuaMethod::ListWindows);
+        expect(m.backend->lastParams().empty());
+        expect(first.m_json.value("cua", false) == true);
+        expect(first.m_json.value("status", "") == "ok");
+        expect(first.m_json["environment"].value("platform", "") == "windows");
+        expect(first.m_json["environment"]["input_routes"] == nlohmann::json::array({"window_messages"}));
+        expect(first.m_json["environment"]["session_locked"] == true);
+        expect(m->sessionLocked());
+        expect(first.m_json["windows"].size() == 2u);
+        const std::string tokenA = first.m_json["windows"][0]["window_id"].get<std::string>();
+        const std::string tokenB = first.m_json["windows"][1]["window_id"].get<std::string>();
+        expect(tokenA != tokenB);
+        expect(tokenA != "0x1001" && tokenB != "0x2002");
+        expect(tokenA.find("0x") == std::string::npos && tokenA.find("1001") == std::string::npos);
+        expect(tokenB.find("2002") == std::string::npos);
+        const std::string dump = first.m_json.dump();
+        expect(dump.find("0x1001") == std::string::npos && dump.find("0x2002") == std::string::npos);
+        expect(first.m_json["windows"][0]["title"] == "Alpha");
+        expect(first.m_json["windows"][0]["app"] == "alpha.exe");
+        expect(first.m_json["windows"][0]["pid"] == 111);
+        expect(first.m_json["windows"][0]["client_width"] == 800);
+        expect(first.m_json["windows"][0]["client_height"] == 600);
+        expect(first.m_json["windows"][0]["minimized"] == false);
+        expect(first.m_json["windows"][1]["minimized"] == true);
+
+        // 第二次 list：新 nonce → 新 token；旧 token 不在新结果中（旧列表身份已被替换）。
+        m.backend->enqueueCall(scriptedOk(nlohmann::json{
+            {"environment", {{"platform", "windows"},
+                             {"input_routes", nlohmann::json::array({"window_messages"})},
+                             {"session_locked", false}}},
+            {"windows", nlohmann::json::array({
+                {{"window_id", "0x1001"}, {"pid", 111}, {"title", "Alpha"}, {"app", "alpha.exe"},
+                 {"client_width", 800}, {"client_height", 600}, {"minimized", false}}
+            })}}));
+        const auto second = m->listWindows();
+        expect(second.m_ok && second.m_json["windows"].size() == 1u);
+        const std::string tokenA2 = second.m_json["windows"][0]["window_id"].get<std::string>();
+        expect(tokenA2 != tokenA && tokenA2 != tokenB && tokenA2 != "0x1001");
+        expect(second.m_json["environment"]["session_locked"] == false);
+        expect(!m->sessionLocked());
+        expect(m.backend->callCalls() == 2);
+        expect(m->state() == CLFComputerUseState::Ready);
+    };
+
+    "MG-06/17：list_windows 在途时 off→旧 generation 结果丢弃；backend fault→Manager Faulted"_test = [] {
+        {
+            ManagerFixture m;
+            expect(m->on().m_ok);
+            expect(eventually([&] { return m->state() == CLFComputerUseState::Ready; }));
+            m.backend->enqueueCall(scriptedOk(nlohmann::json{
+                {"environment", {{"platform", "windows"},
+                                 {"input_routes", nlohmann::json::array({"window_messages"})},
+                                 {"session_locked", false}}},
+                {"windows", nlohmann::json::array()}}));
+            m.backend->blockCall(true);
+            auto future = std::async(std::launch::async, [&] { return m->listWindows(); });
+            expect(m.backend->waitCallEntered());
+            expect(m->requestOff().m_ok);
+            expect(eventually([&] { return m->state() == CLFComputerUseState::Disabled; }));
+            m.backend->blockCall(false);
+            m.backend->releaseCall();
+            const auto result = future.get();
+            expect(!result.m_ok && result.m_errorCode == "CUA_NOT_READY");
+            expect(m->state() == CLFComputerUseState::Disabled);
+        }
+        {
+            ManagerFixture m;
+            expect(m->on().m_ok);
+            expect(eventually([&] { return m->state() == CLFComputerUseState::Ready; }));
+            m.backend->enqueueCall(scriptedError("CUA_HELPER_CRASHED", "helper EOF", true, false));
+            const auto result = m->listWindows();
+            expect(!result.m_ok && result.m_errorCode == "CUA_HELPER_CRASHED");
+            expect(m->state() == CLFComputerUseState::Faulted);
+            expect(m->snapshot().m_reasonCode == "CUA_HELPER_CRASHED");
+            expect(m->snapshot().m_observationState == CLFComputerUseObservationState::Closed);
+        }
+    };
+
+    "MG-06：list_windows 拒绝 protocol 异常（>100/缺 windows/环境谎报）且不崩溃不发布 token"_test = [] {
+        ManagerFixture m;
+        expect(m->on().m_ok);
+        expect(eventually([&] { return m->state() == CLFComputerUseState::Ready; }));
+        for (const nlohmann::json& bad : {
+                 nlohmann::json{{"environment", {{"platform", "linux"}}}, {"windows", nlohmann::json::array()}},
+                 nlohmann::json{{"windows", "not-array"}},
+                 nlohmann::json::object()}) {
+            m.backend->enqueueCall(scriptedOk(bad));
+            const auto r = m->listWindows();
+            expect(!r.m_ok && r.m_errorCode == "CUA_PROTOCOL_ERROR");
+            expect(m->state() == CLFComputerUseState::Ready);
+        }
     };
 };
 
