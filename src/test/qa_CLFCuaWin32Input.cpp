@@ -3,6 +3,7 @@
 #include <boost/ut.hpp>
 #include <atomic>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "CLFCuaHelper/CLFCuaWin32Input.hpp"
@@ -14,6 +15,7 @@ namespace {
 
 struct Recorded { UINT msg; WPARAM wp; LPARAM lp; };
 std::vector<Recorded> g_recorded;
+HANDLE g_charSignal = nullptr;
 
 LRESULT CALLBACK probeWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK ||
@@ -22,7 +24,10 @@ LRESULT CALLBACK probeWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         msg == WM_CHAR || msg == WM_KEYDOWN || msg == WM_KEYUP ||
         msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL) {
         g_recorded.push_back({msg, wp, lp});
-        if (msg == WM_CHAR) return 0;
+        if (msg == WM_CHAR) {
+            if (g_charSignal != nullptr && wp == 'A') { Sleep(50); SetEvent(g_charSignal); Sleep(50); }
+            return 0;
+        }
     }
     if (msg == WM_DESTROY) return 0;
     return DefWindowProcW(hwnd, msg, wp, lp);
@@ -126,6 +131,24 @@ suite qa_CLFCuaWin32Input = [] {
         expect(g_recorded.empty());
         const auto empty = sendInputMessagesBounded(probe.m_hwnd, {});
         expect(empty.m_ok && empty.m_processed == 0);
+    };
+    "真实取消旗标：首字符处理中由另一线程置位→只处理1个，立即停发后续并报ERROR_CANCELLED"_test = [] {
+        ProbeWindow probe;
+        expect(probe.m_hwnd != nullptr);
+        if (!probe.m_hwnd) return;
+        HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        expect(ev != nullptr);
+        if (!ev) return;
+        g_charSignal = ev;
+        std::atomic_bool cancel{false};
+        const auto text = planTypeText("ABCDE");
+        std::thread watcher([&]() { WaitForSingleObject(ev, 2000); cancel.store(true); });
+        const auto out = sendInputMessagesBounded(probe.m_hwnd, text.m_messages, 250, &cancel);
+        watcher.join();
+        g_charSignal = nullptr; CloseHandle(ev);
+        expect(!out.m_ok && out.m_cancelled && out.m_lastError == ERROR_CANCELLED);
+        expect(out.m_processed == 1);
+        expect(g_recorded.size() == 1u && g_recorded[0].msg == WM_CHAR && g_recorded[0].wp == 'A');
     };
 };
 
