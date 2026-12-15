@@ -68,6 +68,14 @@ add_library(clf_cua_helper_core STATIC
 )
 target_include_directories(clf_cua_helper_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
+if(WIN32)
+    add_library(clf_cua_helper_win32 STATIC
+        CLFCuaHelper/CLFCuaWin32Input.cpp
+    )
+    target_link_libraries(clf_cua_helper_win32 PUBLIC clf_cua_helper_core user32)
+    target_include_directories(clf_cua_helper_win32 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+endif()
+
 # ============================================================================
 # CLFCapabilities — 能力层雏形（C1：FileOps/Diff 归属修正，依赖 clf_types 单向）
 # 阶段 2 试点时 FileOps 域迁 DLL，此目标即迁移单元

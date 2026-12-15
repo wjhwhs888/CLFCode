@@ -42,6 +42,9 @@ clf_add_test(qa_CLFCuaProtocol      clf_cua)
 clf_add_test(qa_CLFCuaHelperCore    clf_cua_helper_core)
 clf_add_test(qa_CLFCuaClient        clf_cua)
 clf_add_test(qa_CLFCuaInputPlan     clf_cua_helper_core)
+if(WIN32)
+    clf_add_test(qa_CLFCuaWin32Input clf_cua_helper_win32)
+endif()
 
 # —— clf_capabilities ——
 clf_add_test(qa_CLFFileOps          clf_capabilities)
