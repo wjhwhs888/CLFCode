@@ -35,6 +35,8 @@ public:
     bool handshake(std::string& error);
     std::string helperVersion() const { return m_helperVersion; }
     bool sessionLocked() const { return m_sessionLocked; }
+    bool ready() const { return m_process != nullptr && !m_helperVersion.empty() && !m_faulted; }
+    bool faulted() const { return m_faulted; }
     bool shutdown(std::string& error);
     void terminate();   // TerminateJobObject（或进程兜底）并等待/释放；幂等
     void setReadTimeoutMs(unsigned timeoutMs) { m_readTimeoutMs = timeoutMs; } // 0=阻塞；真实墙钟轮询，不是FakeClock
@@ -58,6 +60,7 @@ private:
     CLFCuaPendingTable m_pending;
     std::string m_helperVersion;
     bool m_sessionLocked = false;
+    bool m_faulted = false;
 };
 } // namespace CLF::CLFCua
 #endif

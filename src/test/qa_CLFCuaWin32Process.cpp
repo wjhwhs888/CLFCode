@@ -22,7 +22,9 @@ suite qa_CLFCuaWin32Process = [] {
         std::string err;
         expect(proc.start(helper, err));
         if (!proc.running()) return;
+        expect(!proc.faulted() && !proc.ready());
         expect(proc.handshake(err));
+        expect(proc.ready() && !proc.faulted());
         expect(proc.helperVersion() == "cua-helper-0.1-c-low");
         expect(!proc.sessionLocked());
         CLFCuaFrame r;
@@ -199,6 +201,7 @@ suite qa_CLFCuaWin32Process = [] {
             expect(!late.m_targetTerminalReceived && !late.m_cancelAckReceived);
             expect(proc.lateAbsorbedCount() == 0u);
             expect(!proc.running());
+            expect(proc.faulted() && !proc.ready());
             expect(watched != nullptr && WaitForSingleObject(watched, 3000) == WAIT_OBJECT_0);
             if (watched) CloseHandle(watched);
         }

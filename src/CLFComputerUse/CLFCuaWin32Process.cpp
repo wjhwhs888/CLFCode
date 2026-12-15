@@ -57,7 +57,7 @@ bool CLFCuaWin32HelperProcess::start(const std::wstring& helperPath, std::string
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     m_process = pi.hProcess; m_input = inW; m_output = outR; m_lastId = 0; m_pending = CLFCuaPendingTable();
-    m_helperVersion.clear(); m_sessionLocked = false; return true;
+    m_helperVersion.clear(); m_sessionLocked = false; m_faulted = false; return true;
 }
 bool CLFCuaWin32HelperProcess::writeFrame(const std::vector<std::uint8_t>& bytes, std::string& error) {
     std::size_t off = 0;
@@ -120,9 +120,9 @@ bool CLFCuaWin32HelperProcess::handshake(std::string& error) {
     CLFCuaFrame r;
     const bool got = request(CLFCuaMethod::Hello, nlohmann::json::object(), r, error);
     m_readTimeoutMs = old;
-    if (!got) return false;
-    if (!r.m_ok) { error = "hello error " + r.m_error.m_code; return false; }
-    if (!validateHelloResult(r.m_result, error)) return false;
+    if (!got) { m_faulted = true; return false; }
+    if (!r.m_ok) { error = "hello error " + r.m_error.m_code; m_faulted = true; return false; }
+    if (!validateHelloResult(r.m_result, error)) { m_faulted = true; return false; }
     m_helperVersion = r.m_result["helperVersion"].get<std::string>();
     m_sessionLocked = r.m_result["session_locked"].get<bool>();
     return true;
@@ -175,6 +175,7 @@ bool CLFCuaWin32HelperProcess::cancelOrTerminateAfterTimeout(std::uint64_t targe
                                                               std::string& error, unsigned graceMs) {
     if (cancelAfterTimeout(targetId, outcome, error, graceMs)) return true;
     terminate();   // grace/读错误用尽：Job 强杀，进程层 Fault；上层状态机仍须自行置 Faulted
+    m_faulted = true;
     return false;
 }
 } // namespace CLF::CLFCua
