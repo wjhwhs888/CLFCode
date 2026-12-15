@@ -27,7 +27,7 @@
 ## 2. 最新实测
 
 - Debug 全量构建 exit 0。
-- `ctest --test-dir build -C Debug --output-on-failure -j6`：**60/60 passed，11.87s**（LIVE 键盘路由修复后实测）。
+- `ctest --test-dir build -C Debug --output-on-failure -j6`：**60/60 passed，11.71s**（LIVE scroll/文件写入修复后实测）。
 - `.\bin\Debug\CLFCode.exe --version`：`v0.10.1`，exit 0。
 - `qa_CLFComputerUseManager`：**33 tests / 1036 asserts**；含真实 helper 端到端、mock AgentLoop 链与输入/截图 Attempt、执行前/在途取消并发/F12 Cancel 测试，连续5次独立运行全过。
 - `qa_CLFComputerUseTools`：**7 tests / 194 asserts**。
@@ -52,11 +52,11 @@
 - 状态事件/状态徽标/实时刷新仅最小命令与最终 ToolFinished 文案，未完成完整视觉与状态恢复。
 
 ### 整体验收
-- **真实 DeepSeek API + 真实视觉模型 LIVE 已部分运行并通过**：读 testCLFCode README 的真实基线成功；真实模型经六工具对 WinForms TextBox 实际 list/screenshot/视觉读取/click/type_text/press_key Enter 均验证生效（独立 TextBox 校验文件确认文本）。LIVE 发现键盘消息误发顶层/缺 WM_CHAR，修复后真实 API 再验证通过。详情见 `.dsh/CUA-LIVE-验证报告.md`。尚未做真实模型 `computer_scroll` LIVE、F12/确认条人工终端 smoke、真实模型改 testCLFCode 文件任务；未签整体验收。
+- **真实 DeepSeek API + 真实视觉模型 LIVE 已运行并通过主要交互链**：真实模型经六工具对 WinForms TextBox 实际 list/screenshot/视觉读取/click/type_text/press_key Enter/computer_scroll 向下与向上均验证生效（独立 TextBox 文本与 firstVisible 0→21→3 观测）。真实模型在一次性 testCLFCode 副本创建文件经 SHA-256 快照验证通过。LIVE 发现并修复键盘消息误发顶层/缺 WM_CHAR，以及 `--project-root` 未切换 cwd 导致相对路径文件工具误写启动目录。详情见 `.dsh/CUA-LIVE-验证报告.md`。**尚未做**：真实 FTXUI 终端人工确认条/F12 手工 smoke；未直接修改原始 testCLFCode（用完整一次性副本保护）；未签整体验收。
 - E2E 代表应用、完整 HT 身份/ACL/并发锁细分、正式总验收报告与签署未完成。
 - `config/README.md`/模板已加 `computer_use.enabled`，但完整用户文档/排障/取消键说明仍待补。
 
 ## 4. 接手建议
 
 1. 先读 `.dsh/PROGRESS.md` 最新 Round 记录及本报告。
-2. 补 TUI F12/确认条人工终端 smoke、真实模型 scroll LIVE；随后决定是否签整体 PASS。
+2. 仅余真实 TTY 下的 TUI F12/确认条人工 smoke；随后决定是否签整体 PASS。

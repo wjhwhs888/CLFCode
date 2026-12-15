@@ -91,6 +91,17 @@ int main(int argc, char* argv[]) {
     std::string projectRoot = args.projectRoot.empty()
         ? CLF::CLFCore::CLFConfigLoader::findProjectRoot()
         : args.projectRoot;
+    if (!args.projectRoot.empty()) {
+        // --project-root 声明的是 Workspace root：相对路径文件工具/命令执行使用
+        // std::filesystem::current_path 作为工作区，必须真实切换进程 cwd；
+        // 仅用于日志/历史路径拼接会让 write_file 等误写启动目录（LIVE 实抓）。
+        std::error_code cwdEc;
+        std::filesystem::current_path(std::filesystem::u8path(projectRoot), cwdEc);
+        if (cwdEc) {
+            std::cerr << "[Error] Cannot enter --project-root: " << projectRoot << std::endl;
+            return 1;
+        }
+    }
 
     std::string configPath = args.configPath.empty()
         ? projectRoot + "/config/agent_settings.local.json"
