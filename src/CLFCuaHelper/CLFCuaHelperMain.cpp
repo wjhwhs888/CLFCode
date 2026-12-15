@@ -177,7 +177,14 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown)
         const auto plan = planPressKey(p["key"].get<std::string>());
         if (!plan.ok()) return sendError(id, "CUA_INPUT_UNSUPPORTED", "single whitelisted key only");
         const auto out = sendInputMessagesBounded(*hwnd, plan.m_messages);
-        if (!out.m_ok) return sendInputFailure(id, out);
+        if (!out.m_ok) {
+            // down 已成功而 up 失败/超时：在单事件上限内再尝试一次最终 KeyUp 释放。
+            if (out.m_processed > 0 && !plan.m_messages.empty() &&
+                plan.m_messages.back().m_message == CLFWinMessage::KeyUp) {
+                (void)sendInputMessagesBounded(*hwnd, {plan.m_messages.back()}, kEventTimeoutMs);
+            }
+            return sendInputFailure(id, out);
+        }
         return sendOk(id, nlohmann::json{{"status", "ok"}, {"processed", out.m_processed}});
     }
     case CLFCuaMethod::Screenshot: {
