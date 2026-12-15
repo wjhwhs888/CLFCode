@@ -26,9 +26,9 @@
 | qa_CLFCuaTempStorage | 3 | 86 | 私有目录/nonce/CREATE_NEW/owner marker/孤儿 GC |
 | qa_CLFCuaWin32Windows | 8 | 96 | 真实枚举/过滤/cloaked/截断/100上限/格式/叶命中 |
 | qa_CLFCuaHelperProcess | 1 | 42 | 真实 helper 匿名管道/异步 BUSY/隐私哨兵/stderr/临时目录清理 |
-| qa_CLFCuaWin32Process | 23 | 288 | 真实父进程/Job/截图落盘/真实输入及取消/partial/释放重试/水平滚轮 |
+| qa_CLFCuaWin32Process | 23 | 293 | 真实父进程/Job/截图落盘/真实输入及取消/partial/释放重试/水平滚轮/HT-10不扰动 |
 | qa_CLFCuaClient | 30 | 660 | 独立读线程/条件队列/FakeClock/FakeTransport/真实客户端集成 |
-| **合计** | **93** | **1531** | 旧 target 均保持通过 |
+| **合计** | **93** | **1536** | 旧 target 均保持通过 |
 
 另：`qa_CLFCuaClient` 自身连续独立重跑数十次通过；`qa_CLFCuaWin32Windows`、`qa_CLFCuaWin32Capture`、`qa_CLFCuaHelperProcess`、`qa_CLFCuaWin32Process` 各自多次重跑通过。
 
@@ -73,7 +73,7 @@
 | HT-07 | PASS(核心) | 纯函数 x/y ±、zDelta方向倍率、屏幕坐标/越界拒绝；真实 helper 垂直 wheel zDelta=240 与水平 WM_MOUSEHWHEEL x正→zDelta=-120、lParam屏幕点均被夹具收到。 |
 | HT-08 | PASS(核心) | 纯计划 ASCII/中文/空格标点/2048上限/2049/空/控制/孤立代理/emoji/坏UTF8；真实 helper type_text 中文+ASCII逐码元到达；真实哨兵 S3cr3t-秘密-Z9 实际目标严格一致/sent_units=12；错误不回显正文、stderr 0；独立 stderr 不混 stdout。 |
 | HT-09 | PASS(核心) | 纯 press_key 白名单/扩展 bit24/down→up/非法零事件；真实 Delete down/up；helper 严格 schema 对 modifiers/未知字段 CUA_INPUT_UNSUPPORTED 零 KEYDOWN，错类型 CUA_INVALID_PARAMS 不崩。 |
-| HT-10 | 未完成 | 尚未自动化比较动作前后前台 HWND/GetCursorPos/剪贴板序号；代码只调用 SendMessageTimeoutW、无 SendInput 参数路径，但不以代码审查替代测试 PASS。 |
+| HT-10 | PASS(核心) | 真实 helper 同一场景连续执行 TypeText、Click(left double/right/middle)、PressKey、Scroll(y/x) 全部真实输入类；动作前基线 `GetForegroundWindow()`、`GetCursorPos()`、`GetClipboardSequenceNumber()` 与全部动作后严格相等（前台HWND/真实指针坐标/剪贴板序号零变化）。hello routes 已由 handshake validateHelloResult 精确校验 window_messages；无系统输入参数路径（代码只 SendMessageTimeoutW，不调用 SendInput/剪贴板 API）。未在真实多窗口焦点切换竞态下重复。 |
 | HT-11 | 未完成 | 错 PID/startTime/销毁/HWND 重用/同名/覆盖其他进程顶层身份矩阵未做；当前 helper 仅 IsWindow/后代命中；高层 token 身份预计 C-high Manager。 |
 | HT-12 | PASS(核心) | 真实部分 type 第2字符超时、click UP超时、press_key UP超时及 KeyUp重试、right/middle UP重试、double 第三事件超时只重试最后UP、scroll单事件超时/首事件DOWN超时 uncertain/dispatched语义，均有真实消息计数。非全部组合穷举。 |
 | HT-13 | PASS(核心) | 真实在途 cancel type_text/click/scroll/press_key 覆盖 accepted:true→partial CANCELLED/释放/正常先完成胜出/同helper复用/新client真实cancel；FakeClock grace/wake及真实shutdown-in-flight。 |
@@ -91,7 +91,6 @@
 
 ## 七、仍不签整体 PASS 的剩余项（下一步）
 
-- HT-10 真实环境不扰动断言（前台/指针/剪贴板）。
 - HT-11 身份/错窗口/其他进程顶层覆盖矩阵（含 Manager token/startTime 归 C-high）。
 - HT-05 更完整 ACL/逐级 reparse 攻击/并发活跃锁矩阵；HT-12/13 组合穷举与更多目标慢响应阶段。
 - HT-14 会话锁定 provider（Manager/C-high）；HT-16 权限环境/风险接受。

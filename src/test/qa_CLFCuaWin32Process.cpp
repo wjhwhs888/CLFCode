@@ -418,6 +418,12 @@ suite qa_CLFCuaWin32Process = [] {
             wchar_t idbuf[32]{}; std::swprintf(idbuf, 32, L"0x%llX", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(target)));
             std::string id; for (wchar_t c : std::wstring(idbuf)) id.push_back(static_cast<char>(c));
             CLFCuaFrame r;
+            // HT-10 基线：真实 helper 全部四类输入前后，前台窗口/真实指针/剪贴板序号不得改变
+            // （只允许窗口定向同步消息，不得 SendInput/抢焦点/动真实指针/改剪贴板）。
+            const HWND foregroundBefore = GetForegroundWindow();
+            POINT cursorBefore{};
+            expect(GetCursorPos(&cursorBefore) != 0);
+            const DWORD clipboardBefore = GetClipboardSequenceNumber();
             expect(proc.request(CLFCuaMethod::TypeText, nlohmann::json{{"window_id", id}, {"text", "Hi你"}}, r, err));
             expect(r.m_ok && r.m_result["sent_utf16_units"].get<int>() == 3);
             { std::lock_guard<std::mutex> lock(g_typedMutex); expect(g_typed == L"Hi\u4F60"); }
@@ -495,6 +501,11 @@ suite qa_CLFCuaWin32Process = [] {
                     expect(g_typedRecords[2].lp == MAKELPARAM(31, 33) && g_typedRecords[3].lp == MAKELPARAM(31, 33));
                 }
             }
+            expect(GetForegroundWindow() == foregroundBefore);
+            POINT cursorAfter{};
+            expect(GetCursorPos(&cursorAfter) != 0);
+            expect(cursorAfter.x == cursorBefore.x && cursorAfter.y == cursorBefore.y);
+            expect(GetClipboardSequenceNumber() == clipboardBefore);
             expect(proc.shutdown(err));
         }
         PostThreadMessageW(tid.load(), WM_QUIT, 0, 0); pump.join(); UnregisterClassW(cls.c_str(), inst);
