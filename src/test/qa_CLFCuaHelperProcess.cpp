@@ -115,6 +115,12 @@ suite qa_CLFCuaHelperProcess = [] {
         const auto wins = recvResp(outR);
         expect(wins.m_status == CLFDecodeStatus::Ok && wins.m_frame.m_ok);
         expect(wins.m_frame.m_result.value("windows", nlohmann::json::array()).is_array());
+        // 已正常结算的普通请求再收到取消：独立id ack必须如实already_settled，不改变旧结果。
+        expect(sendReq(inW, 12, CLFCuaMethod::Cancel, nlohmann::json{{"target_id", 2}}));
+        const auto lateCancel = recvResp(outR);
+        expect(lateCancel.m_status == CLFDecodeStatus::Ok && lateCancel.m_frame.m_id == 12u && lateCancel.m_frame.m_ok);
+        expect(!lateCancel.m_frame.m_result.value("accepted", true));
+        expect(lateCancel.m_frame.m_result.value("reason", std::string()) == "already_settled");
         expect(sendReq(inW, 3, CLFCuaMethod::Click, nlohmann::json{{"window_id", "0x1"}, {"x", 1}, {"y", 1}}));
         const auto bad = recvResp(outR);
         expect(bad.m_frame.m_isResponse && !bad.m_frame.m_ok && bad.m_frame.m_error.m_code == "CUA_INVALID_PARAMS");
