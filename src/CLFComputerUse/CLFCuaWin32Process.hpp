@@ -24,6 +24,7 @@ public:
     bool request(CLFCuaMethod method, const nlohmann::json& params, CLFCuaFrame& response, std::string& error);
     bool shutdown(std::string& error);
     bool running() const { return m_process != nullptr; }
+    std::uint32_t processId() const { return m_process ? GetProcessId(m_process) : 0; }
     std::uint64_t lastId() const { return m_lastId; }
 private:
     bool writeFrame(const std::vector<std::uint8_t>& bytes, std::string& error);

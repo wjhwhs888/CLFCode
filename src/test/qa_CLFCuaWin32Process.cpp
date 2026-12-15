@@ -23,5 +23,32 @@ suite qa_CLFCuaWin32Process = [] {
         expect(proc.shutdown(err));
         expect(!proc.running());
     };
+    "Job KILL_ON_JOB_CLOSE：真实helper存活时析构父对象→外部进程句柄观察到终止且Job关闭"_test = [] {
+        wchar_t self[MAX_PATH]{}; GetModuleFileNameW(nullptr, self, MAX_PATH);
+        const std::wstring helper = (std::filesystem::path(self).parent_path() / L"CLFCuaHelper.exe").wstring();
+        HANDLE watched = nullptr;
+        DWORD pid = 0;
+        {
+            CLFCuaWin32HelperProcess proc; std::string err;
+            expect(proc.start(helper, err));
+            if (!proc.running()) return;
+            pid = proc.processId();
+            expect(pid != 0u);
+            watched = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            expect(watched != nullptr);
+            CLFCuaFrame r;
+            expect(proc.request(CLFCuaMethod::Hello, nlohmann::json::object(), r, err));
+            expect(r.m_ok);
+            if (watched) expect(WaitForSingleObject(watched, 0) == WAIT_TIMEOUT);
+            // 故意不 shutdown；父对象析构关闭 Job → KILL_ON_JOB_CLOSE 终止 helper。
+        }
+        if (watched) {
+            expect(WaitForSingleObject(watched, 3000) == WAIT_OBJECT_0);
+            DWORD code = 0; GetExitCodeProcess(watched, &code);
+            expect(code != STILL_ACTIVE);
+            CloseHandle(watched);
+        }
+        (void)pid;
+    };
 };
 int main() {}

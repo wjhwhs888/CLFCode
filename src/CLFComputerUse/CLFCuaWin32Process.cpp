@@ -63,7 +63,7 @@ bool CLFCuaWin32HelperProcess::writeFrame(const std::vector<std::uint8_t>& bytes
     return true;
 }
 bool CLFCuaWin32HelperProcess::readFrame(CLFCuaFrame& frame, std::string& error) {
-    std::uint32_t len = 0; DWORD got = 0;
+    std::uint32_t len = 0;
     auto readExact = [&](void* dst, DWORD n) { DWORD off = 0; auto* p = static_cast<char*>(dst); while (off < n) { DWORD r = 0; if (!ReadFile(m_output, p + off, n - off, &r, nullptr) || !r) return false; off += r; } return true; };
     if (!readExact(&len, 4)) { error = "EOF reading header"; return false; }
     if (len == 0 || len > kMaxResponseBytes) { error = "bad length"; return false; }
