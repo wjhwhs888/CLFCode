@@ -8,6 +8,7 @@
 #endif
 #include <windows.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -16,14 +17,24 @@
 
 namespace CLF::CLFCua {
 
+inline constexpr std::size_t kMaxListedWindows = 100;
+inline constexpr std::size_t kMaxWindowTitleChars = 200;
+
 struct CLFCuaWindowInfo {
     std::uintptr_t m_hwnd = 0;
     std::uint32_t m_pid = 0;
     std::wstring m_title;
+    int m_clientWidth = 0;
+    int m_clientHeight = 0;
+    bool m_minimized = false;
+    std::wstring m_app; // 进程映像文件名（无路径；无权查询时为空）
 };
 
-// 枚举可见、非 cloaked、有标题的顶层窗口；仅供 list_windows 候选展示。
+// 枚举可见、非最小化、非 cloaked、有标题、客户区>0、非系统外壳类窗口；
+// 按 EnumWindows Z 序（顶→底），标题按 Unicode 码点截断≤200，最多100条。
 std::vector<CLFCuaWindowInfo> listTopLevelWindows();
+std::wstring truncateWindowTitle(std::wstring_view title, std::size_t maxChars = kMaxWindowTitleChars);
+bool isSystemShellWindowClass(std::wstring_view className);
 std::wstring formatWindowId(std::uintptr_t hwnd);       // 0x + 大写十六进制
 std::optional<std::uintptr_t> parseWindowId(std::wstring_view text);   // 严格 0x/0X+hex，非零
 

@@ -1,6 +1,7 @@
 // qa_CLFCuaWin32Windows.cpp — 真实窗口枚举与 HWND 十六进制不丢精度
 
 #include <boost/ut.hpp>
+#include <algorithm>
 #include <string>
 
 #include "CLFCuaHelper/CLFCuaWin32Windows.hpp"
@@ -30,6 +31,9 @@ suite qa_CLFCuaWin32Windows = [] {
                     found = true;
                     expect(w.m_pid == GetCurrentProcessId());
                     expect(w.m_title == L"CLF CUA 窗口枚举探针");
+                    expect(w.m_clientWidth > 0 && w.m_clientHeight > 0);
+                    expect(!w.m_minimized);
+                    expect(!w.m_app.empty());
                 }
             }
             expect(found);
@@ -115,6 +119,141 @@ suite qa_CLFCuaWin32Windows = [] {
             expect(hit && hit->m_x == pt.x && hit->m_y == pt.y);
         }
         DestroyWindow(parent);
+    };
+
+    "HT-02 纯函数：标题按 Unicode 码点截断≤200 不拆代理对；系统外壳类过滤"_test = [] {
+        expect(kMaxWindowTitleChars == 200u && kMaxListedWindows == 100u);
+        const std::wstring longAscii(250, L'T');
+        const std::wstring truncated = truncateWindowTitle(longAscii);
+        expect(truncated.size() == kMaxWindowTitleChars);
+        expect(truncated == std::wstring(200, L'T'));
+        expect(truncateWindowTitle(L"exact", 5) == L"exact");
+        expect(truncateWindowTitle(L"exact", 0).empty());
+
+        std::wstring mixed(199, L'a');
+        mixed.push_back(static_cast<wchar_t>(0xD83D));
+        mixed.push_back(static_cast<wchar_t>(0xDE00));
+        mixed += L"tail";
+        const std::wstring cut = truncateWindowTitle(mixed);
+        expect(cut.size() == 201u); // 199 ASCII + 1 代理对(2 wchar) = 200 码点
+        expect(cut[199] == static_cast<wchar_t>(0xD83D) && cut[200] == static_cast<wchar_t>(0xDE00));
+        expect(cut.find(L"tail") == std::wstring::npos);
+
+        for (const wchar_t* shell : {L"Progman", L"WorkerW", L"Shell_TrayWnd",
+                                     L"Shell_SecondaryTrayWnd", L"NotifyIconOverflowWindow"}) {
+            expect(isSystemShellWindowClass(shell));
+        }
+        for (const wchar_t* normal : {L"Notepad", L"ApplicationFrameWindow", L"Chrome_WidgetWin_1",
+                                      L"CLFCuaWinListProbe", L""}) {
+            expect(!isSystemShellWindowClass(normal));
+        }
+    };
+
+    "HT-02 真实枚举：隐藏/零客户区过滤、超长标题截断、app/client尺寸元数据、无 shell 类泄漏"_test = [] {
+        HINSTANCE inst = GetModuleHandleW(nullptr);
+        const auto cls = L"CLFCuaWinMetaProbe_" + std::to_wstring(GetCurrentProcessId());
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = inst;
+        wc.lpszClassName = cls.c_str();
+        RegisterClassW(&wc);
+        const std::wstring longTitle(230, L'T');
+        HWND visible = CreateWindowExW(0, cls.c_str(), longTitle.c_str(), WS_OVERLAPPEDWINDOW,
+                                       40, 40, 260, 140, nullptr, nullptr, inst, nullptr);
+        HWND hidden = CreateWindowExW(0, cls.c_str(), L"CLFCuaHiddenWindow", WS_OVERLAPPEDWINDOW,
+                                      40, 40, 180, 100, nullptr, nullptr, inst, nullptr);
+        HWND zero = CreateWindowExW(0, cls.c_str(), L"CLFCuaZeroClientWindow", WS_POPUP | WS_VISIBLE,
+                                    30, 30, 0, 0, nullptr, nullptr, inst, nullptr);
+        expect(visible != nullptr && hidden != nullptr && zero != nullptr);
+        if (visible && hidden && zero) {
+            ShowWindow(visible, SW_SHOWNOACTIVATE);
+            UpdateWindow(visible);
+            RECT zeroRect{};
+            GetClientRect(zero, &zeroRect);
+            if (zeroRect.right - zeroRect.left > 0 || zeroRect.bottom - zeroRect.top > 0)
+                SetWindowPos(zero, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            ShowWindow(hidden, SW_HIDE);
+            Sleep(80);
+
+            bool foundVisible = false;
+            bool foundHidden = false;
+            bool foundZero = false;
+            const auto list = listTopLevelWindows();
+            for (const auto& w : list) {
+                const HWND hwnd = reinterpret_cast<HWND>(w.m_hwnd);
+                wchar_t clsName[256]{};
+                const int clsLen = GetClassNameW(hwnd, clsName, 256);
+                expect(clsLen > 0);
+                expect(!isSystemShellWindowClass(std::wstring_view(clsName, static_cast<std::size_t>(clsLen))));
+                std::size_t codePoints = 0;
+                for (std::size_t i = 0; i < w.m_title.size(); ++i) {
+                    const wchar_t c = w.m_title[i];
+                    if (c >= 0xDC00 && c <= 0xDFFF && i > 0 && w.m_title[i - 1] >= 0xD800 &&
+                        w.m_title[i - 1] <= 0xDBFF) continue;
+                    ++codePoints;
+                }
+                expect(codePoints <= kMaxWindowTitleChars);
+                if (hwnd == visible) {
+                    foundVisible = true;
+                    expect(w.m_pid == GetCurrentProcessId());
+                    expect(w.m_title.size() == 200u && w.m_title == longTitle.substr(0, 200));
+                    expect(w.m_clientWidth > 0 && w.m_clientHeight > 0);
+                    expect(!w.m_minimized);
+                    expect(!w.m_app.empty());
+                    expect(w.m_app.find(L"qa_CLFCuaWin32Windows") != std::wstring::npos);
+                }
+                if (hwnd == hidden) foundHidden = true;
+                if (hwnd == zero) foundZero = true;
+            }
+            expect(foundVisible);
+            expect(!foundHidden);
+            expect(!foundZero);
+        }
+        if (visible) DestroyWindow(visible);
+        if (hidden) DestroyWindow(hidden);
+        if (zero) DestroyWindow(zero);
+        UnregisterClassW(cls.c_str(), inst);
+    };
+
+    "HT-02 真实枚举：>100 个可见窗口按 Z 序最多返回100条"_test = [] {
+        HINSTANCE inst = GetModuleHandleW(nullptr);
+        const auto cls = L"CLFCuaWinCapProbe_" + std::to_wstring(GetCurrentProcessId());
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = inst;
+        wc.lpszClassName = cls.c_str();
+        RegisterClassW(&wc);
+        std::vector<HWND> created;
+        created.reserve(105);
+        for (int i = 0; i < 105; ++i) {
+            const std::wstring title = L"CLFCuaCapWindow_" + std::to_wstring(i);
+            HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, cls.c_str(), title.c_str(),
+                                     WS_POPUP | WS_VISIBLE, (i % 15) * 12, (i / 15) * 10, 70, 32,
+                                     nullptr, nullptr, inst, nullptr);
+            if (h) created.push_back(h);
+        }
+        expect(created.size() == 105u);
+        Sleep(80);
+        const auto list = listTopLevelWindows();
+        expect(list.size() == kMaxListedWindows);
+        const auto contains = [&](HWND h) {
+            return std::any_of(list.begin(), list.end(), [&](const CLFCuaWindowInfo& w) {
+                return w.m_hwnd == reinterpret_cast<std::uintptr_t>(h);
+            });
+        };
+        if (created.size() == 105u) {
+            expect(contains(created.back()));
+            expect(!contains(created.front())); // 105 个自建可见窗口中最早的必在前100之外
+        }
+        std::size_t ownCount = 0;
+        for (const auto& w : list) {
+            if (std::any_of(created.begin(), created.end(), [&](HWND h) {
+                    return w.m_hwnd == reinterpret_cast<std::uintptr_t>(h);
+                })) ++ownCount;
+        }
+        expect(ownCount > 0u && ownCount <= kMaxListedWindows);
+        for (HWND h : created) DestroyWindow(h);
+        UnregisterClassW(cls.c_str(), inst);
     };
 };
 

@@ -44,6 +44,13 @@ void enablePerMonitorDpiV2() {
     }
 }
 
+bool inputDesktopLocked() {
+    HDESK desk = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+    const bool locked = desk == nullptr;
+    if (desk) CloseDesktop(desk);
+    return locked;
+}
+
 std::string utf8(const std::wstring& text) {
     if (text.empty()) return {};
     const int n = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
@@ -146,9 +153,7 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown,
     switch (f.m_method) {
     case CLFCuaMethod::Hello: {
         if (!p.empty()) return sendError(id, "CUA_INVALID_PARAMS", "hello params must be empty");
-        HDESK desk = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
-        const bool locked = desk == nullptr;
-        if (desk) CloseDesktop(desk);
+        const bool locked = inputDesktopLocked();
         nlohmann::json methods = nlohmann::json::array({"hello","list_windows","screenshot","click",
             "scroll","type_text","press_key","shutdown","cancel"});
         nlohmann::json result{{"protocolVersion", kProtocolVersion}, {"helperVersion", kHelperVersion},
@@ -163,9 +168,15 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown,
         nlohmann::json wins = nlohmann::json::array();
         for (const auto& w : listTopLevelWindows()) {
             wins.push_back({{"window_id", utf8(formatWindowId(w.m_hwnd))}, {"pid", w.m_pid},
-                            {"title", utf8(w.m_title)}});
+                            {"title", utf8(w.m_title)}, {"app", utf8(w.m_app)},
+                            {"client_width", w.m_clientWidth},
+                            {"client_height", w.m_clientHeight},
+                            {"minimized", w.m_minimized}});
         }
-        return sendOk(id, nlohmann::json{{"windows", std::move(wins)}});
+        const nlohmann::json environment{{"platform", "windows"},
+                                          {"input_routes", nlohmann::json::array({"window_messages"})},
+                                          {"session_locked", inputDesktopLocked()}};
+        return sendOk(id, nlohmann::json{{"environment", environment}, {"windows", std::move(wins)}});
     }
     case CLFCuaMethod::Shutdown:
         if (!p.empty()) return sendError(id, "CUA_INVALID_PARAMS", "shutdown params must be empty");

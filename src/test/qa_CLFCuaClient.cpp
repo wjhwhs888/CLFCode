@@ -1471,6 +1471,31 @@ suite qa_CLFCuaClient = [] {
         expect(list.m_id == 2u);
         expect(list.m_frame.m_result.contains("windows") && list.m_frame.m_result["windows"].is_array());
         expect(!list.m_dispatched.has_value() && !list.m_uncertain);
+        // HT-02：list_windows 返回 environment 能力/锁屏摘要 + 受限窗口元数据，无裸 HWND。
+        expect(list.m_frame.m_result.contains("environment") &&
+               list.m_frame.m_result["environment"].is_object());
+        if (list.m_frame.m_result.contains("environment")) {
+            const auto& env = list.m_frame.m_result["environment"];
+            expect(env.value("platform", "") == "windows");
+            expect(env.contains("input_routes") && env["input_routes"].is_array() &&
+                   env["input_routes"].size() == 1 && env["input_routes"][0] == "window_messages");
+            expect(env.contains("session_locked") && env["session_locked"].is_boolean());
+        }
+        const auto& listed = list.m_frame.m_result["windows"];
+        expect(listed.size() <= 100u);
+        for (const auto& w : listed) {
+            expect(w.is_object());
+            expect(w.contains("window_id") && w["window_id"].is_string() &&
+                   w["window_id"].get<std::string>().rfind("0x", 0) == 0);
+            expect(w.contains("pid") && w["pid"].is_number_unsigned());
+            expect(w.contains("title") && w["title"].is_string());
+            expect(w.contains("app") && w["app"].is_string());
+            expect(w.contains("client_width") && w["client_width"].is_number_integer() &&
+                   w["client_width"].get<int>() > 0);
+            expect(w.contains("client_height") && w["client_height"].is_number_integer() &&
+                   w["client_height"].get<int>() > 0);
+            expect(w.contains("minimized") && w["minimized"].is_boolean());
+        }
 
         const CLFCuaCallResult bad = real.execute(
             CLFCuaMethod::Click, nlohmann::json{{"window_id", "0x1"}, {"x", 1}, {"y", 1}});
