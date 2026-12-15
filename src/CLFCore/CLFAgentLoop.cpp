@@ -52,6 +52,12 @@ bool isImageFallbackError(const std::string& error) {
            lower.find("invalid") != std::string::npos;
 }
 
+bool isCuaImageRef(const CLFImageRef& ref) {
+    return ref.m_source == "tool:computer_screenshot" ||
+           ref.m_cuaCaptureTag.m_generation != 0 ||
+           ref.m_cuaCaptureTag.m_captureSeq != 0;
+}
+
 // （分册 2 块 1：kTurnCapNotice 迁适配器——core 不再拼提示文案）
 
 } // anonymous namespace
@@ -161,8 +167,17 @@ private:
 // ============================================================================
 
 std::string CLFAgentLoop::runTurn(const std::string& userInput) {
+    // v2.4 §4.11.5：所有退出路径统一回调 onTurnEnded（RAII，异常/早退也覆盖）。
+    CLFImageTurnEndReason imageEndReason = CLFImageTurnEndReason::Error;
+    struct ImageTurnScopeGuard {
+        std::function<void()> fn;
+        ~ImageTurnScopeGuard() { fn(); }
+    } imageTurnGuard{[this, &imageEndReason] { endImageTurn(imageEndReason); }};
     // ① 回合准备（日志/中断重置/摘要/记账/状态点；摘要期被中断 → 早退）
-    if (!prepareTurn(userInput)) return std::string("[Interrupted]");
+    if (!prepareTurn(userInput)) {
+        imageEndReason = CLFImageTurnEndReason::Interrupted;
+        return std::string("[Interrupted]");
+    }
 
     // ② 回合计时 RAII：50ms 状态行计时 + 转圈动画驱动（析构停表复位状态行）
     TurnTimerGuard timer(this);
@@ -180,15 +195,22 @@ std::string CLFAgentLoop::runTurn(const std::string& userInput) {
         // ③ 迭代思考计时 RAII（1s 计数，供 executor 渐进显示；析构即停）
         TurnThinkingClock thinking;
         // 每次循环迭代前检查中断
-        if (m_interrupted) return abortTurn();
+        if (m_interrupted) {
+            imageEndReason = CLFImageTurnEndReason::Interrupted;
+            return abortTurn();
+        }
         try {
             // ④ 单次模型请求（流式/同步收敛 + 重试 + 防御 + usage）
             TurnRequestResult req =
                 requestAssistantTurn(iteration, consecutiveErrors, modelDeclaredEnd);
-            if (req.m_action == TurnRequestResult::Action::ReturnError)
+            if (req.m_action == TurnRequestResult::Action::ReturnError) {
+                imageEndReason = CLFImageTurnEndReason::Error;
                 return std::string("[Error] ") + req.m_errorText;
-            if (req.m_action == TurnRequestResult::Action::ReturnInterrupted)
+            }
+            if (req.m_action == TurnRequestResult::Action::ReturnInterrupted) {
+                imageEndReason = CLFImageTurnEndReason::Interrupted;
                 return std::string("[Interrupted]");
+            }
             if (req.m_action == TurnRequestResult::Action::Retry) continue;
 
             // ⑤ 累积文本（思考模型可能在 reasoning_content 中耗尽 token，
@@ -208,13 +230,25 @@ std::string CLFAgentLoop::runTurn(const std::string& userInput) {
                 // 协议安全：模型文本已在上方累积进 finalContent，无悬空
                 // tool_calls 需 result 配对；break 后经 finishTurn() 正常收尾，
                 // 不落触顶路径（设计 §3.1 改动 3）
-                if (concluded) break;
+                if (concluded) {
+                    notifyImageResponseFinished();
+                    imageEndReason = CLFImageTurnEndReason::Concluded;
+                    break;
+                }
                 // 中断检查：流式被 abort 后可能累积了 tool call，执行前再检查
-                if (m_interrupted) return abortTurn();
+                if (m_interrupted) {
+                    notifyImageResponseFinished();
+                    imageEndReason = CLFImageTurnEndReason::Interrupted;
+                    return abortTurn();
+                }
                 // ⑦ 工具执行（addAssistantToolCalls + executor + 结果回填）
                 ToolExecutionOutcome oc = executeToolCalls(
                     req.m_response.m_toolCalls, req.m_response.m_content, thinking);
-                if (oc.m_interrupted) return std::string("[Interrupted]");
+                notifyImageResponseFinished();
+                if (oc.m_interrupted) {
+                    imageEndReason = CLFImageTurnEndReason::Interrupted;
+                    return std::string("[Interrupted]");
+                }
                 if (oc.m_concluded) concluded = true;
                 continue;
             }
@@ -226,12 +260,16 @@ std::string CLFAgentLoop::runTurn(const std::string& userInput) {
             const auto finishKind = (req.m_response.m_finishReason == "length")
                 ? CLF::CLFTypes::ICLFOutput::StatusKind::Warn
                 : CLF::CLFTypes::ICLFOutput::StatusKind::Done;
+            notifyImageResponseFinished();
+            imageEndReason = CLFImageTurnEndReason::Normal;
             return finishTurn(finalContent, timer.turnStart(), finishKind,
                               modelDeclaredEnd);
 
         } catch (const std::exception& e) {
+            notifyImageResponseFinished();
             if (++consecutiveErrors >= CLFRetryPolicy::kMaxRetries) {
                 emitStatus(CLF::CLFTypes::ICLFOutput::StatusKind::Error);
+                imageEndReason = CLFImageTurnEndReason::Exception;
                 return std::string("[Error] Exception: ") + e.what();
             }
             // 分册 4：重试文案事件化（TurnError）
@@ -248,11 +286,13 @@ std::string CLFAgentLoop::runTurn(const std::string& userInput) {
     // A5-concludesTurn：模型未按声明停止（发了工具调用被丢弃）→
     // 已给最终发言机会，直接复用完成分支收尾（Done，设计 §3.1 改动 3）
     if (concluded) {
+        imageEndReason = CLFImageTurnEndReason::Concluded;
         return finishTurn(finalContent, timer.turnStart(),
                           CLF::CLFTypes::ICLFOutput::StatusKind::Done);
     }
 
     // ⑨ 触顶收尾（A5-B：优雅收尾，设计 §3.2）
+    imageEndReason = CLFImageTurnEndReason::WrapUp;
     return runWrapUp(finalContent, timer.turnStart());
 }
 
@@ -343,7 +383,40 @@ CLFAgentLoop::TurnRequestResult CLFAgentLoop::requestAssistantTurn(int iteration
         if (r.m_action != TurnRequestResult::Action::Continue) return r;
     }
     // 两路径后处理收敛：自发结束标记 + usage + finish_reason 检查
-    return finalizeResponse(parsed, modelDeclaredEnd);
+    TurnRequestResult result = finalizeResponse(parsed, modelDeclaredEnd);
+    if (result.m_action == TurnRequestResult::Action::Continue) {
+        // v2.4 §4.11.3：每条完整合法 assistant 响应分配进程内单调 responseId
+        // （不复用/不持久化）；仅成功接受的响应的 manifest 才算一次交付。
+        const std::uint64_t responseId = m_nextResponseId++;
+        m_currentResponseId = responseId;
+        if (!request.m_manifest.empty()) {
+            for (const auto& item : request.m_manifest.m_items) {
+                if (item.m_captureTag.m_generation == 0 &&
+                    item.m_captureTag.m_captureSeq == 0) continue;
+                m_deliveredCuaCaptures.insert(
+                    {item.m_captureTag.m_generation, item.m_captureTag.m_captureSeq});
+            }
+            if (m_imageDeliveryObserver)
+                m_imageDeliveryObserver->onImagesDelivered(request.m_manifest, responseId);
+        }
+    }
+    return result;
+}
+
+void CLFAgentLoop::notifyImageResponseFinished() {
+    if (m_currentResponseId == 0) return;
+    const std::uint64_t responseId = m_currentResponseId;
+    m_currentResponseId = 0;
+    if (m_imageDeliveryObserver)
+        m_imageDeliveryObserver->onResponseFinished(responseId);
+}
+
+void CLFAgentLoop::endImageTurn(CLFImageTurnEndReason reason) {
+    // onTurnEnded 覆盖全部退出路径：关闭剩余 Captured/Armed，但不清一次性 spent
+    // sidecar（已交付图即使跨 off/on 或恢复视觉也绝不重发）。
+    m_currentResponseId = 0;
+    if (m_imageDeliveryObserver)
+        m_imageDeliveryObserver->onTurnEnded(reason);
 }
 
 // ⑦ 工具执行段（原 runTurn :410-427 搬移）：addAssistantToolCalls →
@@ -439,22 +512,33 @@ CLFProtocolRequestBuild CLFAgentLoop::buildRequestBody(const CLFAgentConfig& cfg
     if (stripImages) {
         CLFImageInput::applyHistoryPolicy(msgs, 0, /*textOnly=*/true);
     } else {
-        if (wrapUp) {
-            // wrap-up 仅把待交付 CUA 截图占位（普通 read_file 图仍按正常 rounds 规则）。
-            for (auto& msg : msgs) {
-                if (msg.m_images.empty()) continue;
-                std::vector<CLFImageRef> kept;
-                for (auto& ref : msg.m_images) {
-                    if (ref.m_source == "tool:computer_screenshot" ||
-                        ref.m_cuaCaptureTag.m_generation != 0 ||
-                        ref.m_cuaCaptureTag.m_captureSeq != 0) {
-                        msg.m_content += "\n[图片已省略: " + ref.m_path + "]";
+        // v2.4 §4.11.4 一次性 sidecar：已成功交付/失效/零 tag 的 CUA 图只输出
+        // 文字占位，不再发送；wrap-up 则把全部未交付 CUA 图占位（普通 read_file
+        // 图仍按正常 rounds 规则保留）。
+        for (auto& msg : msgs) {
+            if (msg.m_images.empty()) continue;
+            std::vector<CLFImageRef> kept;
+            for (auto& ref : msg.m_images) {
+                bool drop = false;
+                if (isCuaImageRef(ref)) {
+                    if (wrapUp) {
+                        drop = true;
+                    } else if (ref.m_cuaCaptureTag.m_generation == 0 &&
+                               ref.m_cuaCaptureTag.m_captureSeq == 0) {
+                        drop = true;   // 零 tag（resume/replay/伪造）永不重发
                     } else {
-                        kept.push_back(std::move(ref));
+                        drop = m_deliveredCuaCaptures.count(
+                                   {ref.m_cuaCaptureTag.m_generation,
+                                    ref.m_cuaCaptureTag.m_captureSeq}) != 0;
                     }
                 }
-                msg.m_images = std::move(kept);
+                if (drop) {
+                    msg.m_content += "\n[图片已省略: " + ref.m_path + "]";
+                } else {
+                    kept.push_back(std::move(ref));
+                }
             }
+            msg.m_images = std::move(kept);
         }
         const bool textOnly =
             !(m_imageInputEnabled.load(std::memory_order_acquire) && isVisionCapableModel());

@@ -280,6 +280,27 @@ std::string stopBody(const std::string& content, const std::string& finish = "st
          + content + R"("},"finish_reason":")" + finish + R"("}]})";
 }
 
+struct RecordingImageObserver : CLF::CLFCore::ICLFImageDeliveryObserver {
+    struct Delivered {
+        CLF::CLFCore::CLFImageDeliveryManifest m_manifest;
+        std::uint64_t m_responseId = 0;
+    };
+    std::vector<Delivered> delivered;
+    std::vector<std::uint64_t> finished;
+    std::vector<CLF::CLFCore::CLFImageTurnEndReason> ended;
+
+    void onImagesDelivered(const CLF::CLFCore::CLFImageDeliveryManifest& manifest,
+                           std::uint64_t responseId) override {
+        delivered.push_back({manifest, responseId});
+    }
+    void onResponseFinished(std::uint64_t responseId) override {
+        finished.push_back(responseId);
+    }
+    void onTurnEnded(CLF::CLFCore::CLFImageTurnEndReason reason) override {
+        ended.push_back(reason);
+    }
+};
+
 } // anonymous namespace
 
 const boost::ut::suite<"CLFAgentLoop"> tests = [] {
@@ -1562,6 +1583,82 @@ const boost::ut::suite<"CLFAgentLoop"> tests = [] {
         expect(out2 == std::string("second ok"));
         expect(mock->syncCallCount() == 4);
         expect(mock->lastBodies[3].find("\"image_url\"") != std::string::npos);
+    };
+
+    "S3-S6 CUA transient tag：交付 -> responseId -> onResponseFinished -> 一次性 spent 占位不重发"_test = [] {
+        CLFTest::CLFTestTempDir dir("clf_agent_cua_oneshot_");
+        const std::string imgPath = dir.string() + "/cua.png";
+        {
+            std::ofstream f(imgPath, std::ios::binary | std::ios::trunc);
+            const std::string bytes = std::string("\x89PNG\r\n\x1a\n", 8) + "cua";
+            f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        }
+        CLFAgentConfig cfg;
+        cfg.m_apiKey = "test-key";
+        cfg.m_modelName = "deepseek-v4-flash";
+        cfg.m_stream = false;
+        cfg.m_securityMode = "auto";
+        cfg.m_imageInput = true;
+        cfg.m_maxToolCallIterations = 4;
+        auto mock = std::make_shared<MockHttpClient>();
+        auto loop = std::make_unique<CLFAgentLoop>(cfg, mock);
+
+        CLF::CLFCore::CLFImageRef ref;
+        ref.m_path = imgPath;
+        ref.m_mimeType = "image/png";
+        ref.m_sizeBytes = 11;
+        ref.m_source = "tool:computer_screenshot";
+        ref.m_cuaCaptureTag.m_generation = 7;
+        ref.m_cuaCaptureTag.m_captureSeq = 11;
+        CLFMessage injected;
+        injected.m_role = "tool";
+        injected.m_toolCallId = "call_cua";
+        injected.m_name = "computer_screenshot";
+        injected.m_content = "{\"status\":\"captured\"}";
+        injected.m_images.push_back(ref);
+        const_cast<CLF::CLFCore::CLFContext&>(loop->getContext()).appendMessage(injected);
+
+        RecordingImageObserver observer;
+        loop->setImageDeliveryObserver(&observer);
+        mock->pushResponse(stopBody("first"));
+        expect(loop->runTurn("look") == std::string("first"));
+        expect(mock->syncCallCount() == 1);
+        expect(mock->lastBodies[0].find("\"image_url\"") != std::string::npos);
+        expect(observer.delivered.size() == 1u);
+        expect(observer.delivered[0].m_responseId == 1u);
+        expect(observer.delivered[0].m_manifest.m_items.size() == 1u);
+        const auto& item = observer.delivered[0].m_manifest.m_items[0];
+        expect(item.m_toolCallId == std::string("call_cua"));
+        expect(item.m_captureTag.m_generation == 7u);
+        expect(item.m_captureTag.m_captureSeq == 11u);
+        expect(observer.finished.size() == 1u && observer.finished[0] == 1u);
+        expect(observer.ended.size() == 1u &&
+               observer.ended[0] == CLF::CLFCore::CLFImageTurnEndReason::Normal);
+
+        // 第二次请求：同一 tag 已 spent，只输出文字占位，不重发 base64/图片。
+        mock->pushResponse(stopBody("second"));
+        expect(loop->runTurn("again") == std::string("second"));
+        expect(mock->syncCallCount() == 2);
+        expect(mock->lastBodies[1].find("\"image_url\"") == std::string::npos);
+        expect(mock->lastBodies[1].find("图片已省略") != std::string::npos);
+        expect(observer.delivered.size() == 1u);   // 无新交付
+        expect(observer.finished.size() == 2u && observer.finished[1] == 2u);
+        expect(observer.ended.size() == 2u &&
+               observer.ended[1] == CLF::CLFCore::CLFImageTurnEndReason::Normal);
+    };
+
+    "S4 失败响应不交付：HTTP 致命错误无 onImagesDelivered，onTurnEnded(Error)"_test = [] {
+        auto mock = std::make_shared<MockHttpClient>();
+        auto h = makeAgent(mock);
+        RecordingImageObserver observer;
+        h->setImageDeliveryObserver(&observer);
+        mock->pushResponse("", "HTTP 400 invalid prompt");
+        const std::string out = h.runTurn("x");
+        expect(out.find("[Error]") == 0u);
+        expect(observer.delivered.empty());
+        expect(observer.finished.empty());
+        expect(observer.ended.size() == 1u &&
+               observer.ended[0] == CLF::CLFCore::CLFImageTurnEndReason::Error);
     };
 };
 

@@ -36,6 +36,21 @@ struct CLFImageDeliveryManifest {
     bool empty() const { return m_items.empty(); }
 };
 
+// v2.4 §4.11：交付观察者（产品 CUA Manager 后续实现；AgentLoop 不反向依赖 CUA）。
+// 回调在 AgentLoop 工作线程回合同步路径调用，不持久化、不拥有。
+enum class CLFImageTurnEndReason {
+    Normal, Error, Interrupted, Exception, Concluded, WrapUp
+};
+
+class ICLFImageDeliveryObserver {
+public:
+    virtual ~ICLFImageDeliveryObserver() = default;
+    virtual void onImagesDelivered(const CLFImageDeliveryManifest& manifest,
+                                   std::uint64_t responseId) = 0;
+    virtual void onResponseFinished(std::uint64_t responseId) = 0;
+    virtual void onTurnEnded(CLFImageTurnEndReason reason) = 0;
+};
+
 class CLFImageInput {
 public:
     // 发送预算常量（v2.4 §3.5 / §4.5）。原始准入与 encoded 发送预算是两道门：

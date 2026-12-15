@@ -8,7 +8,9 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "CLFTypes/CLFTypes.hpp"
@@ -173,6 +175,10 @@ public:
     void setImageInputEnabled(bool on) {
         m_imageInputEnabled.store(on, std::memory_order_release);
     }
+    // v2.4 §4.11：交付观察者（非拥有；nullptr=无 CUA，不影响普通图片链）。
+    void setImageDeliveryObserver(ICLFImageDeliveryObserver* observer) {
+        m_imageDeliveryObserver = observer;
+    }
 
     // 获取上下文（/context 命令用）
     const CLFContext& getContext() const { return m_context; }
@@ -315,11 +321,19 @@ private:
     void applySelfWorkedMark(CLFAssistantResponse& parsed, bool& modelDeclaredEnd) const;
     // W-usage 累计（原 runTurn 内 lambda 提为成员，签名/体原样）
     void accumulateUsage(const CLFAssistantResponse& usageSrc);
+    // v2.4 §4.11：responseId 通知与回合结束观察者回调
+    void notifyImageResponseFinished();
+    void endImageTurn(CLFImageTurnEndReason reason);
 
     CLFAgentConfig                    m_config;
     std::atomic<bool>                 m_imageInputEnabled{false};  // 会话 /vision 开关（默认=config.m_imageInput）
     bool                              m_imageFallbackUsed = false;  // 本回合图片相关错误已剥图兜底（sticky）
     bool                              m_lastRequestHadImages = false; // 最近请求的 manifest 是否含图片
+    ICLFImageDeliveryObserver*         m_imageDeliveryObserver = nullptr;
+    std::uint64_t                     m_nextResponseId = 1;       // 进程内单调不复用
+    std::uint64_t                     m_currentResponseId = 0;    // 当前已接受响应批
+    // 一次性发送 sidecar：仅本进程内存，键(generation,captureSeq)；不持久化/不清理至退出。
+    std::set<std::pair<std::uint64_t, std::uint64_t>> m_deliveredCuaCaptures;
     CLFTimerLabels                    m_labels;
     CLFContext                        m_context;
     CLFContextWindow                  m_window;    // C2b: 窗口截断策略（发 API 前 apply）
