@@ -1517,10 +1517,20 @@ suite qa_CLFComputerUseManager = [] {
         m.backend->enqueueCall(scriptedOk(screenshotResult("C:/private/executor-captured.png")));
         CLFToolCall shotCall{"c2", "computer_screenshot", nlohmann::json{{"window_id", token}}.dump()};
         CLFToolExecutor::PreparedCall pcShot;
+        const int confirmsBeforeShot = confirms;
+        const int callsBeforeShot = m.backend->callCalls();
         const auto shotPrepared = executor.prepare(shotCall, pcShot);
         expect(shotPrepared.kind == CLFToolExecutor::PrepareOutcome::Kind::Ready);
         expect(pcShot.isCuaTool && pcShot.keyParam == "screenshot window=" + token);
+        expect(confirms == confirmsBeforeShot + 1);
+        expect(m.backend->callCalls() == callsBeforeShot);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+        expect(pcShot.m_cuaAttempt != nullptr && pcShot.m_cuaAttempt->ready());
+        expect(observedAttempt == pcShot.m_cuaAttempt);
         auto shotRun = executor.run(shotCall, pcShot);
+        expect(confirms == confirmsBeforeShot + 1);
+        expect(m.backend->callCalls() == callsBeforeShot + 1);
+        expect(!pcShot.m_cuaAttempt->ready());
         expect(!shotRun.exceptionCaught && shotRun.ok);
         expect(shotRun.resultText == "captured");
         expect(shotRun.result.m_images.size() == 1u);
@@ -1570,6 +1580,104 @@ suite qa_CLFComputerUseManager = [] {
         expect(m.backend->callCalls() == callsBeforeClick + 1);
         expect(!pcClick.m_cuaAttempt->ready());
     };
+    "Screenshot Attempt：prepare确认并Close零dispatch；执行前cancel→cancelled零backend；ready execute捕获Captured且幂等"_test = [] {
+        {
+            ManagerFixture m;
+            expect(m->on().m_ok);
+            expect(eventually([&] { return m->state() == CLFComputerUseState::Ready; }));
+            m.backend->enqueueCall(scriptedOk(oneWindowListResult()));
+            const std::string token = m->listWindows().m_json["windows"][0]["window_id"].get<std::string>();
+            int confirms = 0;
+            m->setConfirmHandler([&](const CLFComputerUseConfirmRequest& request) {
+                ++confirms;
+                expect(request.m_action == "screenshot");
+                return CLFCuaConfirmDecision::Allow;
+            });
+            const int callsBefore = m.backend->callCalls();
+            auto attempt = m->prepareScreenshotAttempt(token);
+            expect(attempt != nullptr && attempt->ready());
+            expect(confirms == 1 && m.backend->callCalls() == callsBefore);
+            expect(!m->inputConfirmationPending());
+            const auto cancelled = attempt->cancel();
+            expect(!cancelled.m_ok && cancelled.m_errorCode == "CUA_CANCELLED");
+            expect(cancelled.m_json.value("status", "") == "cancelled");
+            expect(cancelled.m_json.value("dispatched", true) == false);
+            expect(cancelled.m_json.value("uncertain", true) == false);
+            expect(cancelled.m_json.value("action", "") == "screenshot");
+            expect(!attempt->ready() && attempt->cancelRequested());
+            expect(attempt->execute().m_json == cancelled.m_json);
+            expect(attempt->execute().m_json == cancelled.m_json);
+            expect(m.backend->callCalls() == callsBefore && m.backend->cancelCalls() == 0);
+            expect(m->snapshot().m_deniedCount == 0u);
+        }
+        {
+            ManagerFixture m;
+            expect(m->on().m_ok);
+            expect(eventually([&] { return m->state() == CLFComputerUseState::Ready; }));
+            m.backend->enqueueCall(scriptedOk(oneWindowListResult()));
+            const std::string token = m->listWindows().m_json["windows"][0]["window_id"].get<std::string>();
+            int confirms = 0;
+            m->setConfirmHandler([&](const CLFComputerUseConfirmRequest&) {
+                ++confirms;
+                return CLFCuaConfirmDecision::Allow;
+            });
+            m.backend->enqueueCall(scriptedOk(screenshotResult("C:/private/shot-attempt.png")));
+            const int callsBefore = m.backend->callCalls();
+            auto attempt = m->prepareScreenshotAttempt(token);
+            expect(attempt != nullptr && attempt->ready());
+            expect(confirms == 1 && m.backend->callCalls() == callsBefore);
+            expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+            auto result = attempt->execute();
+            expect(result.m_ok && result.m_json.value("status", "") == "captured");
+            expect(confirms == 1 && m.backend->callCalls() == callsBefore + 1);
+            expect(!attempt->ready());
+            const auto obs = m->observation();
+            expect(obs.m_state == CLFComputerUseObservationState::Captured);
+            expect(obs.m_captureSeq == 1u && obs.m_pngPath == "C:/private/shot-attempt.png");
+            expect(obs.m_shotWidth == 800 && obs.m_shotHeight == 600 && obs.m_dpi == 144);
+            expect(attempt->execute().m_json == result.m_json);
+            expect(attempt->cancel().m_json == result.m_json);
+            expect(m.backend->callCalls() == callsBefore + 1);
+        }
+    };
+
+    "Screenshot F12 pending Cancel：inputConfirmationPending=true→Cancel不拉黑token/零backend；之后同token可重拍"_test = [] {
+        ManagerFixture m;
+        const ArmedFixture a = armWindow(m, 32);
+        int confirms = 0;
+        bool pendingSeen = false;
+        m->setConfirmHandler([&](const CLFComputerUseConfirmRequest& request) {
+            ++confirms;
+            pendingSeen = m->inputConfirmationPending();
+            expect(request.m_action == "screenshot");
+            return CLFCuaConfirmDecision::Cancel;
+        });
+        const int callsBefore = m.backend->callCalls();
+        const std::uint64_t seqBefore = m->observation().m_captureSeq;
+        auto attempt = m->prepareScreenshotAttempt(a.token);
+        expect(attempt != nullptr && !attempt->ready());
+        expect(confirms == 1 && pendingSeen && !m->inputConfirmationPending());
+        expect(m.backend->callCalls() == callsBefore);
+        expect(m->snapshot().m_deniedCount == 0u);
+        const auto cancelled = attempt->execute();
+        expect(cancelled.m_errorCode == "CUA_CANCELLED");
+        expect(cancelled.m_json.value("status", "") == "cancelled");
+        expect(cancelled.m_json.value("dispatched", true) == false);
+        expect(cancelled.m_json.value("uncertain", true) == false);
+        expect(attempt->execute().m_json == cancelled.m_json);
+        expect(m.backend->callCalls() == callsBefore);
+        // Cancel 不等于 Deny：同 token 可重新确认截图，旧 Armed 被新采集替换，seq 单调。
+        m->setConfirmHandler([](const CLFComputerUseConfirmRequest&) { return CLFCuaConfirmDecision::Allow; });
+        m.backend->enqueueCall(scriptedOk(screenshotResult("C:/private/after-f12-shot-cancel.png")));
+        auto retry = m->prepareScreenshotAttempt(a.token);
+        expect(retry != nullptr && retry->ready());
+        const auto captured = retry->execute();
+        expect(captured.m_ok && captured.m_json.value("status", "") == "captured");
+        expect(m->observation().m_state == CLFComputerUseObservationState::Captured);
+        expect(m->observation().m_captureSeq == seqBefore + 1u);
+        expect(m->snapshot().m_deniedCount == 0u);
+    };
+
     "Attempt：prepare期确认并Close零dispatch；执行前cancel→cancelled零backend；denied Attempt幂等错误"_test = [] {
         {
             ManagerFixture m;

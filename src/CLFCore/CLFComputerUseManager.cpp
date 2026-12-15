@@ -760,6 +760,249 @@ void CLFComputerUseManager::onImageGateChanged() {
     deliver(snapshot);
 }
 
+std::shared_ptr<CLFComputerUseAttempt> CLFComputerUseManager::prepareScreenshotAttempt(
+    const std::string& windowToken) {
+    const auto notReady = [](CLFComputerUseToolResult result) {
+        auto impl = std::make_shared<CLFComputerUseAttempt::Impl>();
+        impl->m_state = CLFComputerUseAttempt::Impl::State::Finished;
+        impl->m_stored = std::move(result);
+        return std::shared_ptr<CLFComputerUseAttempt>(
+            new CLFComputerUseAttempt(std::move(impl)));
+    };
+    const auto fail = [](std::string code, std::string message) {
+        CLFComputerUseToolResult out;
+        out.m_ok = false;
+        out.m_errorCode = std::move(code);
+        out.m_message = std::move(message);
+        out.m_json = {{"cua", true}, {"status", "error"}, {"error_code", out.m_errorCode},
+                      {"error", out.m_message}};
+        return out;
+    };
+    std::lock_guard<std::mutex> confirmLock(m_confirmMu);
+    CLFComputerUseConfirmHandler confirm;
+    CLFComputerUseConfirmRequest request;
+    std::uint64_t generation = 0;
+    RawWindow raw;
+    {
+        std::lock_guard<std::mutex> lock(m_mu);
+        if (m_state == CLFComputerUseState::Disabled)
+            return notReady(fail("CUA_DISABLED", "computer use is off"));
+        if (m_state != CLFComputerUseState::Ready)
+            return notReady(fail("CUA_NOT_READY", "computer use is not ready"));
+        if (!m_masterEnabled) return notReady(fail("CUA_DISABLED", "computer_use.enabled is false"));
+        if (!m_modelVisionCapable)
+            return notReady(fail("CUA_MODEL_UNSUPPORTED", "current model is not vision capable"));
+        if (!m_visionEnabled)
+            return notReady(fail("CUA_VISION_OFF", "image input is off; run /vision on first"));
+        const auto it = m_windows.find(windowToken);
+        if (it == m_windows.end())
+            return notReady(fail("CUA_WINDOW_INVALID", "unknown or expired window token"));
+        if (m_deniedTokens.count(windowToken) != 0)
+            return notReady(fail("CUA_ACCESS_DENIED",
+                                 "confirmation was already denied for this window token"));
+        generation = m_generation;
+        raw = it->second;
+        request.m_windowToken = windowToken;
+        request.m_title = raw.m_title;
+        request.m_app = raw.m_app;
+        request.m_pid = raw.m_pid;
+        request.m_action = "screenshot";
+        confirm = m_confirm;
+    }
+
+    struct ScreenshotConfirmPendingGuard {
+        std::atomic<bool>& flag;
+        explicit ScreenshotConfirmPendingGuard(std::atomic<bool>& f) : flag(f) {
+            flag.store(true, std::memory_order_release);
+        }
+        ~ScreenshotConfirmPendingGuard() { flag.store(false, std::memory_order_release); }
+    } confirmPendingGuard(m_inputConfirmPending);
+    const CLFCuaConfirmDecision decision = confirm ? confirm(request) : CLFCuaConfirmDecision::Deny;
+    if (decision != CLFCuaConfirmDecision::Allow) {
+        const bool cancelledByUser = decision == CLFCuaConfirmDecision::Cancel;
+        CLFComputerUseUiSnapshot snapshot;
+        bool changed = false;
+        {
+            std::lock_guard<std::mutex> lock(m_mu);
+            if (m_state == CLFComputerUseState::Ready && m_generation == generation &&
+                m_windows.count(windowToken) != 0) {
+                if (!cancelledByUser) {
+                    m_deniedTokens.insert(windowToken);
+                    m_deniedCount = m_deniedTokens.size();
+                }
+                snapshot = publishLocked();
+                changed = true;
+            }
+        }
+        if (changed) deliver(snapshot);
+        if (cancelledByUser) {
+            auto result = fail("CUA_CANCELLED", "confirmation cancelled by user");
+            result.m_json["status"] = "cancelled";
+            result.m_json["dispatched"] = false;
+            result.m_json["uncertain"] = false;
+            return notReady(std::move(result));
+        }
+        return notReady(fail("CUA_ACCESS_DENIED",
+                             decision == CLFCuaConfirmDecision::Timeout ? "confirmation timed out"
+                                                                       : "confirmation denied"));
+    }
+
+    CLFComputerUseUiSnapshot closedSnapshot;
+    {
+        std::lock_guard<std::mutex> lock(m_mu);
+        if (m_state == CLFComputerUseState::Disabled)
+            return notReady(fail("CUA_DISABLED", "computer use was turned off during confirmation"));
+        if (m_state != CLFComputerUseState::Ready)
+            return notReady(fail("CUA_NOT_READY", "computer use is not ready"));
+        if (m_generation != generation)
+            return notReady(fail("CUA_NOT_READY", "generation changed during confirmation"));
+        if (!m_masterEnabled) return notReady(fail("CUA_DISABLED", "computer_use.enabled is false"));
+        if (!m_modelVisionCapable)
+            return notReady(fail("CUA_MODEL_UNSUPPORTED", "current model is not vision capable"));
+        if (!m_visionEnabled)
+            return notReady(fail("CUA_VISION_OFF", "image input is off; run /vision on first"));
+        const auto it = m_windows.find(windowToken);
+        if (it == m_windows.end())
+            return notReady(fail("CUA_WINDOW_INVALID", "window listing changed during confirmation"));
+        raw = it->second;
+        // 通过确认即 Close 旧观察；run 期 execute 才采集，捕获成功后再安装 Captured。
+        m_observation = CLFComputerUseObservation{};
+        m_observationState = CLFComputerUseObservationState::Closed;
+        closedSnapshot = publishLocked();
+    }
+    deliver(closedSnapshot);
+
+    const std::string attemptNonce = randomListingNonce();
+    const std::string fileName = "cua-" + attemptNonce + ".png";
+    auto impl = std::make_shared<CLFComputerUseAttempt::Impl>();
+    impl->m_cancelResult.m_ok = false;
+    impl->m_cancelResult.m_errorCode = "CUA_CANCELLED";
+    impl->m_cancelResult.m_message = "cancelled before capture dispatch";
+    impl->m_cancelResult.m_json = {{"cua", true}, {"status", "cancelled"}, {"dispatched", false},
+                                   {"uncertain", false}, {"error_code", "CUA_CANCELLED"},
+                                   {"action", "screenshot"}, {"window_id", windowToken}};
+    impl->m_pendingCancelResult = impl->m_cancelResult;
+    impl->m_pendingCancelResult.m_json["status"] = "uncertain";
+    impl->m_pendingCancelResult.m_json["dispatched"] = nullptr;
+    impl->m_pendingCancelResult.m_json["uncertain"] = true;
+    impl->m_run = [this, raw, generation, windowToken, attemptNonce, fileName]()
+        -> CLFComputerUseToolResult {
+        CLFComputerUseToolResult out;
+        const auto failOut = [&out](std::string code, std::string message) {
+            out.m_ok = false;
+            out.m_errorCode = std::move(code);
+            out.m_message = std::move(message);
+            out.m_json = {{"cua", true}, {"status", "error"}, {"error_code", out.m_errorCode},
+                          {"error", out.m_message}};
+            return out;
+        };
+        CLF::CLFCua::CLFCuaCallResult reply;
+        {
+            std::lock_guard<std::mutex> callLock(m_callMu);
+            try {
+                reply = m_backend ? m_backend->call(
+                                        CLF::CLFCua::CLFCuaMethod::Screenshot,
+                                        nlohmann::json{{"window_id", raw.m_rawId}, {"file_name", fileName}})
+                                  : CLF::CLFCua::CLFCuaCallResult{};
+            } catch (...) {
+                reply = CLF::CLFCua::CLFCuaCallResult{};
+                reply.m_faulted = true;
+                reply.m_code = "CUA_HELPER_CRASHED";
+                reply.m_message = "backend screenshot exception";
+            }
+        }
+        if (!reply.m_ok) {
+            const std::string code = reply.m_code.empty() ? "CUA_CAPTURE_FAILED" : reply.m_code;
+            const std::string message = reply.m_message;
+            if (reply.m_faulted) {
+                CLFComputerUseUiSnapshot snapshot;
+                bool changed = false;
+                {
+                    std::lock_guard<std::mutex> lock(m_mu);
+                    if (m_state == CLFComputerUseState::Ready && m_generation == generation) {
+                        m_state = CLFComputerUseState::Faulted;
+                        m_reasonCode = code;
+                        m_reasonMessage = message;
+                        m_windows.clear();
+                        m_deniedTokens.clear();
+                        m_deniedCount = 0;
+                        m_observation = CLFComputerUseObservation{};
+                        m_observationState = CLFComputerUseObservationState::Closed;
+                        snapshot = publishLocked();
+                        changed = true;
+                    }
+                }
+                if (changed) deliver(snapshot);
+            }
+            return failOut(code, message);
+        }
+        try {
+            const auto& result = reply.m_frame.m_result;
+            if (!result.is_object()) throw std::runtime_error("screenshot result not object");
+            const std::string path = result.value("path", std::string());
+            const std::string mime = result.value("mime", std::string());
+            const std::uint64_t sizeBytes = result.value("size", std::uint64_t{0});
+            const int shotW = result.value("width", 0);
+            const int shotH = result.value("height", 0);
+            const int clientW = result.value("client_width", raw.m_clientWidth);
+            const int clientH = result.value("client_height", raw.m_clientHeight);
+            const int dpi = result.value("dpi", 96);
+            const bool scaled = result.value("scaled", false);
+            if (path.empty() || mime != "image/png" || sizeBytes == 0u || shotW <= 0 || shotH <= 0 ||
+                clientW <= 0 || clientH <= 0 || dpi <= 0)
+                throw std::runtime_error("screenshot result missing/invalid metadata");
+
+            CLFComputerUseObservation observation;
+            CLFComputerUseUiSnapshot snapshot;
+            {
+                std::lock_guard<std::mutex> lock(m_mu);
+                if (m_state != CLFComputerUseState::Ready || m_generation != generation ||
+                    m_windows.count(windowToken) == 0)
+                    return failOut("CUA_NOT_READY", "state or window listing changed during capture; late capture ignored");
+                ++m_captureSeq;
+                observation.m_state = CLFComputerUseObservationState::Captured;
+                observation.m_captureSeq = m_captureSeq;
+                observation.m_captureId = "c:" + attemptNonce + ":" + std::to_string(m_captureSeq);
+                observation.m_windowToken = windowToken;
+                observation.m_pngPath = path;
+                observation.m_pngSizeBytes = sizeBytes;
+                observation.m_shotWidth = shotW;
+                observation.m_shotHeight = shotH;
+                observation.m_clientWidth = clientW;
+                observation.m_clientHeight = clientH;
+                observation.m_dpi = dpi;
+                observation.m_scaled = scaled;
+                m_observation = observation;
+                m_observationState = CLFComputerUseObservationState::Captured;
+                snapshot = publishLocked();
+            }
+            deliver(snapshot);
+            out.m_ok = true;
+            out.m_errorCode.clear();
+            out.m_message.clear();
+            out.m_json = {{"cua", true},
+                          {"status", "captured"},
+                          {"capture_id", observation.m_captureId},
+                          {"window_id", windowToken},
+                          {"image", {{"media_type", "image/png"},
+                                     {"width", shotW},
+                                     {"height", shotH},
+                                     {"client_width", clientW},
+                                     {"client_height", clientH},
+                                     {"dpi", dpi},
+                                     {"scaled", scaled}}}};
+            return out;
+        } catch (const std::exception& e) {
+            return failOut("CUA_PROTOCOL_ERROR", e.what());
+        }
+    };
+    const auto backend = m_backend;
+    impl->m_cancelBackend = [backend]() {
+        if (backend) (void)backend->cancelActive();
+    };
+    return std::shared_ptr<CLFComputerUseAttempt>(new CLFComputerUseAttempt(impl));
+}
+
 CLFComputerUseToolResult CLFComputerUseManager::screenshot(const std::string& windowToken) {
     CLFComputerUseToolResult out;
     const auto fail = [&out](std::string code, std::string message) {

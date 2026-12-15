@@ -163,6 +163,9 @@ public:
     // 拒绝/超时记该 window token denied；后续同 token 直接 CUA_ACCESS_DENIED 不再弹确认。
     void setConfirmHandler(CLFComputerUseConfirmHandler handler);
     CLFComputerUseToolResult screenshot(const std::string& windowToken);
+    // screenshot Attempt：prepare 期确认/复验并立即 Close 旧观察（允许才 ready）；run 期
+    // execute 才调 backend Screenshot、校验结果并安装 Captured Observation；可取消同输入 Attempt。
+    std::shared_ptr<CLFComputerUseAttempt> prepareScreenshotAttempt(const std::string& windowToken);
     // 输入 Attempt：prepare 内完成严格参数校验→脱敏确认→允许后复验并立即 Close/发布；
     // 拒绝/超时/静态错误返回 not-ready Attempt（其 execute 幂等返回同一错误，零 backend）。
     // ready Attempt 的 execute 才调用 backend；cancel 见 CLFComputerUseAttempt。

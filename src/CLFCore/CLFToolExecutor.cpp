@@ -698,6 +698,42 @@ CLFToolExecutor::PrepareOutcome CLFToolExecutor::prepare(
             }
             if (m_cuaAttemptObserver) m_cuaAttemptObserver(attempt);
             pc.m_cuaAttempt = std::move(attempt);
+        } else if (action == "screenshot") {
+            const auto argumentError = [&](const std::string& message) {
+                out.kind = PrepareOutcome::Kind::Fallback;
+                out.fallback.m_toolCallId = call.m_id;
+                out.fallback.m_name = call.m_name;
+                out.fallback.m_content = nlohmann::json{{"cua", true}, {"status", "error"},
+                    {"error_code", "CUA_INPUT_UNSUPPORTED"}, {"error", message}}.dump();
+                out.errorKind = "cua";
+                out.displayError = "  ⎿ ✗ CUA_INPUT_UNSUPPORTED\n";
+                return out;
+            };
+            std::string windowToken;
+            try {
+                const auto args = nlohmann::json::parse(call.m_arguments);
+                if (!args.is_object() || args.size() != 1u || !args.contains("window_id") ||
+                    !args["window_id"].is_string())
+                    return argumentError("computer_screenshot requires only window_id");
+                windowToken = args["window_id"].get<std::string>();
+            } catch (...) {
+                return argumentError("invalid arguments JSON");
+            }
+            auto attempt = m_cuaManager->prepareScreenshotAttempt(windowToken);
+            if (!attempt) return argumentError("attempt could not be prepared");
+            if (!attempt->ready()) {
+                const auto denied = attempt->execute();
+                out.kind = PrepareOutcome::Kind::Fallback;
+                out.fallback.m_toolCallId = call.m_id;
+                out.fallback.m_name = call.m_name;
+                out.fallback.m_content = denied.m_json.dump();
+                out.errorKind = "cua";
+                out.displayError = "  ⎿ ✗ " +
+                    (denied.m_errorCode.empty() ? action : denied.m_errorCode) + "\n";
+                return out;
+            }
+            if (m_cuaAttemptObserver) m_cuaAttemptObserver(attempt);
+            pc.m_cuaAttempt = std::move(attempt);
         }
     } else {
     // 安全策略检查
@@ -878,8 +914,18 @@ CLFToolExecutor::RunOutcome CLFToolExecutor::run(
         if (pc.m_cuaAttempt) {
             // prepare 期已授权并 Close 观察；run 期仅执行一次性 Attempt（可被 F12/cancel 取消）。
             const auto attemptResult = pc.m_cuaAttempt->execute();
-            out.result.m_content = attemptResult.m_json.is_object() ? attemptResult.m_json.dump()
-                                                                    : std::string("{}");
+            auto attemptJson = attemptResult.m_json.is_object() ? attemptResult.m_json : nlohmann::json::object();
+            if (attemptResult.m_ok && call.m_name == "computer_screenshot" && m_cuaManager &&
+                attemptJson.value("status", "") == "captured") {
+                const auto obs = m_cuaManager->observation();
+                if (obs.m_state == CLFComputerUseObservationState::Captured) {
+                    attemptJson["images"] = nlohmann::json::array({{
+                        {"path", obs.m_pngPath}, {"mime", "image/png"}, {"size", obs.m_pngSizeBytes},
+                        {"generation", m_cuaManager->snapshot().m_generation},
+                        {"captureSeq", obs.m_captureSeq}}});
+                }
+            }
+            out.result.m_content = attemptJson.dump();
         } else {
             out.result.m_content = tool.m_handler(call.m_arguments);
         }
@@ -891,7 +937,8 @@ CLFToolExecutor::RunOutcome CLFToolExecutor::run(
         // images；门禁回调默认空=不允许（fail-closed）。仅在通过门禁时附图，
         // 否则纯文本软降落（工具仍 success=true）。
         std::vector<CLFImageRef> images;
-        if (!pc.m_cuaAttempt && extractAndStripImages(call.m_name, out.result.m_content, images) &&
+        if ((!pc.m_cuaAttempt || call.m_name == "computer_screenshot") &&
+            extractAndStripImages(call.m_name, out.result.m_content, images) &&
             !images.empty()) {
             const bool allowed = m_imageInputAllowed && m_imageInputAllowed();
             if (!allowed) {
