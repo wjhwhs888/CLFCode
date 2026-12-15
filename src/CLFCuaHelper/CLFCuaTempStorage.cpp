@@ -5,6 +5,7 @@
 #ifdef _WIN32
 #include <bcrypt.h>
 #include <algorithm>
+#include <cwchar>
 #include <cwctype>
 #include <filesystem>
 #include <random>
@@ -14,6 +15,12 @@ namespace CLF::CLFCua {
 
 namespace {
 void setError(DWORD* out, DWORD value) { if (out) *out = value; }
+std::string narrowAscii(const std::wstring& value) {
+    std::string out;
+    out.reserve(value.size());
+    for (wchar_t c : value) out.push_back(static_cast<char>(c));
+    return out;
+}
 }
 
 bool CLFCuaTempStorage::isSafeLeafName(std::wstring_view name) {
@@ -66,6 +73,16 @@ bool CLFCuaTempStorage::createPrivateDir(const std::wstring& baseRoot, std::uint
         (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
         setError(lastError, attrs == INVALID_FILE_ATTRIBUTES ? GetLastError() : ERROR_CANT_ACCESS_FILE);
         RemoveDirectoryW(dir.c_str());
+        return false;
+    }
+    const std::string markerText = "CLFCode-CUA-1\n" + std::to_string(pid) + "\n" +
+                                   narrowAscii(nonce) + "\n";
+    std::vector<std::uint8_t> marker(markerText.begin(), markerText.end());
+    std::wstring markerPath;
+    DWORD markerError = 0;
+    if (!writeNewFile(dir, L".clf-cua-owner", marker, markerPath, &markerError)) {
+        RemoveDirectoryW(dir.c_str());
+        setError(lastError, markerError);
         return false;
     }
     outDir = dir;
@@ -155,6 +172,85 @@ bool CLFCuaTempStorage::cleanupDirectory(const std::wstring& privateDir, DWORD* 
     FindClose(find);
     if (ok && findError != ERROR_NO_MORE_FILES) { savedError = findError; ok = false; }
     if (ok && !RemoveDirectoryW(privateDir.c_str())) { savedError = GetLastError(); ok = false; }
+    setError(lastError, ok ? 0 : savedError);
+    return ok;
+}
+
+bool CLFCuaTempStorage::cleanupOrphans(const std::wstring& baseRoot, std::uint32_t currentPid,
+                                       std::size_t& removedCount, DWORD* lastError) {
+    removedCount = 0;
+    if (baseRoot.empty() || !std::filesystem::path(baseRoot).is_absolute()) {
+        setError(lastError, ERROR_INVALID_PARAMETER);
+        return false;
+    }
+    const DWORD rootAttrs = GetFileAttributesW(baseRoot.c_str());
+    if (rootAttrs == INVALID_FILE_ATTRIBUTES || !(rootAttrs & FILE_ATTRIBUTE_DIRECTORY) ||
+        (rootAttrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        setError(lastError, rootAttrs == INVALID_FILE_ATTRIBUTES ? GetLastError() : ERROR_CANT_ACCESS_FILE);
+        return false;
+    }
+    WIN32_FIND_DATAW data{};
+    const std::wstring pattern = baseRoot + L"\\*";
+    HANDLE find = FindFirstFileW(pattern.c_str(), &data);
+    if (find == INVALID_HANDLE_VALUE) { setError(lastError, GetLastError()); return false; }
+    bool ok = true;
+    DWORD savedError = 0;
+    do {
+        if (std::wcscmp(data.cFileName, L".") == 0 || std::wcscmp(data.cFileName, L"..") == 0)
+            continue;
+        if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+            (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        const std::wstring name = data.cFileName;
+        const auto dash = name.find(L'-');
+        if (dash == std::wstring::npos || dash == 0 || dash + 1 >= name.size()) continue;
+        const std::wstring pidText = name.substr(0, dash);
+        const std::wstring nonce = name.substr(dash + 1);
+        bool digits = true;
+        for (wchar_t c : pidText) if (c < L'0' || c > L'9') { digits = false; break; }
+        if (!digits || !isSafeLeafName(nonce)) continue;
+        wchar_t* end = nullptr;
+        const unsigned long parsed = std::wcstoul(pidText.c_str(), &end, 10);
+        if (end == nullptr || *end != L'\0' || parsed == 0 || parsed > 0xFFFFFFFFul) continue;
+        const auto pid = static_cast<std::uint32_t>(parsed);
+        if (pid == currentPid) continue;   // 当前进程的私有目录绝不清
+        HANDLE process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        bool definitelyGone = false;
+        if (process != nullptr) {
+            const DWORD wait = WaitForSingleObject(process, 0);
+            CloseHandle(process);
+            if (wait != WAIT_OBJECT_0) continue;   // 仍活跃/不可确认退出 → 保留
+            definitelyGone = true;
+        } else {
+            const DWORD pe = GetLastError();
+            if (pe == ERROR_INVALID_PARAMETER) definitelyGone = true;
+            else continue;                          // ACCESS_DENIED 等不可判定 → 保守保留
+        }
+        if (!definitelyGone) continue;
+        const std::wstring dir = baseRoot + L"\\" + name;
+        const std::wstring markerPath = dir + L"\\.clf-cua-owner";
+        HANDLE marker = CreateFileW(markerPath.c_str(), GENERIC_READ,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                    nullptr, OPEN_EXISTING,
+                                    FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (marker == INVALID_HANDLE_VALUE) continue;   // 无 owner marker → 非自己的目录，不碰
+        const DWORD markerAttrs = GetFileAttributesW(markerPath.c_str());
+        if (markerAttrs == INVALID_FILE_ATTRIBUTES || (markerAttrs & FILE_ATTRIBUTE_DIRECTORY) ||
+            (markerAttrs & FILE_ATTRIBUTE_REPARSE_POINT)) { CloseHandle(marker); continue; }
+        char buffer[256]{};
+        DWORD got = 0;
+        const BOOL read = ReadFile(marker, buffer, sizeof(buffer) - 1, &got, nullptr);
+        CloseHandle(marker);
+        if (!read || got >= 250) continue;
+        const std::string expected = "CLFCode-CUA-1\n" + std::to_string(pid) + "\n" +
+                                     narrowAscii(nonce) + "\n";
+        if (std::string(buffer, got) != expected) continue;   // marker 不精确匹配 → 不碰
+        DWORD cleanError = 0;
+        if (cleanupDirectory(dir, &cleanError)) ++removedCount;
+        else { ok = false; savedError = cleanError; }
+    } while (FindNextFileW(find, &data));
+    const DWORD findError = GetLastError();
+    FindClose(find);
+    if (ok && findError != ERROR_NO_MORE_FILES) { savedError = findError; ok = false; }
     setError(lastError, ok ? 0 : savedError);
     return ok;
 }

@@ -1,6 +1,7 @@
 // CLFCuaTempStorage.hpp — CUA helper 截图私有临时目录/安全落盘/清理（设计 §6.3；C-low）
 // Windows-only 新切片。默认根 %LOCALAPPDATA%\CLFCode\cua，测试可注入独立根。
-// 尚未实现：启动 GC 旧进程目录、owner marker、全路径规范化前缀完整矩阵、helper.exe 接线。
+// 已实现最小启动 GC：仅删除 owner marker 与目录名 pid-nonce 精确匹配、PID 确认不存在
+// 的直属目录；当前/存活或不可判定 PID 保留。尚未实现活跃文件锁、全路径规范化前缀完整矩阵、helper.exe 接线。
 
 #pragma once
 
@@ -38,6 +39,13 @@ public:
     // 仅清理该目录下直接普通文件（跳过子目录/重解析点），不递归；空目录后 RemoveDirectory。
     // 失败返回 false（lastError），不越界删除其他路径。
     static bool cleanupDirectory(const std::wstring& privateDir, DWORD* lastError = nullptr);
+
+    // 启动 GC：只扫描 baseRoot 直属的 pid-nonce 目录（非 reparse），要求 owner marker
+    // 内容严格匹配 "CLFCode-CUA-1\n<pid>\n<nonce>\n"；pid==currentPid 或进程仍可打开→保留；
+    // 仅 OpenProcess 明确 ERROR_INVALID_PARAMETER（不存在）才尝试 cleanupDirectory。
+    // 不跟随重解析点、不递归、不删除非匹配/不可判定目录；removedCount 为成功清理数。
+    static bool cleanupOrphans(const std::wstring& baseRoot, std::uint32_t currentPid,
+                               std::size_t& removedCount, DWORD* lastError = nullptr);
 };
 
 } // namespace CLF::CLFCua

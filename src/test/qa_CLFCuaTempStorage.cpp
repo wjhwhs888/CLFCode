@@ -88,6 +88,52 @@ suite qa_CLFCuaTempStorage = [] {
         expect(!CLFCuaTempStorage::cleanupDirectory(L"relative-dir", &err));
         fs::remove_all(testRoot, ec);
     };
+
+    "cleanupOrphans：只清 marker 精确匹配且 PID 已不存在的直属目录；当前PID/无marker/错marker保留"_test = [] {
+        namespace fs = std::filesystem;
+        const fs::path testRoot = fs::temp_directory_path() /
+            (L"clf_cua_gc_qa_" + std::to_wstring(GetCurrentProcessId()));
+        std::error_code ec;
+        fs::remove_all(testRoot, ec);
+        const fs::path base = testRoot / L"cua";
+        fs::create_directories(base);
+        const std::wstring nonce = L"abcdef0123456789abcdef0123456789";
+        const std::uint32_t orphanPid = 0x7FFFFF00u;
+        std::wstring orphanDir;
+        DWORD err = 0;
+        expect(CLFCuaTempStorage::createPrivateDir(base.wstring(), orphanPid, nonce, orphanDir, &err));
+        std::wstring orphanPng;
+        expect(CLFCuaTempStorage::writeNewFile(orphanDir, L"orphan.png", {1, 2, 3}, orphanPng, &err));
+        expect(fs::exists(orphanDir + L"\\.clf-cua-owner"));
+
+        std::wstring aliveDir;
+        expect(CLFCuaTempStorage::createPrivateDir(base.wstring(), GetCurrentProcessId(), nonce, aliveDir, &err));
+        // 没有 owner marker 的同形目录：不是自己的目录，必须保留。
+        const fs::path unmarked = base / L"424242-deadbeef";
+        fs::create_directories(unmarked);
+        {
+            std::ofstream f(unmarked / L"precious.txt");
+            f << "not ours";
+        }
+        // 有 marker 但内容与目录名不精确匹配：保留。
+        const fs::path tampered = base / L"424243-badc0ffee";
+        fs::create_directories(tampered);
+        {
+            std::ofstream f(tampered / L".clf-cua-owner");
+            f << "CLFCode-CUA-1\n424242\nbadc0ffee\n";
+            std::ofstream g(tampered / L"precious.txt");
+            g << "not ours either";
+        }
+        std::size_t removed = 0;
+        expect(CLFCuaTempStorage::cleanupOrphans(base.wstring(), GetCurrentProcessId(), removed, &err));
+        expect(removed == 1u);
+        expect(!fs::exists(orphanDir));
+        expect(fs::is_directory(aliveDir) && fs::exists(aliveDir + L"\\.clf-cua-owner"));
+        expect(fs::exists(unmarked / L"precious.txt"));
+        expect(fs::exists(tampered / L"precious.txt"));
+        expect(CLFCuaTempStorage::cleanupDirectory(aliveDir, &err));
+        fs::remove_all(testRoot, ec);
+    };
 };
 
 int main() {}
