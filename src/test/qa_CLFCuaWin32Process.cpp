@@ -12,8 +12,14 @@ using namespace CLF::CLFCua;
 namespace {
 std::mutex g_typedMutex;
 std::wstring g_typed;
+struct TypedRecord { UINT msg; WPARAM wp; LPARAM lp; };
+std::vector<TypedRecord> g_typedRecords;
 LRESULT CALLBACK typingProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_CHAR) { std::lock_guard<std::mutex> lock(g_typedMutex); g_typed.push_back(static_cast<wchar_t>(wp)); return 0; }
+    if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK ||
+        msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_MOUSEWHEEL) {
+        std::lock_guard<std::mutex> lock(g_typedMutex); g_typedRecords.push_back({msg, wp, lp}); return 0;
+    }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 LRESULT CALLBACK slowCharProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -279,7 +285,7 @@ suite qa_CLFCuaWin32Process = [] {
         expect(err.find("CreateProcessW") == 0u);
     };
     "真实父Client→helper type_text→独立泵窗口 WM_CHAR：中文/ASCII逐码元实际到达"_test = [] {
-        { std::lock_guard<std::mutex> lock(g_typedMutex); g_typed.clear(); }
+        { std::lock_guard<std::mutex> lock(g_typedMutex); g_typed.clear(); g_typedRecords.clear(); }
         const auto cls = L"CLFCuaTypedProbe_" + std::to_wstring(GetCurrentProcessId());
         HINSTANCE inst = GetModuleHandleW(nullptr);
         WNDCLASSW wc{}; wc.lpfnWndProc = typingProc; wc.hInstance = inst; wc.lpszClassName = cls.c_str();
@@ -303,6 +309,24 @@ suite qa_CLFCuaWin32Process = [] {
             expect(proc.request(CLFCuaMethod::TypeText, nlohmann::json{{"window_id", id}, {"text", "Hi你"}}, r, err));
             expect(r.m_ok && r.m_result["sent_utf16_units"].get<int>() == 3);
             { std::lock_guard<std::mutex> lock(g_typedMutex); expect(g_typed == L"Hi\u4F60"); }
+            expect(proc.request(CLFCuaMethod::Click, nlohmann::json{{"window_id", id}, {"button", "left"}, {"count", 1}, {"x", 7}, {"y", 9}}, r, err));
+            expect(r.m_ok && r.m_result["processed"].get<int>() == 2);
+            expect(proc.request(CLFCuaMethod::PressKey, nlohmann::json{{"window_id", id}, {"key", "Delete"}}, r, err));
+            expect(r.m_ok && r.m_result["processed"].get<int>() == 2);
+            expect(proc.request(CLFCuaMethod::Scroll, nlohmann::json{{"window_id", id}, {"delta_x", 0}, {"delta_y", 2}, {"screen_x", -5}, {"screen_y", 40}}, r, err));
+            expect(r.m_ok && r.m_result["processed"].get<int>() == 1);
+            {
+                std::lock_guard<std::mutex> lock(g_typedMutex);
+                expect(g_typedRecords.size() == 5u);
+                if (g_typedRecords.size() == 5u) {
+                    expect(g_typedRecords[0].msg == WM_LBUTTONDOWN && g_typedRecords[0].wp == MK_LBUTTON);
+                    expect(g_typedRecords[0].lp == MAKELPARAM(7, 9));
+                    expect(g_typedRecords[1].msg == WM_LBUTTONUP);
+                    expect(g_typedRecords[2].msg == WM_KEYDOWN && g_typedRecords[2].wp == VK_DELETE);
+                    expect(g_typedRecords[3].msg == WM_KEYUP && g_typedRecords[3].wp == VK_DELETE);
+                    expect(g_typedRecords[4].msg == WM_MOUSEWHEEL && HIWORD(g_typedRecords[4].wp) == 240);
+                }
+            }
             expect(proc.shutdown(err));
         }
         PostThreadMessageW(tid.load(), WM_QUIT, 0, 0); pump.join(); UnregisterClassW(cls.c_str(), inst);
