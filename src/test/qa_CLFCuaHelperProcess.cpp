@@ -49,8 +49,14 @@ suite qa_CLFCuaHelperProcess = [] {
         HANDLE inR = nullptr, inW = nullptr, outR = nullptr, outW = nullptr;
         expect(CreatePipe(&inR, &inW, &sa, 0));
         expect(CreatePipe(&outR, &outW, &sa, 0));
+        wchar_t tempPath[MAX_PATH]{}; GetTempPathW(MAX_PATH, tempPath);
+        const std::wstring stderrPath = std::wstring(tempPath) +
+            L"clf_cua_helper_stderr_" + std::to_wstring(GetCurrentProcessId()) + L".log";
+        HANDLE errLog = CreateFileW(stderrPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                    &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        expect(errLog != INVALID_HANDLE_VALUE);
         STARTUPINFOW si{}; si.cb = sizeof(si); si.dwFlags = STARTF_USESTDHANDLES;
-        si.hStdInput = inR; si.hStdOutput = outW; si.hStdError = outW;
+        si.hStdInput = inR; si.hStdOutput = outW; si.hStdError = errLog;
         PROCESS_INFORMATION pi{};
         std::wstring cmd = helperExe();
         const BOOL created = CreateProcessW(cmd.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
@@ -80,6 +86,11 @@ suite qa_CLFCuaHelperProcess = [] {
         expect(wait == WAIT_OBJECT_0);
         DWORD exitCode = 0; GetExitCodeProcess(pi.hProcess, &exitCode);
         expect(exitCode == 0);
+        // stderr 不得混入协议 stdout；正常路径诊断日志为空且独立文件。
+        LARGE_INTEGER errSize{};
+        expect(GetFileSizeEx(errLog, &errSize) && errSize.QuadPart == 0);
+        CloseHandle(errLog);
+        DeleteFileW(stderrPath.c_str());
         CloseHandle(outR); CloseHandle(pi.hProcess);
         wchar_t local[MAX_PATH]{};
         if (GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH) > 0) {
