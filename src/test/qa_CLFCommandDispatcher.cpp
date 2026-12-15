@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "CLFCore/CLFAgentLoop.hpp"
+#include "CLFCore/CLFComputerUseManager.hpp"
 #include "CLFNetwork/CLFHttpClient.hpp"
 #include "CLFTypes/ICLFOutput.hpp"
 #include "CLFTUI/CLFCommandDispatcher.hpp"
@@ -202,6 +203,44 @@ suite<"CLFCommandDispatcher"> cmdSuite = [] {
         expect(s.dispatcher->handle("/vision bogus"));
         expect(s.agent->isImageInputEnabled());   // 非法参数不改状态
         expect(s.output.joined().find("未知参数") != std::string::npos);
+    };
+
+    "M11 /computer：未装配提示；Manager默认Disabled状态/非法参数/未解锁on失败CUA_DISABLED；不崩溃"_test = [] {
+        CmdSetup s;
+        expect(s.dispatcher->handle("/computer status"));
+        expect(s.output.joined().find("未装配") != std::string::npos);
+        expect(s.output.joined().find("computer_use.enabled=true") != std::string::npos);
+        s.output.contents.clear();
+        expect(s.dispatcher->handle("/help"));
+        expect(s.output.joined().find("/computer") != std::string::npos);
+
+        CLF::CLFCore::CLFComputerUseManager manager(std::shared_ptr<CLF::CLFCore::ICLFCuaBackend>{});
+        s.agent->setComputerUseManager(&manager);
+        s.output.contents.clear();
+        expect(s.dispatcher->handle("/computer"));
+        std::string text = s.output.joined();
+        expect(text.find("状态: disabled") != std::string::npos);
+        expect(text.find("观察: closed") != std::string::npos);
+        expect(text.find("denied 0") != std::string::npos);
+        expect(text.find("/computer on | /computer off | /computer status") != std::string::npos);
+
+        s.output.contents.clear();
+        expect(s.dispatcher->handle("/computer on"));
+        text = s.output.joined();
+        expect(text.find("无法开启") != std::string::npos);
+        expect(text.find("CUA_DISABLED") != std::string::npos);
+        expect(manager.state() == CLF::CLFCore::CLFComputerUseState::Disabled);
+        expect(s.agent->getComputerUseManager() == &manager);
+
+        s.output.contents.clear();
+        expect(s.dispatcher->handle("/computer off"));
+        expect(s.output.joined().find("已关闭") != std::string::npos);
+        expect(manager.state() == CLF::CLFCore::CLFComputerUseState::Disabled);
+
+        s.output.contents.clear();
+        expect(s.dispatcher->handle("/computer bogus"));
+        expect(s.output.joined().find("未知参数") != std::string::npos);
+        expect(s.output.joined().find("/computer | /computer on") != std::string::npos);
     };
 };
 
