@@ -140,9 +140,11 @@ endif()
 if(WIN32)
     clf_add_test(qa_CLFWebFetch     clf_tools ${CLF_OPENSSL_LIBS} ws2_32 crypt32)
     clf_add_test(qa_CLFBuiltinTools clf_tools clf_core clf_network ${CLF_OPENSSL_LIBS} ws2_32 crypt32)
+    clf_add_test(qa_CLFComputerUseTools clf_tools clf_core clf_network ${CLF_OPENSSL_LIBS} ws2_32 crypt32)
 else()
     clf_add_test(qa_CLFWebFetch     clf_tools ${CLF_OPENSSL_LIBS})
     clf_add_test(qa_CLFBuiltinTools clf_tools clf_core clf_network ${CLF_OPENSSL_LIBS})
+    clf_add_test(qa_CLFComputerUseTools clf_tools clf_core clf_network ${CLF_OPENSSL_LIBS})
 endif()
 
 # ============================================================================

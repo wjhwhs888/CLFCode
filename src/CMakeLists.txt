@@ -205,6 +205,7 @@ target_include_directories(clf_tui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # ============================================================================
 add_library(clf_tools STATIC
     CLFTools/CLFBuiltinTools.cpp
+    CLFTools/CLFComputerUseTools.cpp
     CLFTools/CLFCommandExec.cpp
     CLFTools/CLFCommandToolHandler.cpp
     CLFTools/CLFSearchToolHandler.cpp
