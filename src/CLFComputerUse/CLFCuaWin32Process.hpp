@@ -37,6 +37,7 @@ public:
     bool sessionLocked() const { return m_sessionLocked; }
     bool ready() const { return m_process != nullptr && !m_helperVersion.empty() && !m_faulted; }
     bool faulted() const { return m_faulted; }
+    std::uint64_t generation() const { return m_generation; } // 每次成功 start 递增，句柄/id空间不再复用
     bool shutdown(std::string& error);
     void terminate();   // TerminateJobObject（或进程兜底）并等待/释放；幂等
     void setReadTimeoutMs(unsigned timeoutMs) { m_readTimeoutMs = timeoutMs; } // 0=阻塞；真实墙钟轮询，不是FakeClock
@@ -61,6 +62,7 @@ private:
     std::string m_helperVersion;
     bool m_sessionLocked = false;
     bool m_faulted = false;
+    std::uint64_t m_generation = 0;
 };
 } // namespace CLF::CLFCua
 #endif

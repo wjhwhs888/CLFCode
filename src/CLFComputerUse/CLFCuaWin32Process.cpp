@@ -57,7 +57,7 @@ bool CLFCuaWin32HelperProcess::start(const std::wstring& helperPath, std::string
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     m_process = pi.hProcess; m_input = inW; m_output = outR; m_lastId = 0; m_pending = CLFCuaPendingTable();
-    m_helperVersion.clear(); m_sessionLocked = false; m_faulted = false; return true;
+    m_helperVersion.clear(); m_sessionLocked = false; m_faulted = false; ++m_generation; return true;
 }
 bool CLFCuaWin32HelperProcess::writeFrame(const std::vector<std::uint8_t>& bytes, std::string& error) {
     std::size_t off = 0;

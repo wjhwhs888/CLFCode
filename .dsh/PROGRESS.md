@@ -39,6 +39,7 @@
 - **C-low tombstone-cancel 纯状态回归（2026-12-15，feat/cua-low，本地提交）**：`qa_CLFCuaClient` 新增第4测试：普通请求超时→Tombstone→仍可 `openCancel(B,A)` 且 activeCancelCount=1；迟到 A `TombstoneAbsorbed`/lateCount=1；cancel ack `CancelAck` 独立结算不串 A；再迟到 A 仍只吸收count=2。48 asserts/4 tests passed；全量 **58/58 passed 11.71s**、version v0.10.1。仅纯状态回归，不替代真实并发读线程/异步cancel。
 - **C-low 正式启动握手（2026-12-15，feat/cua-low，本地提交）**：`CLFCuaWin32HelperProcess::handshake`：以强制3s真实墙钟上限发 hello，校验 `validateHelloResult`，保存 helperVersion/sessionLocked 供状态层读取；start 清空旧值；失败保持非成功。真实进程 QA 第一场景改用 handshake 并断言版本 `cua-helper-0.1-c-low`、sessionLocked=false，再 list_windows/shutdown。**71 asserts/7 tests passed约1.1s**；全量 **58/58 passed 11.71s**、version v0.10.1、PROGRESS更新本地提交。仍无上层生命周期枚举/Faulted状态/自动重启策略；就绪握手原语≠完整Client。
 - **C-low 进程原语 ready/faulted 标记（2026-12-15，feat/cua-low，本地提交）**：`ready()` = 进程存续且helperVersion已成功握手且未faulted；`faulted()`。start重置；handshake失败/超时/validate失败→faulted；`cancelOrTerminateAfterTimeout` grace失败Job强杀后→faulted（仍不等于完整上层状态机）。真实QA断言 start后未ready未faulted；handshake后ready且非faulted；grace10ms失败强杀后faulted且非ready。**74 asserts/7 tests passed**；全量 **58/58 passed 11.78s**、version v0.10.1。
+- **C-low 进程 generation/显式重启（2026-12-15，feat/cua-low，本地提交）**：`generation()` 仅每次成功 start 递增，新进程/新id空间，不会自动重启。真实 grace 强杀后断言仍 generation1/faulted，显式再次 start→generation2/running/非faulted→handshake ready→shutdown成功；也顺带验证新 helper 启动 GC 清掉先前被强杀 helper 的私有目录（`%LOCALAPPDATA%\CLFCode\cua` 实际为空）。**80 asserts/7 tests passed**，全量 **58/58 passed 11.74s**、version v0.10.1。仅进程原语 generation，不是完整上层状态机/新管道id空间已形式化证明。
 
 ## 新会话接手清单（先做）
 

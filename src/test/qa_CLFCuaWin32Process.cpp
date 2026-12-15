@@ -22,6 +22,7 @@ suite qa_CLFCuaWin32Process = [] {
         std::string err;
         expect(proc.start(helper, err));
         if (!proc.running()) return;
+        expect(proc.generation() == 1u);
         expect(!proc.faulted() && !proc.ready());
         expect(proc.handshake(err));
         expect(proc.ready() && !proc.faulted());
@@ -204,6 +205,12 @@ suite qa_CLFCuaWin32Process = [] {
             expect(proc.faulted() && !proc.ready());
             expect(watched != nullptr && WaitForSingleObject(watched, 3000) == WAIT_OBJECT_0);
             if (watched) CloseHandle(watched);
+            expect(proc.generation() == 1u);
+            // 不自动重启；显式重新 start 才是新 generation，重置进程层状态并能重新握手。
+            expect(proc.start(helper, err));
+            expect(proc.generation() == 2u && proc.running() && !proc.faulted());
+            expect(proc.handshake(err) && proc.ready());
+            expect(proc.shutdown(err));
         }
         if (done) { SetEvent(done); hung.join(); CloseHandle(done); }
         UnregisterClassW(cls.c_str(), inst);
