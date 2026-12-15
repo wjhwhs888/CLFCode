@@ -17,6 +17,7 @@ std::vector<TypedRecord> g_typedRecords;
 LRESULT CALLBACK typingProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_CHAR) { std::lock_guard<std::mutex> lock(g_typedMutex); g_typed.push_back(static_cast<wchar_t>(wp)); return 0; }
     if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK ||
+        msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP || msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP ||
         msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_MOUSEWHEEL) {
         std::lock_guard<std::mutex> lock(g_typedMutex); g_typedRecords.push_back({msg, wp, lp}); return 0;
     }
@@ -359,6 +360,22 @@ suite qa_CLFCuaWin32Process = [] {
                     expect(g_typedRecords[2].msg == WM_LBUTTONDBLCLK && g_typedRecords[2].wp == MK_LBUTTON);
                     expect(g_typedRecords[3].msg == WM_LBUTTONUP && g_typedRecords[3].wp == 0);
                     for (const auto& rec : g_typedRecords) expect(rec.lp == MAKELPARAM(11, 13));
+                }
+            }
+            { std::lock_guard<std::mutex> lock(g_typedMutex); g_typedRecords.clear(); }
+            expect(proc.request(CLFCuaMethod::Click, nlohmann::json{{"window_id", id}, {"button", "right"}, {"count", 1}, {"x", 21}, {"y", 23}}, r, err));
+            expect(r.m_ok && r.m_result["processed"].get<int>() == 2);
+            expect(proc.request(CLFCuaMethod::Click, nlohmann::json{{"window_id", id}, {"button", "middle"}, {"count", 1}, {"x", 31}, {"y", 33}}, r, err));
+            expect(r.m_ok && r.m_result["processed"].get<int>() == 2);
+            { std::lock_guard<std::mutex> lock(g_typedMutex);
+                expect(g_typedRecords.size() == 4u);
+                if (g_typedRecords.size() == 4u) {
+                    expect(g_typedRecords[0].msg == WM_RBUTTONDOWN && g_typedRecords[0].wp == MK_RBUTTON);
+                    expect(g_typedRecords[1].msg == WM_RBUTTONUP && g_typedRecords[1].wp == 0);
+                    expect(g_typedRecords[2].msg == WM_MBUTTONDOWN && g_typedRecords[2].wp == MK_MBUTTON);
+                    expect(g_typedRecords[3].msg == WM_MBUTTONUP && g_typedRecords[3].wp == 0);
+                    expect(g_typedRecords[0].lp == MAKELPARAM(21, 23) && g_typedRecords[1].lp == MAKELPARAM(21, 23));
+                    expect(g_typedRecords[2].lp == MAKELPARAM(31, 33) && g_typedRecords[3].lp == MAKELPARAM(31, 33));
                 }
             }
             expect(proc.shutdown(err));
