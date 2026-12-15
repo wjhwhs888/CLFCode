@@ -1,4 +1,4 @@
-# CUA LIVE 验证报告（2026-12-15；非整体验收 PASS）
+# CUA LIVE 验证报告（2026-12-15；用户已签收 PASS）
 
 ## 环境与安全
 
@@ -95,6 +95,7 @@
 - 真实模型驱动真实本地窗口：list_windows、screenshot（视觉读取）、click（真实 caret/焦点变化）、type_text（外部校验文件确认）、press_key Enter（外部文件确认真实换行）、**computer_scroll 向下/向上（独立 firstVisibleLine 0→21→3）** 已 LIVE 通过。
 - 真实模型创建沙箱项目文件独立 SHA-256 快照/diff 验证通过（修复 `--project-root` cwd 后）。
 - LIVE 发现并修复了两个真实缺陷：①键盘消息投递顶层/缺 WM_CHAR；②`--project-root` 未切换 cwd 导致相对路径工具误写启动目录。两项均由真实 API 再验证。
-- 真实 FTXUI 终端人工确认条/F12 手工 smoke 已由用户实机完成并通过（§7，图1–14 在 `.dsh/plans/test/screen/` 本地留存，未纳入代码提交；截图含 opaque token/临时本地路径但无 API key/输入正文）。
-- **仍未做/边界**：未让真实模型直接修改用户原始 testCLFCode（在一次性完整副本验证，保护原项目）；未重新做“按返回选择普通拒绝”的单独手工截图（超过60s非 Allow 已提供 ACCESS_DENIED denied1 对照）；整体产品验收是否签署需用户按报告决定，本报告不代签整体 PASS。
+- 真实 FTXUI 终端人工确认条/F12 手工 smoke 已由用户实机完成并通过（§7，截图 `.dsh/plans/test/screen/图1–14` 与 `图6-1/6-2` 随签收提交入库；截图含 opaque token/临时本地路径但无 API key/输入正文）。
+- **非阻塞边界**：未让真实模型直接修改用户原始 testCLFCode（在一次性完整副本验证，保护原项目）；未重新做“按返回选择普通拒绝”的单独手工截图（超过60s非 Allow 已提供 ACCESS_DENIED denied1 对照）；InputHandler 事件级F12自动单测未补（真实人工 smoke 已通过）。
+- **用户于 2026-12-15 审阅上述证据后明确回复“OK，签收”**：C-high/CUA LIVE 验收签收 PASS；签收记录见本提交与 `.dsh/CUA-C-high-进度报告.md §0`。
 - 日志与校验文件位于 `%TEMP%\clf_cua_live_*` 与 `clf_cua_classic_text_*.txt`（临时）；本报告为脱敏摘要。临时配置副本已删除（检查剩余0）。

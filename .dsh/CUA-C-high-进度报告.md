@@ -1,9 +1,17 @@
-# CUA C-high 阶段进度报告（非整体验收 PASS）
+# CUA C-high 阶段进度与验收报告（用户已签收 PASS）
 
-- 状态：**进行中，未签整体验收 PASS**；本文件如实记录已完成接线、自动化证据与剩余缺口。
+- 状态：**已完成，用户于 2026-12-15 明确签收 PASS**；本文件记录已完成接线、自动化证据、真实 LIVE/人工 smoke 证据及非阻塞边界。
 - 分支：`feat/cua-low`；未推送远端。
-- 当前 HEAD：`50a480a`（本报告提交后见 `git log -1`）。
+- 当前 HEAD：签收提交见 `git log -1`（签收前代码 HEAD `97af44e`）。
 - 前置：C-low 自动化门禁已通过，正式证据见 `.dsh/CUA-C-low-验证报告.md`（提交 `3ff6365`）。
+
+## 0. 验收签收
+
+- 用户于 2026-12-15 审阅 C-low/C-high 自动化、真实 API LIVE、真实终端人工 smoke 与报告后，明确回复 **“OK，签收”**。
+- 签收范围：CUA C-low 独立底层 + C-high Manager/ClientBackend/工具/配置/Executor/AgentLoop/main/TUI/Attempt/F12/结果语义接线，以及 `.dsh/CUA-LIVE-验证报告.md` 中真实 API、真实模型、真实窗口和人工 FTXUI/F12 证据。
+- 证据包：`.dsh/CUA-C-low-验证报告.md`、`.dsh/CUA-LIVE-验证报告.md`、本报告、`.dsh/PROGRESS.md`，人工实机截图 `.dsh/plans/test/screen/图*.png`（随签收提交入库）。
+- 非阻塞边界如实保留：真实模型未直接改用户原始 testCLFCode（在一次性副本验证）；“按返回普通拒绝”的单独手工截图未单独做（超过60s非Allow已实机得到 ACCESS_DENIED denied1 对照）；InputHandler 事件级F12自动单测未补（真实人工 smoke 已通过）。签收不表示这些额外测试已执行。
+- 全程未推送远端。
 
 ## 1. 已完成并验证的 C-high 能力
 
