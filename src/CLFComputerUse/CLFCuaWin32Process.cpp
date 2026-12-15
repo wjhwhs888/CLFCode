@@ -144,8 +144,16 @@ bool CLFCuaWin32HelperProcess::handshake(std::string& error) {
 bool CLFCuaWin32HelperProcess::shutdown(std::string& error) {
     if (!m_process) return true;
     CLFCuaFrame r;
-    if (!request(CLFCuaMethod::Shutdown, nlohmann::json::object(), r, error)) return false;
-    if (!r.m_ok) { error = "shutdown error"; return false; }
+    const unsigned oldTimeout = m_readTimeoutMs;
+    m_readTimeoutMs = 2000;   // ack 等待也有界，不能无限阻塞 /exit
+    const bool acked = request(CLFCuaMethod::Shutdown, nlohmann::json::object(), r, error);
+    m_readTimeoutMs = oldTimeout;
+    if (!acked || !r.m_ok) {
+        if (acked) error = "shutdown error";
+        terminate();
+        m_faulted = true;
+        return false;
+    }
     if (WaitForSingleObject(m_process, 2000) != WAIT_OBJECT_0) {
         // 正常 ack 后仍不退出：有界等待耗尽则 Job 强杀并标记 Fault，不能谎报正常关闭。
         terminate();

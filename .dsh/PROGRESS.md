@@ -57,6 +57,7 @@
 - **C-low 真实父helper双击四事件端到端（2026-12-15，feat/cua-low，本地提交）**：顶层泵窗口第9 QA扩展：clear records→helper click left count2 x11 y13→ok/processed4；窗口实际收到 WM_LBUTTONDOWN(MK_LBUTTON)→WM_LBUTTONUP(0)→WM_LBUTTONDBLCLK(MK_LBUTTON)→WM_LBUTTONUP(0)，四者lParam均MAKELPARAM(11,13)。`qa_CLFCuaWin32Process` exit0/13 tests约3.14s；全量 **58/58 passed 11.77s**、version v0.10.1。仅真实双击顺序/参数；未做双击中段失败的逆序清理/全局预算，异步cancel/Manager仍缺。
 - **C-low 真实父helper右键/中键单击端到端（2026-12-15，feat/cua-low，本地提交）**：typingProc记录扩展RBUTTON/MBUTTON；第9 QA继续发 right x21 y23→processed2、middle x31 y33→processed2；窗口实际记录 RBUTTONDOWN(MK_RBUTTON)→RBUTTONUP(0)与 MBUTTONDOWN(MK_MBUTTON)→MBUTTONUP(0)，两组lParam分别(21,23)/(31,33)。`qa_CLFCuaWin32Process` exit0/13 tests约3.09s；全量 **58/58 passed 11.73s**、version v0.10.1。正常右键中键真实路径已测；右键/中键部分失败释放、异步cancel/Manager仍缺。
 - **C-low graceful shutdown 有界等待不谎报（2026-12-15，feat/cua-low，本地提交）**：shutdown收到ack后 `WaitForSingleObject(process,2000)`；若未退出则 terminate Job强杀+`m_faulted=true`+error="shutdown timeout"返回false；正常WAIT_OBJECT_0才清句柄返回true。真实首QA断言正常shutdown后 running false、非faulted、非ready。`qa_CLFCuaWin32Process` exit0/13 tests约3.14s；全量 **58/58 passed 11.79s**、version v0.10.1。**未构造ack后不退出helper的正向超时测试**，仅正常路径实证；非完整上层关闭状态机。
+- **C-low shutdown ack 等待也有界（2026-12-15，feat/cua-low，本地提交）**：shutdown临时把read timeout设2000ms发ack请求并恢复；请求超时/错误→terminate Job + faulted + false（不再无限阻塞/留下活进程）；成功才进入上一行的退出等待。全量真实进程13 tests exit0约3.33s、全量 **58/58 passed 11.91s**、version v0.10.1。正常关闭路径回归通过；**仍未构造shutdown ack不回应的正向夹具**覆盖该失败分支。
 
 ## 新会话接手清单（先做）
 
