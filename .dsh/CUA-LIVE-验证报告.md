@@ -11,7 +11,7 @@
 
 ## 1. 真实 API 基线（非 CUA）
 
-只读提示读取 testCLFCode 的 README 并概括。`CLFCode.exe` exit 0，真实模型答复正确识别 CLFCode README 内容（CLI Agent Framework、FTXUI、分层架构等）。证明本地配置 key/模型/网络/普通 AgentLoop 可用。
+只读提示概括当前项目 README。`CLFCode.exe` exit 0，真实模型答复正确识别 CLFCode README 内容（CLI Agent Framework、FTXUI、分层架构等）。证明本地配置 key/模型/网络/普通 AgentLoop 可用。**更正**：后续 §6 发现当时 `--project-root` 未切换进程 cwd；因此这次早期基线实际读到的很可能是启动器 CLFCode 仓库 README，而不是 testCLFCode 的 README。它只作为 API/模型连通性基线，不作为“读取目标工作区成功”的证据；修复 cwd 后 §6 的真实写入已独立验证发生在目标沙箱。
 
 ## 2. 首次真实 CUA LIVE：WinUI 3 Notepad
 
@@ -80,7 +80,7 @@
 
 ## 7. 结论与未完成
 
-- 真实 API 基线通过。
+- 真实 API 连通性/模型基线通过（早期基线的工作区归属已按 §6 更正，仅证明 API/模型可用）。
 - 真实模型驱动真实本地窗口：list_windows、screenshot（视觉读取）、click（真实 caret/焦点变化）、type_text（外部校验文件确认）、press_key Enter（外部文件确认真实换行）、**computer_scroll 向下/向上（独立 firstVisibleLine 0→21→3）** 已 LIVE 通过。
 - 真实模型创建沙箱项目文件独立 SHA-256 快照/diff 验证通过（修复 `--project-root` cwd 后）。
 - LIVE 发现并修复了两个真实缺陷：①键盘消息投递顶层/缺 WM_CHAR；②`--project-root` 未切换 cwd 导致相对路径工具误写启动目录。两项均由真实 API 再验证。
