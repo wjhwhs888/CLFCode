@@ -41,6 +41,7 @@ clf_add_test(qa_CLFTextUtil         clf_types)
 clf_add_test(qa_CLFCuaProtocol      clf_cua)
 clf_add_test(qa_CLFCuaHelperCore    clf_cua_helper_core)
 clf_add_test(qa_CLFCuaClient        clf_cua)
+clf_add_test(qa_CLFCuaInputPlan     clf_cua_helper_core)
 
 # —— clf_capabilities ——
 clf_add_test(qa_CLFFileOps          clf_capabilities)

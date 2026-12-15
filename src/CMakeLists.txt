@@ -64,6 +64,7 @@ target_include_directories(clf_cua PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 add_library(clf_cua_helper_core STATIC
     CLFCuaHelper/CLFCuaHelperCore.cpp
+    CLFCuaHelper/CLFCuaInputPlan.cpp
 )
 target_include_directories(clf_cua_helper_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
