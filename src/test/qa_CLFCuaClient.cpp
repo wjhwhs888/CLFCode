@@ -69,6 +69,21 @@ suite qa_CLFCuaClient = [] {
         expect(t.terminalResponse(f) == CLFCuaDelivery::TombstoneAbsorbed);
         expect(t.isActive(e));
     };
+    "超时 tombstone 目标仍允许 openCancel；迟到终态只吸收，cancel ack 不交付到目标槽"_test = [] {
+        CLFCuaPendingTable t;
+        const auto a = t.allocateId();
+        expect(t.openOrdinary(a));
+        expect(t.markTimedOut(a));
+        const auto b = t.allocateId();
+        expect(t.openCancel(b, a));              // 父已本地超时，仍需 cancel 回收
+        expect(t.activeCancelCount() == 1u);
+        expect(t.terminalResponse(a) == CLFCuaDelivery::TombstoneAbsorbed);
+        expect(t.lateAbsorbedCount() == 1u);
+        expect(t.terminalResponse(b) == CLFCuaDelivery::CancelAck);
+        expect(t.activeCancelCount() == 0u);
+        expect(t.terminalResponse(a) == CLFCuaDelivery::TombstoneAbsorbed);
+        expect(t.lateAbsorbedCount() == 2u);
+    };
 };
 
 int main() {}
