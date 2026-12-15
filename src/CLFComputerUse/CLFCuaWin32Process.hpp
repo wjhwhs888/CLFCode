@@ -23,6 +23,7 @@ public:
     bool start(const std::wstring& helperPath, std::string& error);
     bool request(CLFCuaMethod method, const nlohmann::json& params, CLFCuaFrame& response, std::string& error);
     bool shutdown(std::string& error);
+    void terminate();   // TerminateJobObject（或进程兜底）并等待/释放；幂等
     bool running() const { return m_process != nullptr; }
     std::uint32_t processId() const { return m_process ? GetProcessId(m_process) : 0; }
     std::uint64_t lastId() const { return m_lastId; }

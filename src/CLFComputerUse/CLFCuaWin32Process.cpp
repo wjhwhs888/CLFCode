@@ -6,7 +6,7 @@ namespace CLF::CLFCua {
 namespace {
 void closeHandle(HANDLE& h) { if (h) { CloseHandle(h); h = nullptr; } }
 }
-CLFCuaWin32HelperProcess::~CLFCuaWin32HelperProcess() {
+void CLFCuaWin32HelperProcess::terminate() {
     closeHandle(m_input); closeHandle(m_output);
     if (m_process) {
         if (m_job) TerminateJobObject(m_job, 0);
@@ -16,6 +16,7 @@ CLFCuaWin32HelperProcess::~CLFCuaWin32HelperProcess() {
     }
     closeHandle(m_job);
 }
+CLFCuaWin32HelperProcess::~CLFCuaWin32HelperProcess() { terminate(); }
 bool CLFCuaWin32HelperProcess::start(const std::wstring& helperPath, std::string& error) {
     if (m_process) { error = "already started"; return false; }
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};

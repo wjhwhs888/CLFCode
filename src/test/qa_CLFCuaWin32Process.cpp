@@ -50,5 +50,26 @@ suite qa_CLFCuaWin32Process = [] {
         }
         (void)pid;
     };
+    "显式 terminate：未 shutdown 的真实 helper 立即终止并清空 running；重复调用安全"_test = [] {
+        wchar_t self[MAX_PATH]{}; GetModuleFileNameW(nullptr, self, MAX_PATH);
+        const std::wstring helper = (std::filesystem::path(self).parent_path() / L"CLFCuaHelper.exe").wstring();
+        CLFCuaWin32HelperProcess proc; std::string err;
+        expect(proc.start(helper, err));
+        if (!proc.running()) return;
+        const DWORD pid = proc.processId();
+        HANDLE watched = OpenProcess(SYNCHRONIZE, FALSE, pid);
+        expect(watched != nullptr);
+        CLFCuaFrame r;
+        expect(proc.request(CLFCuaMethod::Hello, nlohmann::json::object(), r, err));
+        expect(r.m_ok);
+        proc.terminate();
+        expect(!proc.running());
+        if (watched) {
+            expect(WaitForSingleObject(watched, 3000) == WAIT_OBJECT_0);
+            CloseHandle(watched);
+        }
+        proc.terminate();   // 幂等
+        expect(!proc.running());
+    };
 };
 int main() {}
