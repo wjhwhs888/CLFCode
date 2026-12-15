@@ -27,9 +27,9 @@
 ## 2. 最新实测
 
 - Debug 全量构建 exit 0。
-- `ctest --test-dir build -C Debug --output-on-failure -j6`：**60/60 passed，13.92s**（截图 Attempt/F12 Cancel 切片实测）。
+- `ctest --test-dir build -C Debug --output-on-failure -j6`：**60/60 passed，11.75s**（screenshot 在途取消收尾切片实测）。
 - `.\bin\Debug\CLFCode.exe --version`：`v0.10.1`，exit 0。
-- `qa_CLFComputerUseManager`：**32 tests / 1009 asserts**；含真实 helper 端到端、mock AgentLoop 链与输入/截图 Attempt、取消/并发/F12 Cancel 测试，连续5次独立运行全过。
+- `qa_CLFComputerUseManager`：**33 tests / 1036 asserts**；含真实 helper 端到端、mock AgentLoop 链与输入/截图 Attempt、执行前/在途取消并发/F12 Cancel 测试，连续5次独立运行全过。
 - `qa_CLFComputerUseTools`：**7 tests / 194 asserts**。
 - `qa_CLFCommandDispatcher`：**11 tests / 87 asserts**。
 - `qa_CLFConfigLoader`：**9 tests / 93 asserts**。
@@ -41,7 +41,7 @@
 
 ### 执行器/Attempt（已纳入输入与截图）
 - 四类输入与 screenshot 均已拆为 prepare 期确认/立即 Close + `PreparedCall::m_cuaAttempt` + run 期 execute/cancel；screenshot Attempt run成功安装 Captured 并经 Executor 可信工具名抽取带tag图片，仍可供下一请求 manifest→Armed。
-- 自动化覆盖输入/截图执行前取消零 dispatch、execute 幂等、输入在途 cancel 转发与 helper partial CANCELLED 终态；**screenshot 在途 cancel 的专项并发自动测试未做**（代码同样转发 backend.cancelActive，终态按截图失败/取消码映射）。
+- 自动化覆盖输入/截图执行前取消零 dispatch、execute 幂等；输入在途 cancel 返回 helper partial CANCELLED；**screenshot 在途 cancel 专项并发测试已补**：cancel 待定 uncertain/null，backend.cancelActive恰1次，helper CANCELLED(error)终态保留且不安装假 Captured，execute/cancel幂等，Manager仍Ready/denied0。
 - F12 已接入 InputHandler/AgentLoop 活动 Attempt：无确认时取消当前 Attempt，在途转发 backend.cancelActive；输入与 screenshot pending 确认时 Manager `inputConfirmationPending`→REPL根据Cancel标记返回 `CLFCuaConfirmDecision::Cancel`，Manager 关闭观察、**不拉黑 token**、not-ready `CUA_CANCELLED/cancelled`。未做真实 FTXUI 手工 F12 smoke/事件级自动化。
 - REPL 60s 超时现已经 `CLFEventBus::publishRequestAndWaitResult` 区分 TimedOut→Manager Timeout（用户拒绝仍 Deny）；未做真实等待60s的终端 smoke。
 - 并发/取消后 partial 结果已由 Manager 映射并测试；UI 实时状态事件/徽标仍只最小命令与最终 ToolFinished 文案。

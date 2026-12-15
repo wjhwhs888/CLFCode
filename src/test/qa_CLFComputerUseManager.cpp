@@ -1678,6 +1678,56 @@ suite qa_CLFComputerUseManager = [] {
         expect(m->snapshot().m_deniedCount == 0u);
     };
 
+    "Screenshot Attempt在途cancel：转发backend.cancelActive恰1次；helper CANCELLED终态保留、不安装假Captured"_test = [] {
+        ManagerFixture m;
+        expect(m->on().m_ok);
+        expect(eventually([&] { return m->state() == CLFComputerUseState::Ready; }));
+        m.backend->enqueueCall(scriptedOk(oneWindowListResult()));
+        const std::string token = m->listWindows().m_json["windows"][0]["window_id"].get<std::string>();
+        int confirms = 0;
+        m->setConfirmHandler([&](const CLFComputerUseConfirmRequest& request) {
+            ++confirms;
+            expect(request.m_action == "screenshot");
+            return CLFCuaConfirmDecision::Allow;
+        });
+        m.backend->resetCallState();
+        m.backend->blockCall(true);
+        m.backend->enqueueCall(scriptedError("CUA_CANCELLED", "capture cancelled in flight", false, true));
+        const int callsBefore = m.backend->callCalls();
+        auto attempt = m->prepareScreenshotAttempt(token);
+        expect(attempt != nullptr && attempt->ready());
+        expect(confirms == 1 && m.backend->callCalls() == callsBefore);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+        expect(!m->inputConfirmationPending());
+        CLFComputerUseToolResult executed;
+        std::thread worker([&] { executed = attempt->execute(); });
+        expect(m.backend->waitCallEntered());
+        const auto pending = attempt->cancel();
+        expect(!pending.m_ok && pending.m_errorCode == "CUA_CANCELLED");
+        expect(pending.m_json.value("status", "") == "uncertain");
+        expect(pending.m_json.contains("dispatched") && pending.m_json["dispatched"].is_null());
+        expect(pending.m_json.value("action", "") == "screenshot");
+        expect(attempt->cancelRequested());
+        expect(eventually([&] { return m.backend->cancelCalls() == 1; }));
+        expect(attempt->cancel().m_errorCode == "CUA_CANCELLED");
+        expect(m.backend->cancelCalls() == 1);
+        m.backend->releaseCall();
+        worker.join();
+        expect(!executed.m_ok && executed.m_errorCode == "CUA_CANCELLED");
+        expect(executed.m_json.value("status", "") == "error");
+        expect(executed.m_json.value("error_code", "") == "CUA_CANCELLED");
+        expect(m.backend->callCalls() == callsBefore + 1);
+        expect(m.backend->cancelCalls() == 1);
+        expect(!attempt->ready());
+        expect(attempt->execute().m_json == executed.m_json);
+        expect(attempt->cancel().m_json == executed.m_json);
+        // helper 已取消：不安装任何 Captured 假图，Manager 仍 Ready 且 token 未拉黑。
+        expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+        expect(m->state() == CLFComputerUseState::Ready);
+        expect(m->snapshot().m_deniedCount == 0u);
+        m.backend->blockCall(false);
+    };
+
     "Attempt：prepare期确认并Close零dispatch；执行前cancel→cancelled零backend；denied Attempt幂等错误"_test = [] {
         {
             ManagerFixture m;
