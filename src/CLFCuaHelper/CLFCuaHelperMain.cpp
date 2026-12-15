@@ -1,0 +1,206 @@
+// CLFCuaHelperMain.cpp — C-low 可运行 helper 协议循环（同步切片）
+// 主循环 stdin/stdout 匿名管道二进制帧；支持 hello/list_windows/shutdown 与基础输入/
+// screenshot(经私有临时目录落盘)。尚未实现：异步取消 worker、Job/父客户端、完整 schema
+// 校验、叶窗口定位、取消释放清理。cancel 在当前同步循环中只能回 already_settled。
+
+#include <io.h>
+#include <fcntl.h>
+#include <cstring>
+#include <cstdio>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "CLFComputerUse/CLFCuaProtocol.hpp"
+#include "CLFCuaHelper/CLFCuaHelperCore.hpp"
+#include "CLFCuaHelper/CLFCuaInputPlan.hpp"
+#include "CLFCuaHelper/CLFCuaTempStorage.hpp"
+#include "CLFCuaHelper/CLFCuaWin32Capture.hpp"
+#include "CLFCuaHelper/CLFCuaWin32Input.hpp"
+#include "CLFCuaHelper/CLFCuaWin32Windows.hpp"
+
+using namespace CLF::CLFCua;
+
+namespace {
+constexpr const char* kHelperVersion = "cua-helper-0.1-c-low";
+
+std::string utf8(const std::wstring& text) {
+    if (text.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                                      nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return {};
+    std::string out(static_cast<std::size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), n,
+                        nullptr, nullptr);
+    return out;
+}
+
+bool writeAll(const std::vector<std::uint8_t>& bytes) {
+    return std::fwrite(bytes.data(), 1, bytes.size(), stdout) == bytes.size() && std::fflush(stdout) == 0;
+}
+
+bool sendOk(std::uint64_t id, const nlohmann::json& result) {
+    std::vector<std::uint8_t> out; std::string err;
+    return encodeResponseOk(id, result, out, err) && writeAll(out);
+}
+
+bool sendError(std::uint64_t id, const char* code, const std::string& message = {}) {
+    CLFCuaError e{code, message, false, false, std::nullopt};
+    std::vector<std::uint8_t> out; std::string err;
+    return encodeResponseError(id, e, out, err) && writeAll(out);
+}
+
+bool boolTrue(const nlohmann::json& p, const char* key) {
+    auto it = p.find(key); return it != p.end() && it->is_boolean() && it->get<bool>();
+}
+
+std::optional<HWND> readHwnd(const nlohmann::json& p) {
+    auto it = p.find("window_id");
+    if (it == p.end() || !it->is_string()) return std::nullopt;
+    const std::string id = it->get<std::string>();
+    const std::wstring wide(id.begin(), id.end());
+    auto parsed = parseWindowId(wide);
+    if (!parsed || !IsWindow(reinterpret_cast<HWND>(*parsed))) return std::nullopt;
+    return reinterpret_cast<HWND>(*parsed);
+}
+
+std::string safeStatus(CLFCuaCaptureStatus s) {
+    switch (s) {
+    case CLFCuaCaptureStatus::TooLarge: return "CUA_CAPTURE_TOO_LARGE";
+    default: return "CUA_CAPTURE_FAILED";
+    }
+}
+
+// 返回 false 表示 stdout 写失败或 shutdown 应退出；outExit 表示正常 exit 标志。
+bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown) {
+    const auto& p = f.m_params;
+    const auto id = f.m_id;
+    switch (f.m_method) {
+    case CLFCuaMethod::Hello: {
+        if (!p.empty()) return sendError(id, "CUA_INVALID_PARAMS", "hello params must be empty");
+        HDESK desk = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+        const bool locked = desk == nullptr;
+        if (desk) CloseDesktop(desk);
+        nlohmann::json methods = nlohmann::json::array({"hello","list_windows","screenshot","click",
+            "scroll","type_text","press_key","shutdown","cancel"});
+        nlohmann::json result{{"protocolVersion", kProtocolVersion}, {"helperVersion", kHelperVersion},
+            {"platform", "windows"}, {"input_routes", nlohmann::json::array({"window_messages"})},
+            {"methods", methods}, {"coordinate_space", "screenshot_pixels"}, {"session_locked", locked}};
+        std::string err;
+        if (!validateHelloResult(result, err)) return sendError(id, "CUA_INTERNAL", "bad hello shape");
+        return sendOk(id, result);
+    }
+    case CLFCuaMethod::ListWindows: {
+        nlohmann::json wins = nlohmann::json::array();
+        for (const auto& w : listTopLevelWindows()) {
+            wins.push_back({{"window_id", utf8(formatWindowId(w.m_hwnd))}, {"pid", w.m_pid},
+                            {"title", utf8(w.m_title)}});
+        }
+        return sendOk(id, nlohmann::json{{"windows", std::move(wins)}});
+    }
+    case CLFCuaMethod::Shutdown:
+        if (!sendOk(id, nlohmann::json{{"status", "bye"}})) return false;
+        shutdown = true;
+        return true;
+    case CLFCuaMethod::Cancel:
+        // 同步单线程：读到 cancel 时此前普通请求已经终态；不伪装可中断在途请求。
+        return sendOk(id, nlohmann::json{{"accepted", false}, {"reason", "already_settled"}});
+    case CLFCuaMethod::Click: {
+        auto hwnd = readHwnd(p); if (!hwnd) return sendError(id, "CUA_INVALID_PARAMS", "window_id");
+        std::string button = p.value("button", "left"); int count = p.value("count", 1);
+        if (!p.contains("x") || !p.contains("y") || !p["x"].is_number_integer() || !p["y"].is_number_integer())
+            return sendError(id, "CUA_INVALID_PARAMS", "x/y");
+        CLFMouseButton b = button == "right" ? CLFMouseButton::Right : button == "middle" ?
+            CLFMouseButton::Middle : button == "left" ? CLFMouseButton::Left : CLFMouseButton::Left;
+        if (button != "left" && button != "right" && button != "middle")
+            return sendError(id, "CUA_INPUT_UNSUPPORTED", "button");
+        const auto plan = planClick(b, count, p["x"].get<int>(), p["y"].get<int>());
+        if (!plan.ok()) return sendError(id, "CUA_INPUT_UNSUPPORTED", "click params");
+        const auto out = sendInputMessagesBounded(*hwnd, plan.m_messages);
+        if (!out.m_ok) return sendError(id, out.m_timedOut ? "CUA_TIMEOUT" : "CUA_INPUT_FAILED");
+        return sendOk(id, nlohmann::json{{"status", "ok"}, {"processed", out.m_processed}});
+    }
+    case CLFCuaMethod::Scroll: {
+        auto hwnd = readHwnd(p); if (!hwnd) return sendError(id, "CUA_INVALID_PARAMS", "window_id");
+        if (!p.contains("delta_x") || !p.contains("delta_y") || !p.contains("screen_x") || !p.contains("screen_y"))
+            return sendError(id, "CUA_INVALID_PARAMS", "scroll");
+        const auto plan = planScroll(p["delta_x"].get<int>(), p["delta_y"].get<int>(),
+                                     p["screen_x"].get<int>(), p["screen_y"].get<int>());
+        if (!plan.ok()) return sendError(id, "CUA_INPUT_UNSUPPORTED", "scroll params");
+        const auto out = sendInputMessagesBounded(*hwnd, plan.m_messages);
+        if (!out.m_ok) return sendError(id, out.m_timedOut ? "CUA_TIMEOUT" : "CUA_INPUT_FAILED");
+        return sendOk(id, nlohmann::json{{"status", "ok"}, {"processed", out.m_processed}});
+    }
+    case CLFCuaMethod::TypeText: {
+        auto hwnd = readHwnd(p); if (!hwnd) return sendError(id, "CUA_INVALID_PARAMS", "window_id");
+        if (!p.contains("text") || !p["text"].is_string())
+            return sendError(id, "CUA_INVALID_PARAMS", "text");
+        const auto plan = planTypeText(p["text"].get<std::string>());
+        if (!plan.ok()) return sendError(id, "CUA_INPUT_UNSUPPORTED", "text must be BMP printable");
+        const auto out = sendInputMessagesBounded(*hwnd, plan.m_messages);
+        if (!out.m_ok) return sendError(id, out.m_timedOut ? "CUA_TIMEOUT" : "CUA_INPUT_FAILED");
+        return sendOk(id, nlohmann::json{{"status", "ok"}, {"sent_utf16_units", out.m_processed}});
+    }
+    case CLFCuaMethod::PressKey: {
+        auto hwnd = readHwnd(p); if (!hwnd) return sendError(id, "CUA_INVALID_PARAMS", "window_id");
+        if (!p.contains("key") || !p["key"].is_string())
+            return sendError(id, "CUA_INVALID_PARAMS", "key");
+        const auto plan = planPressKey(p["key"].get<std::string>());
+        if (!plan.ok()) return sendError(id, "CUA_INPUT_UNSUPPORTED", "single whitelisted key only");
+        const auto out = sendInputMessagesBounded(*hwnd, plan.m_messages);
+        if (!out.m_ok) return sendError(id, out.m_timedOut ? "CUA_TIMEOUT" : "CUA_INPUT_FAILED");
+        return sendOk(id, nlohmann::json{{"status", "ok"}, {"processed", out.m_processed}});
+    }
+    case CLFCuaMethod::Screenshot: {
+        auto hwnd = readHwnd(p); if (!hwnd) return sendError(id, "CUA_INVALID_PARAMS", "window_id");
+        if (!p.contains("file_name") || !p["file_name"].is_string())
+            return sendError(id, "CUA_INVALID_PARAMS", "file_name");
+        const auto shot = captureClientPngBounded(*hwnd);
+        if (!shot.ok()) return sendError(id, safeStatus(shot.m_status).c_str());
+        const auto name = p["file_name"].get<std::string>();
+        const std::wstring leaf(name.begin(), name.end());
+        std::wstring path;
+        if (tempDir.empty() || !CLFCuaTempStorage::writeNewFile(tempDir, leaf, shot.m_png, path))
+            return sendError(id, "CUA_CAPTURE_FAILED", "temp write");
+        return sendOk(id, nlohmann::json{{"path", utf8(path)}, {"mime", "image/png"},
+            {"size", shot.m_png.size()}, {"source_width", shot.m_sourceWidth},
+            {"source_height", shot.m_sourceHeight}, {"width", shot.m_width},
+            {"height", shot.m_height}, {"scaled", shot.m_scaled}});
+    }
+    }
+    return sendError(id, "CUA_INTERNAL", "unknown dispatch");
+}
+} // namespace
+
+int main() {
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+    namespace fs = std::filesystem;
+    fs::path tempDir;
+    std::error_code ec;
+    const auto root = CLFCuaTempStorage::defaultRoot();
+    if (!root.empty()) {
+        fs::create_directories(root, ec);
+        std::wstring created;
+        if (CLFCuaTempStorage::createPrivateDir(root, GetCurrentProcessId(),
+                                                CLFCuaTempStorage::generateNonce(), created))
+            tempDir = created;
+        std::size_t removedOrphans = 0;
+        CLFCuaTempStorage::cleanupOrphans(root, GetCurrentProcessId(), removedOrphans);
+    }
+    bool shutdown = false;
+    while (!shutdown) {
+        std::uint32_t header = 0;
+        if (std::fread(&header, 1, 4, stdin) != 4) break;
+        if (header == 0 || header > kMaxRequestBytes) break;
+        std::vector<char> frame(4 + header);
+        std::memcpy(frame.data(), &header, 4);
+        if (std::fread(frame.data() + 4, 1, header, stdin) != header) break;
+        const auto decoded = decodeFrame(std::string_view(frame.data(), frame.size()));
+        if (decoded.m_status != CLFDecodeStatus::Ok || decoded.m_frame.m_isResponse) break;
+        if (!dispatch(decoded.m_frame, tempDir.wstring(), shutdown)) break;
+    }
+    if (!tempDir.empty()) CLFCuaTempStorage::cleanupDirectory(tempDir.wstring());
+    return 0;
+}
