@@ -164,6 +164,7 @@ suite qa_CLFCuaWin32Process = [] {
             expect(!late.m_cancelAccepted);
             expect(late.m_cancelReason == "already_settled");
             expect(proc.lastId() == timedOutId + 1u);
+            expect(proc.lateAbsorbedCount() == 1u);
             proc.terminate();
         }
         if (done) { SetEvent(done); hung.join(); CloseHandle(done); }
@@ -196,6 +197,7 @@ suite qa_CLFCuaWin32Process = [] {
             CLFCuaLateRecovery late;
             expect(!proc.cancelOrTerminateAfterTimeout(targetId, late, err, 10));
             expect(!late.m_targetTerminalReceived && !late.m_cancelAckReceived);
+            expect(proc.lateAbsorbedCount() == 0u);
             expect(!proc.running());
             expect(watched != nullptr && WaitForSingleObject(watched, 3000) == WAIT_OBJECT_0);
             if (watched) CloseHandle(watched);
@@ -232,6 +234,7 @@ suite qa_CLFCuaWin32Process = [] {
             expect(proc.cancelAfterTimeout(targetId, late, err, 2000));
             expect(late.m_targetTerminalReceived && late.m_targetOk && late.m_targetErrorCode.empty());
             expect(late.m_cancelAckReceived && !late.m_cancelAccepted && late.m_cancelReason == "already_settled");
+            expect(proc.lateAbsorbedCount() == 1u);
             // 不把 late.m_targetOk 当调用成功；迟到只记录。后续新普通请求仍正常。
             proc.setReadTimeoutMs(0);
             expect(proc.request(CLFCuaMethod::ListWindows, nlohmann::json::object(), r, err) && r.m_ok);

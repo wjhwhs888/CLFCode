@@ -18,7 +18,9 @@ bool CLFCuaPendingTable::openCancel(std::uint64_t id, std::uint64_t targetId) {
     if (m_entries.count(id) != 0) return false;
     auto target = m_entries.find(targetId);
     if (target == m_entries.end()) return false;
-    if (target->second.m_kind != Kind::Ordinary || target->second.m_state != State::Active)
+    // 父本地超时后目标已是 tombstone，但仍须允许发 cancel 等迟到终态回收。
+    if (target->second.m_kind != Kind::Ordinary ||
+        (target->second.m_state != State::Active && target->second.m_state != State::Tombstone))
         return false;
     m_entries.emplace(id, Entry{Kind::Cancel, State::Active, targetId});
     return true;

@@ -56,7 +56,7 @@ bool CLFCuaWin32HelperProcess::start(const std::wstring& helperPath, std::string
     if (!jobOk) { TerminateProcess(pi.hProcess, 0); WaitForSingleObject(pi.hProcess, 1000); CloseHandle(pi.hThread); CloseHandle(pi.hProcess); closeHandle(m_job); closeHandle(inW); closeHandle(outR); error = "job assign failed"; return false; }
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
-    m_process = pi.hProcess; m_input = inW; m_output = outR; m_lastId = 0; return true;
+    m_process = pi.hProcess; m_input = inW; m_output = outR; m_lastId = 0; m_pending = CLFCuaPendingTable(); return true;
 }
 bool CLFCuaWin32HelperProcess::writeFrame(const std::vector<std::uint8_t>& bytes, std::string& error) {
     std::size_t off = 0;
@@ -99,12 +99,18 @@ bool CLFCuaWin32HelperProcess::readFrame(CLFCuaFrame& frame, std::string& error)
 }
 bool CLFCuaWin32HelperProcess::request(CLFCuaMethod method, const nlohmann::json& params, CLFCuaFrame& response, std::string& error) {
     if (!m_process) { error = "not started"; return false; }
-    const auto id = ++m_lastId;
+    const auto id = m_pending.allocateId();
+    m_lastId = id;
+    if (!m_pending.openOrdinary(id)) { error = "pending open failed"; return false; }
     std::vector<std::uint8_t> out;
     if (!encodeRequest(id, method, params, out, error)) return false;
     if (!writeFrame(out, error)) return false;
-    if (!readFrame(response, error)) return false;
+    if (!readFrame(response, error)) {
+        if (error == "timeout") m_pending.markTimedOut(id);
+        return false;
+    }
     if (response.m_id != id) { error = "id mismatch"; return false; }
+    if (m_pending.terminalResponse(id) != CLFCuaDelivery::Delivered) { error = "pending terminal state"; return false; }
     return true;
 }
 bool CLFCuaWin32HelperProcess::shutdown(std::string& error) {
@@ -118,7 +124,9 @@ bool CLFCuaWin32HelperProcess::cancelAfterTimeout(std::uint64_t targetId, CLFCua
                                                    std::string& error, unsigned graceMs) {
     outcome = {};
     if (!m_process) { error = "not started"; return false; }
-    const auto cancelId = ++m_lastId;
+    const auto cancelId = m_pending.allocateId();
+    m_lastId = cancelId;
+    if (!m_pending.openCancel(cancelId, targetId)) { error = "cancel pending open failed"; return false; }
     std::vector<std::uint8_t> out;
     if (!encodeRequest(cancelId, CLFCuaMethod::Cancel, nlohmann::json{{"target_id", targetId}}, out, error)) return false;
     if (!writeFrame(out, error)) return false;
@@ -129,10 +137,16 @@ bool CLFCuaWin32HelperProcess::cancelAfterTimeout(std::uint64_t targetId, CLFCua
         CLFCuaFrame r;
         if (!readFrame(r, error)) { ok = false; break; }
         if (r.m_id == targetId) {
+            if (m_pending.terminalResponse(targetId) != CLFCuaDelivery::TombstoneAbsorbed) {
+                error = "late target not tombstoned"; ok = false; break;
+            }
             outcome.m_targetTerminalReceived = true;
             outcome.m_targetOk = r.m_ok;   // tombstone：只记录供诊断，不交给调用方当成功
             outcome.m_targetErrorCode = r.m_ok ? "" : r.m_error.m_code;
         } else if (r.m_id == cancelId) {
+            if (m_pending.terminalResponse(cancelId) != CLFCuaDelivery::CancelAck) {
+                error = "cancel ack state"; ok = false; break;
+            }
             outcome.m_cancelAckReceived = true;
             if (r.m_ok) {
                 outcome.m_cancelAccepted = r.m_result.value("accepted", false);

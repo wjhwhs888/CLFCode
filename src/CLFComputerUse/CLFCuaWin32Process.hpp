@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 #include "CLFComputerUse/CLFCuaProtocol.hpp"
+#include "CLFComputerUse/CLFCuaClient.hpp"
 
 namespace CLF::CLFCua {
 struct CLFCuaLateRecovery {
@@ -43,12 +44,14 @@ public:
     bool running() const { return m_process != nullptr; }
     std::uint32_t processId() const { return m_process ? GetProcessId(m_process) : 0; }
     std::uint64_t lastId() const { return m_lastId; }
+    std::size_t lateAbsorbedCount() const { return m_pending.lateAbsorbedCount(); }
 private:
     bool writeFrame(const std::vector<std::uint8_t>& bytes, std::string& error);
     bool readFrame(CLFCuaFrame& frame, std::string& error);
     HANDLE m_job = nullptr, m_process = nullptr, m_input = nullptr, m_output = nullptr;
     std::uint64_t m_lastId = 0;
     unsigned m_readTimeoutMs = 0;
+    CLFCuaPendingTable m_pending;
 };
 } // namespace CLF::CLFCua
 #endif
