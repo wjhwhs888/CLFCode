@@ -6,6 +6,9 @@
 
 #include "CLFCore/CLFComputerUseManager.hpp"
 #include "CLFCore/CLFComputerUseClientBackend.hpp"
+#include "CLFCore/CLFAgentLoop.hpp"
+#include "CLFCore/CLFToolExecutor.hpp"
+#include "CLFTools/CLFComputerUseTools.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -1403,6 +1406,94 @@ suite qa_CLFComputerUseManager = [] {
         }
     };
 
+    "EX-06/07：ToolExecutor ComputerUse专用gate：未装配/Disabled拒绝CUA_DISABLED；screenshot经可信handler抽取带tag图片；Armed后click经handler执行"_test = [] {
+        ManagerFixture m;
+        CLFAgentConfig config;
+        config.m_apiKey = "test-key";
+        CLFAgentLoop agent(config);
+        CLF::CLFTools::registerComputerUseTools(agent, &*m, true);
+        auto tools = agent.getTools();
+        expect(tools.size() == 6u);
+        CLFSecurityPolicy policy(CLFSecurityMode::Auto);
+        ToolStats stats;
+        CLFComputerUseManager* raw = &*m;
+        CLFToolExecutor noManager(tools, policy, nullptr, stats, nullptr, nullptr, nullptr, nullptr,
+                                  nullptr, nullptr, nullptr, [&] { return true; }, nullptr);
+        CLFToolCall listCall{"c1", "computer_list_windows", "{}"};
+        CLFToolExecutor::PreparedCall pcNo;
+        auto noMgr = noManager.prepare(listCall, pcNo);
+        expect(noMgr.kind == CLFToolExecutor::PrepareOutcome::Kind::Fallback);
+        expect(noMgr.errorKind == "permission");
+        expect(!pcNo.isCuaTool);
+        const auto noMgrJson = nlohmann::json::parse(noMgr.fallback.m_content);
+        expect(noMgrJson.value("error_code", "") == "CUA_DISABLED");
+        CLFToolExecutor executor(tools, policy, nullptr, stats, nullptr, nullptr, nullptr, nullptr,
+                                 nullptr, nullptr, nullptr, [&] { return true; }, raw);
+        CLFToolExecutor::PreparedCall pcDisabled;
+        auto disabled = executor.prepare(listCall, pcDisabled);
+        expect(disabled.kind == CLFToolExecutor::PrepareOutcome::Kind::Fallback);
+        expect(nlohmann::json::parse(disabled.fallback.m_content).value("error_code", "") == "CUA_DISABLED");
+        // 普通 ComputerUse 路径绕过旧安全策略（Auto 也绝不由旧 policy 放行）；Manager Ready 才 Ready。
+        expect(m->on().m_ok);
+        expect(eventually([&] { return m->state() == CLFComputerUseState::Ready; }));
+        CLFToolExecutor::PreparedCall pcList;
+        const auto listed = executor.prepare(listCall, pcList);
+        expect(listed.kind == CLFToolExecutor::PrepareOutcome::Kind::Ready);
+        expect(pcList.isCuaTool);
+        expect(pcList.keyParam == "list_windows");
+        m.backend->enqueueCall(scriptedOk(oneWindowListResult()));
+        const auto listRun = executor.run(listCall, pcList);
+        expect(nlohmann::json::parse(listRun.result.m_content)["windows"].size() == 1u);
+        // 准备一次真实 Manager list/screenshot；Executor handler 必须经 Manager 授权/捕获。
+        m.backend->enqueueCall(scriptedOk(oneWindowListResult()));
+        const auto listResult = m->listWindows();
+        expect(listResult.m_ok);
+        const std::string token = listResult.m_json["windows"][0]["window_id"].get<std::string>();
+        m->setConfirmHandler([](const CLFComputerUseConfirmRequest&) { return CLFCuaConfirmDecision::Allow; });
+        m.backend->enqueueCall(scriptedOk(screenshotResult("C:/private/executor-captured.png")));
+        CLFToolCall shotCall{"c2", "computer_screenshot", nlohmann::json{{"window_id", token}}.dump()};
+        CLFToolExecutor::PreparedCall pcShot;
+        const auto shotPrepared = executor.prepare(shotCall, pcShot);
+        expect(shotPrepared.kind == CLFToolExecutor::PrepareOutcome::Kind::Ready);
+        expect(pcShot.isCuaTool && pcShot.keyParam == "screenshot window=" + token);
+        auto shotRun = executor.run(shotCall, pcShot);
+        expect(!shotRun.exceptionCaught && shotRun.ok);
+        expect(shotRun.result.m_images.size() == 1u);
+        if (shotRun.result.m_images.size() == 1u) {
+            const auto& ref = shotRun.result.m_images[0];
+            const auto obs = m->observation();
+            expect(ref.m_source == "tool:computer_screenshot");
+            expect(ref.m_path == "C:/private/executor-captured.png" && ref.m_path == obs.m_pngPath);
+            expect(ref.m_mimeType == "image/png" && ref.m_sizeBytes == obs.m_pngSizeBytes);
+            expect(ref.m_cuaCaptureTag.m_generation == m->snapshot().m_generation);
+            expect(ref.m_cuaCaptureTag.m_captureSeq == obs.m_captureSeq);
+            expect(obs.m_state == CLFComputerUseObservationState::Captured);
+        }
+        const auto shotJson = nlohmann::json::parse(shotRun.result.m_content);
+        expect(shotJson.value("status", "") == "captured");
+        expect(shotRun.result.m_content.find("C:/private/executor-captured.png") == std::string::npos);
+        expect(!shotJson.contains("images"));
+        // 模型实际收到并交付 manifest→Armed，Executor click handler 以 boundResponseId 调用 Manager.input。
+        const auto obs = m->observation();
+        m->onImagesDelivered(cuaManifest(m->snapshot().m_generation, obs.m_captureSeq, obs.m_pngPath,
+                                          obs.m_pngSizeBytes), 77);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Armed);
+        m.backend->enqueueCall(scriptedOk(nlohmann::json{{"status", "ok"}, {"processed", 2}}));
+        CLFToolCall clickCall{"c3", "computer_click", nlohmann::json{{"window_id", token}, {"x", 12}, {"y", 14}}.dump()};
+        CLFToolExecutor::PreparedCall pcClick;
+        const auto clickPrepared = executor.prepare(clickCall, pcClick);
+        expect(clickPrepared.kind == CLFToolExecutor::PrepareOutcome::Kind::Ready);
+        expect(pcClick.isCuaTool && pcClick.keyParam == "click window=" + token);
+        auto clickRun = executor.run(clickCall, pcClick);
+        expect(!clickRun.exceptionCaught && clickRun.ok);
+        const auto clickJson = nlohmann::json::parse(clickRun.result.m_content);
+        expect(clickJson.value("status", "") == "dispatched_unverified");
+        expect(clickJson.value("dispatched", false) == true && clickJson.value("uncertain", true) == false);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+        expect(m.backend->lastMethod() == CLF::CLFCua::CLFCuaMethod::Click);
+        expect(m.backend->lastParams().value("x", -1) == 12 &&
+               m.backend->lastParams().value("y", -1) == 14);
+    };
 #ifdef _WIN32
     "真实集成（_WIN32）：Manager+真实CLFCuaClientBackend+真实helper：list→截图→manifest Armed→click/type/press/scroll→off清理"_test = [] {
         {

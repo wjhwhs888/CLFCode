@@ -437,7 +437,8 @@ CLFAgentLoop::ToolExecutionOutcome CLFAgentLoop::executeToolCalls(
                              [this]() {
                                  return m_imageInputEnabled.load(std::memory_order_acquire) &&
                                         isVisionCapableModel();
-                             });
+                             },
+                             m_computerUseManager);
     ToolExecutionOutcome outcome;
     CLFToolScheduler scheduler(executor, m_config.m_maxParallelToolCalls);
     auto r = scheduler.schedule(toolCalls);

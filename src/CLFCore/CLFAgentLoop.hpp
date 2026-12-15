@@ -32,6 +32,7 @@ namespace CLF::CLFTypes { class CLFEventBus; }
 namespace CLF::CLFCore {
 
 class CLFStreamAccumulator;  // 事件化重构步骤 0：流式回调拆分引用（仅声明）
+class CLFComputerUseManager;  // C-high：非拥有工具执行门禁
 
 class CLFAgentLoop {
 public:
@@ -179,6 +180,8 @@ public:
     void setImageDeliveryObserver(ICLFImageDeliveryObserver* observer) {
         m_imageDeliveryObserver = observer;
     }
+    // C-high：由 main 装配后注入（非拥有）；Executor 对 ComputerUse 工具只走此 Manager gate。
+    void setComputerUseManager(CLFComputerUseManager* manager) { m_computerUseManager = manager; }
 
     // 获取上下文（/context 命令用）
     const CLFContext& getContext() const { return m_context; }
@@ -330,6 +333,7 @@ private:
     bool                              m_imageFallbackUsed = false;  // 本回合图片相关错误已剥图兜底（sticky）
     bool                              m_lastRequestHadImages = false; // 最近请求的 manifest 是否含图片
     ICLFImageDeliveryObserver*         m_imageDeliveryObserver = nullptr;
+    CLFComputerUseManager*              m_computerUseManager = nullptr;
     std::uint64_t                     m_nextResponseId = 1;       // 进程内单调不复用
     std::uint64_t                     m_currentResponseId = 0;    // 当前已接受响应批
     // 一次性发送 sidecar：仅本进程内存，键(generation,captureSeq)；不持久化/不清理至退出。

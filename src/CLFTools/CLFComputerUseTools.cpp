@@ -72,7 +72,17 @@ void registerComputerUseTools(CLF::CLFCore::CLFAgentLoop& agent,
                 !args["window_id"].is_string())
                 return errorJson("CUA_INPUT_UNSUPPORTED", "computer_screenshot requires only window_id");
             const auto result = manager->screenshot(args["window_id"].get<std::string>());
-            return result.m_json.dump();
+            auto json = result.m_json;
+            if (result.m_ok && json.is_object() && json.value("status", "") == "captured") {
+                const auto obs = manager->observation();
+                if (obs.m_state == CLF::CLFCore::CLFComputerUseObservationState::Captured) {
+                    // 宿主内部图片通道：Executor 按可信工具名抽取并剥离，模型正文只见元数据 JSON。
+                    json["images"] = nlohmann::json::array({{
+                        {"path", obs.m_pngPath}, {"mime", "image/png"}, {"size", obs.m_pngSizeBytes},
+                        {"generation", manager->snapshot().m_generation}, {"captureSeq", obs.m_captureSeq}}});
+                }
+            }
+            return json.dump();
         } catch (...) {
             return errorJson("CUA_INPUT_UNSUPPORTED", "invalid arguments JSON");
         }

@@ -2,6 +2,7 @@
 // 包含 Write 工具的 diff 预览、TOCTOU 校验、确认流程
 
 #include "CLFCore/CLFToolExecutor.hpp"
+#include "CLFCore/CLFComputerUseManager.hpp"
 #include "CLFCore/CLFToolScheduler.hpp"   // 分册 3：execute 兼容壳 = 串行调度
 #include "CLFCore/CLFLogger.hpp"
 #include "CLFTypes/CLFTextUtil.hpp"
@@ -89,6 +90,33 @@ bool extractAndStripImages(const std::string& toolName, std::string& content,
             }
             if (ref.m_path.empty() || ref.m_mimeType.empty()) continue;
             ref.m_source = "tool:read_file";   // 宿主按实际工具身份强制赋值
+            outImages.push_back(std::move(ref));
+        }
+    } else if (toolName == "computer_screenshot" && imagesIt->is_array()) {
+        // CUA v2.4 §4.11：source 由宿主工具身份强制赋值，transient tag 仅内存保留。
+        for (const auto& item : *imagesIt) {
+            if (!item.is_object()) continue;
+            const auto pathIt = item.find("path");
+            const auto mimeIt = item.find("mime");
+            if (pathIt == item.end() || !pathIt->is_string() || mimeIt == item.end() ||
+                !mimeIt->is_string() || mimeIt->get<std::string>() != "image/png") continue;
+            CLFImageRef ref;
+            ref.m_path = pathIt->get<std::string>();
+            ref.m_mimeType = "image/png";
+            const auto sizeIt = item.find("size");
+            if (sizeIt != item.end()) {
+                if (sizeIt->is_number_unsigned()) ref.m_sizeBytes = sizeIt->get<std::uintmax_t>();
+                else if (sizeIt->is_number_integer() && sizeIt->get<long long>() >= 0)
+                    ref.m_sizeBytes = static_cast<std::uintmax_t>(sizeIt->get<long long>());
+            }
+            const auto genIt = item.find("generation");
+            const auto seqIt = item.find("captureSeq");
+            if (genIt != item.end() && genIt->is_number_unsigned())
+                ref.m_cuaCaptureTag.m_generation = genIt->get<std::uint64_t>();
+            if (seqIt != item.end() && seqIt->is_number_unsigned())
+                ref.m_cuaCaptureTag.m_captureSeq = seqIt->get<std::uint64_t>();
+            if (ref.m_path.empty()) continue;
+            ref.m_source = "tool:computer_screenshot";
             outImages.push_back(std::move(ref));
         }
     }
@@ -401,7 +429,8 @@ CLFToolExecutor::CLFToolExecutor(std::vector<CLFTool>& tools,
                                  const CLFTimerLabels* labels,
                                  std::atomic<int>* thinkingSec,
                                  CLF::CLFTypes::CLFEventBus* eventBus,
-                                 std::function<bool()> imageInputAllowed)
+                                 std::function<bool()> imageInputAllowed,
+                                 CLFComputerUseManager* cuaManager)
     : m_tools(tools)
     , m_securityPolicy(policy)
     , m_confirmCallback(std::move(confirmCallback))
@@ -413,7 +442,8 @@ CLFToolExecutor::CLFToolExecutor(std::vector<CLFTool>& tools,
     , m_thinkingSec(thinkingSec)
     , m_fileService(fileService)
     , m_eventBus(eventBus)
-    , m_imageInputAllowed(std::move(imageInputAllowed)) {
+    , m_imageInputAllowed(std::move(imageInputAllowed))
+    , m_cuaManager(cuaManager) {
 }
 
 // ============================================================================
@@ -567,6 +597,36 @@ CLFToolExecutor::PrepareOutcome CLFToolExecutor::prepare(
     if (tool.m_isSearch) ++m_batchSearchCount;
     if (tool.m_isRead)   ++m_batchReadCount;
 
+    if (tool.m_risk == CLF::CLFCore::CLFToolRisk::ComputerUse) {
+        // C-high：ComputerUse 只走专用 Manager gate；旧 CLFSecurityPolicy 已对其 fail-closed。
+        std::string cuaCode;
+        std::string cuaMessage;
+        if (!m_cuaManager) {
+            cuaCode = "CUA_DISABLED";
+            cuaMessage = "computer use is not configured";
+        } else {
+            const auto state = m_cuaManager->state();
+            if (state == CLFComputerUseState::Disabled) {
+                cuaCode = "CUA_DISABLED";
+                cuaMessage = "computer use is off";
+            } else if (state != CLFComputerUseState::Ready) {
+                const auto snapshot = m_cuaManager->snapshot();
+                cuaCode = snapshot.m_reasonCode.empty() ? "CUA_NOT_READY" : snapshot.m_reasonCode;
+                cuaMessage = "computer use is not ready";
+            }
+        }
+        if (!cuaCode.empty()) {
+            out.kind = PrepareOutcome::Kind::Fallback;
+            out.fallback.m_toolCallId = call.m_id;
+            out.fallback.m_name = call.m_name;
+            out.fallback.m_content = nlohmann::json{{"cua", true}, {"status", "error"},
+                                                     {"error_code", cuaCode}, {"error", cuaMessage}}.dump();
+            out.errorKind = "permission";
+            out.displayError = "  ⎿ ✗ " + cuaCode + "\n";
+            return out;
+        }
+        pc.isCuaTool = true;
+    } else {
     // 安全策略检查
     bool needConfirm = false;
     if (!m_securityPolicy.isAllowed(tool.m_risk, needConfirm)) {
@@ -713,6 +773,7 @@ CLFToolExecutor::PrepareOutcome CLFToolExecutor::prepare(
             }
         }
     }
+    } // else: 非 ComputerUse 旧策略/危险命令/web_fetch/确认链路
 
     // P0-4: 执行中单行进度（动画帧由 Renderer 附加）——读类工具执行期可见。
     // 并行时多工具先后 showProgress → 单行覆盖先行（用户拍板：最后启动者
