@@ -1,5 +1,5 @@
-// qa_CLFCuaClient.cpp — CUA client 确定性 pending/tombstone 状态机（C-low 切片）
-// 真实管道/Job/读线程/FakeClock 尚待后续；本测试仅验证 PT-05/06 的纯状态部分。
+// qa_CLFCuaClient.cpp — CUA client：pending 纯状态机 + 独立读线程/条件队列
+// + FakeClock/FakeHelperTransport 的 CL-01~09 确定性用例 + _WIN32 真实 helper 集成。
 
 #include <boost/ut.hpp>
 
@@ -9,9 +9,17 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <filesystem>
 #include <future>
 #include <memory>
 #include <mutex>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <sstream>
+#endif
 #include <string>
 #include <thread>
 #include <utility>
@@ -265,6 +273,113 @@ bool eventually(Pred pred, unsigned guardMs = 3000) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 }
+
+#ifdef _WIN32
+// 真实 helper 集成夹具：独立线程创建并持续泵消息的可见顶层窗口。
+// WM_CHAR 每次 Sleep(100ms)（< 单事件 250ms 上限），首字符 SetEvent 便于确定性注入取消/强杀。
+HANDLE g_realSlowCharEvent = nullptr;
+std::atomic<int> g_realSlowCharCount{0};
+std::atomic<int> g_realWindowSerial{0};
+
+LRESULT CALLBACK realSlowCharProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_CHAR) {
+        const int n = ++g_realSlowCharCount;
+        if (n == 1 && g_realSlowCharEvent) SetEvent(g_realSlowCharEvent);
+        Sleep(100);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+std::string hwndIdString(HWND hwnd) {
+    std::ostringstream out;
+    out << "0x" << std::uppercase << std::hex << reinterpret_cast<std::uintptr_t>(hwnd);
+    return out.str();
+}
+
+// CL-10：读取真实 helper 进程的 PEB 命令行（ProcessCommandLineInformation=60）。
+bool queryProcessCommandLine(DWORD pid, std::wstring& out) {
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return false;
+    struct UnicodeStringHeader {
+        USHORT Length;
+        USHORT MaximumLength;
+        wchar_t* Buffer;
+    };
+    using QueryProcessInformation = LONG(NTAPI*)(HANDLE, ULONG, void*, ULONG, ULONG*);
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    const auto query = ntdll ? reinterpret_cast<QueryProcessInformation>(
+                                   GetProcAddress(ntdll, "NtQueryInformationProcess"))
+                             : nullptr;
+    bool ok = false;
+    if (query) {
+        std::vector<unsigned char> buffer(4096);
+        ULONG returned = 0;
+        const LONG status = query(process, 60, buffer.data(),
+                                  static_cast<ULONG>(buffer.size()), &returned);
+        if (status >= 0) {
+            const auto* text = reinterpret_cast<const UnicodeStringHeader*>(buffer.data());
+            if (text->Buffer && text->Length > 0 && (text->Length % 2) == 0) {
+                out.assign(text->Buffer, text->Length / 2);
+                ok = true;
+            }
+        }
+    }
+    CloseHandle(process);
+    return ok;
+}
+
+struct RealPumpWindow {
+    HINSTANCE m_instance = nullptr;
+    std::wstring m_class;
+    std::thread m_thread;
+    HWND m_hwnd = nullptr;
+    std::atomic<DWORD> m_threadId{0};
+
+    RealPumpWindow(std::wstring className, WNDPROC proc)
+        : m_instance(GetModuleHandleW(nullptr)), m_class(std::move(className)) {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = proc;
+        wc.hInstance = m_instance;
+        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+        wc.lpszClassName = m_class.c_str();
+        RegisterClassW(&wc);
+        std::promise<HWND> ready;
+        m_thread = std::thread([this, &ready] {
+            m_threadId = GetCurrentThreadId();
+            HWND h = CreateWindowExW(0, m_class.c_str(), L"CLFCuaClient real target",
+                                     WS_OVERLAPPEDWINDOW | WS_VISIBLE, 80, 80, 320, 200,
+                                     nullptr, nullptr, m_instance, nullptr);
+            if (h) {
+                ShowWindow(h, SW_SHOWNOACTIVATE);
+                UpdateWindow(h);
+            }
+            ready.set_value(h);
+            MSG msg{};
+            while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        });
+        m_hwnd = ready.get_future().get();
+    }
+    ~RealPumpWindow() {
+        if (m_thread.joinable()) {
+            const DWORD tid = m_threadId.load();
+            if (tid != 0) PostThreadMessageW(tid, WM_QUIT, 0, 0);
+            m_thread.join();
+        }
+        if (!m_class.empty()) UnregisterClassW(m_class.c_str(), m_instance);
+    }
+    RealPumpWindow(const RealPumpWindow&) = delete;
+    RealPumpWindow& operator=(const RealPumpWindow&) = delete;
+    static std::wstring uniqueClass(const wchar_t* label) {
+        return std::wstring(L"CLFCuaClientReal_") + label + L"_" +
+               std::to_wstring(GetCurrentProcessId()) + L"_" +
+               std::to_wstring(++g_realWindowSerial);
+    }
+};
+#endif
 
 } // namespace
 
@@ -799,6 +914,23 @@ suite qa_CLFCuaClient = [] {
         expect(fake.client.faultCode() == "CUA_TIMEOUT");
         expect(err == "hello timeout");
         expect(eventually([&] { return fake.state->terminateCount() >= 1; }));
+        {
+            // 刚后：直接在 3001ms 推进，仍须超时（截止=3000，不能顺延）。
+            FakeClient late;
+            std::atomic<bool> lateDone{false};
+            bool lateStarted = true;
+            std::string lateErr;
+            std::thread lateStarter([&] { lateStarted = late.client.start(lateErr); lateDone = true; });
+            expect(late.state->waitForSent(1));
+            late.clock->advance(kHelloTimeoutMs + 1);
+            lateStarter.join();
+            expect(lateDone.load());
+            expect(!lateStarted);
+            expect(late.client.faulted());
+            expect(late.client.faultCode() == "CUA_TIMEOUT");
+            expect(lateErr == "hello timeout");
+            expect(eventually([&] { return late.state->terminateCount() >= 1; }));
+        }
     };
 
     "CL-07：screenshot 4999 成功、恰点 9999 超时、超 1ms 也超时；迟到终态吸收"_test = [] {
@@ -1171,6 +1303,42 @@ suite qa_CLFCuaClient = [] {
         expect(eventually([&] { return fake.state->terminateCount() >= 1; }));
     };
 
+    "CL-07：外部 cancel 无 ack/无终态→grace 恰点强杀并同时唤醒 execute 与 cancel 挂起者"_test = [] {
+        FakeClient fake;
+        expect(startFake(fake));
+        auto ef = std::async(std::launch::async, [&] {
+            return fake.client.execute(CLFCuaMethod::TypeText,
+                                       nlohmann::json{{"window_id", "0x1"}, {"text", "ABC"}});
+        });
+        expect(fake.state->waitForSent(2));
+        const std::uint64_t idA = fake.state->sentAt(1).m_id;
+        auto cf = std::async(std::launch::async, [&] { return fake.client.cancelActive(); });
+        expect(fake.state->waitForSent(3));
+        const SentRequest cancel = fake.state->sentAt(2);
+        expect(cancel.m_method == CLFCuaMethod::Cancel && cancel.m_params["target_id"] == idA);
+        expect(fake.clock->nowMs() == 0u);
+
+        fake.clock->advance(1999); // cancel 在 t=0 发出，grace 截止=2000，动作自身预算=2750
+        expect(ef.wait_for(std::chrono::milliseconds(0)) == std::future_status::timeout);
+        expect(cf.wait_for(std::chrono::milliseconds(0)) == std::future_status::timeout);
+        expect(fake.client.ready() && !fake.client.faulted());
+        expect(fake.state->terminateCount() == 0);
+        fake.clock->advance(1);
+
+        const CLFCuaCallResult ar = ef.get();
+        expect(!ar.m_ok && !ar.m_fromHelper && ar.m_faulted);
+        expect(ar.m_code == "CUA_TIMEOUT" && ar.m_timedOut);
+        expect(!ar.m_dispatched.has_value() && ar.m_uncertain);
+        const CLFCuaCancelResult cr = cf.get();
+        expect(!cr.m_received && cr.m_faulted);
+        expect(cr.m_code == "CUA_TIMEOUT");
+        expect(fake.client.faulted());
+        expect(fake.client.faultCode() == "CUA_TIMEOUT");
+        expect(!fake.client.ready());
+        expect(eventually([&] { return fake.state->terminateCount() >= 1; }));
+        expect(fake.state->sentCount() == 3u);
+    };
+
 #ifdef _WIN32
     "真实集成（_WIN32）：默认工厂/稳态时钟→独立读线程 hello、list_windows、错误映射、优雅 shutdown"_test = [] {
         CLFCuaClient real;
@@ -1182,6 +1350,15 @@ suite qa_CLFCuaClient = [] {
         expect(real.generation() == 1u);
         expect(real.processId() != 0u);
         expect(real.helperVersion().find("cua-helper-") == 0u);
+        // CL-10：默认工厂只用与本测试可执行同目录的 helper，命令行固定为该绝对路径（无参数）。
+        wchar_t selfPath[MAX_PATH]{};
+        expect(GetModuleFileNameW(nullptr, selfPath, MAX_PATH) != 0);
+        const std::wstring expectedHelper =
+            (std::filesystem::path(selfPath).parent_path() / L"CLFCuaHelper.exe").wstring();
+        expect(std::filesystem::exists(std::filesystem::path(expectedHelper)));
+        std::wstring actualCommandLine;
+        expect(queryProcessCommandLine(real.processId(), actualCommandLine));
+        expect(actualCommandLine == expectedHelper);
 
         const CLFCuaCallResult list = real.execute(CLFCuaMethod::ListWindows, nlohmann::json::object());
         expect(list.m_ok && list.m_fromHelper);
@@ -1203,6 +1380,171 @@ suite qa_CLFCuaClient = [] {
         expect(real.state() == CLFCuaClientState::Stopped);
         expect(!real.ready());
         expect(real.generation() == 1u);
+    };
+
+    "真实集成（_WIN32）：新 Client 在途 TypeText cancel accepted→partial CANCELLED→同 helper 正常复用"_test = [] {
+        HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        expect(ev != nullptr);
+        if (!ev) return;
+        g_realSlowCharEvent = ev;
+        g_realSlowCharCount.store(0);
+        RealPumpWindow win(RealPumpWindow::uniqueClass(L"Cancel"), realSlowCharProc);
+        expect(win.m_hwnd != nullptr);
+        if (win.m_hwnd) {
+            const std::string wid = hwndIdString(win.m_hwnd);
+            CLFCuaClient real;
+            std::string err;
+            const bool started = real.start(err);
+            expect(started);
+            if (started) {
+                auto ef = std::async(std::launch::async, [&] {
+                    return real.execute(CLFCuaMethod::TypeText,
+                                        nlohmann::json{{"window_id", wid}, {"text", "ABCDE"}});
+                });
+                expect(WaitForSingleObject(ev, 3000) == WAIT_OBJECT_0);
+                const CLFCuaCancelResult ack = real.cancelActive();
+                expect(ack.m_received && ack.m_ok && ack.m_accepted);
+                expect(ack.m_reason == "cancel_requested");
+                expect(ack.m_targetId == 2u && ack.m_id == 3u);
+
+                const CLFCuaCallResult ar = ef.get();
+                expect(!ar.m_ok && ar.m_fromHelper && ar.m_code == "CUA_CANCELLED");
+                expect(ar.m_id == ack.m_targetId);
+                expect(ar.m_dispatched.has_value() && *ar.m_dispatched);
+                expect(ar.m_uncertain);
+                expect(ar.m_sentUtf16Units.has_value() && *ar.m_sentUtf16Units == 1);
+                expect(!ar.m_timedOut && !ar.m_faulted);
+                expect(g_realSlowCharCount.load() == 1);
+                expect(real.ready() && !real.faulted());
+                expect(real.activeOrdinaryId() == 0u);
+
+                const CLFCuaCallResult ok = real.execute(
+                    CLFCuaMethod::TypeText, nlohmann::json{{"window_id", wid}, {"text", "OK"}});
+                expect(ok.m_ok && ok.m_fromHelper);
+                expect(ok.m_frame.m_result["sent_utf16_units"] == 2);
+                expect(g_realSlowCharCount.load() == 3);
+                expect(real.ready() && !real.faulted());
+                expect(real.shutdown(err));
+                expect(err.empty());
+                expect(real.state() == CLFCuaClientState::Stopped);
+            }
+        }
+        g_realSlowCharEvent = nullptr;
+        CloseHandle(ev);
+    };
+
+    "真实集成（_WIN32）：外部强杀 helper 进程→新 Client 读线程 EOF 唤醒在途→uncertain/HELPER_CRASHED/Faulted"_test = [] {
+        HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        expect(ev != nullptr);
+        if (!ev) return;
+        g_realSlowCharEvent = ev;
+        g_realSlowCharCount.store(0);
+        RealPumpWindow win(RealPumpWindow::uniqueClass(L"Kill"), realSlowCharProc);
+        expect(win.m_hwnd != nullptr);
+        if (win.m_hwnd) {
+            const std::string wid = hwndIdString(win.m_hwnd);
+            CLFCuaClient real;
+            std::string err;
+            const bool started = real.start(err);
+            expect(started);
+            if (started) {
+                const std::uint32_t pid = real.processId();
+                HANDLE proc = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                                          FALSE, pid);
+                expect(proc != nullptr);
+                auto ef = std::async(std::launch::async, [&] {
+                    return real.execute(CLFCuaMethod::TypeText,
+                                        nlohmann::json{{"window_id", wid}, {"text", "ABCDEFGHIJ"}});
+                });
+                expect(WaitForSingleObject(ev, 3000) == WAIT_OBJECT_0);
+                if (proc) expect(TerminateProcess(proc, 99) != 0);
+                const CLFCuaCallResult ar = ef.get();
+                expect(!ar.m_ok && !ar.m_fromHelper && ar.m_faulted);
+                expect(ar.m_code == "CUA_HELPER_CRASHED");
+                expect(!ar.m_dispatched.has_value() && ar.m_uncertain);
+                expect(!ar.m_timedOut);
+                expect(real.faulted() && !real.ready());
+                expect(real.faultCode() == "CUA_HELPER_CRASHED");
+                if (proc) {
+                    expect(WaitForSingleObject(proc, 3000) == WAIT_OBJECT_0);
+                    CloseHandle(proc);
+                }
+                std::string cleanupError;
+                expect(real.shutdown(cleanupError));
+                expect(real.state() == CLFCuaClientState::Stopped);
+            }
+        }
+        g_realSlowCharEvent = nullptr;
+        CloseHandle(ev);
+    };
+
+    "真实集成（_WIN32）：新 Client 在途 shutdown→先 cancel 得 partial CANCELLED→ack/退出→Stopped"_test = [] {
+        HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        expect(ev != nullptr);
+        if (!ev) return;
+        g_realSlowCharEvent = ev;
+        g_realSlowCharCount.store(0);
+        RealPumpWindow win(RealPumpWindow::uniqueClass(L"Shutdown"), realSlowCharProc);
+        expect(win.m_hwnd != nullptr);
+        if (win.m_hwnd) {
+            const std::string wid = hwndIdString(win.m_hwnd);
+            CLFCuaClient real;
+            std::string err;
+            const bool started = real.start(err);
+            expect(started);
+            if (started) {
+                auto ef = std::async(std::launch::async, [&] {
+                    return real.execute(CLFCuaMethod::TypeText,
+                                        nlohmann::json{{"window_id", wid}, {"text", "ABCDE"}});
+                });
+                expect(WaitForSingleObject(ev, 3000) == WAIT_OBJECT_0);
+                bool shut = false;
+                std::string shutErr;
+                std::thread stopper([&] { shut = real.shutdown(shutErr); });
+                const CLFCuaCallResult ar = ef.get();
+                expect(!ar.m_ok && ar.m_fromHelper && ar.m_code == "CUA_CANCELLED");
+                expect(ar.m_dispatched.has_value() && *ar.m_dispatched);
+                expect(ar.m_uncertain);
+                expect(ar.m_sentUtf16Units.has_value() && *ar.m_sentUtf16Units == 1);
+                expect(g_realSlowCharCount.load() == 1);
+                stopper.join();
+                expect(shut);
+                expect(shutErr.empty());
+                expect(real.state() == CLFCuaClientState::Stopped);
+                expect(!real.ready());
+            }
+        }
+        g_realSlowCharEvent = nullptr;
+        CloseHandle(ev);
+    };
+
+    "真实集成（_WIN32）：新 Win32Transport 的 Job 随 CLFCuaClient 析构关闭→未 shutdown 的 helper 被终止"_test = [] {
+        HANDLE watched = nullptr;
+        {
+            auto holder = std::make_unique<CLFCuaClient>();
+            std::string err;
+            const bool started = holder->start(err);
+            expect(started);
+            if (started) {
+                const std::uint32_t pid = holder->processId();
+                expect(pid != 0u);
+                watched = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+                expect(watched != nullptr);
+                const CLFCuaCallResult alive = holder->execute(CLFCuaMethod::ListWindows,
+                                                                nlohmann::json::object());
+                expect(alive.m_ok && alive.m_fromHelper);
+                if (watched) expect(WaitForSingleObject(watched, 0) == WAIT_TIMEOUT);
+                // 故意不调用 shutdown：holder 析构→Win32Transport Job 关闭→KILL_ON_JOB_CLOSE。
+            }
+            holder.reset();
+        }
+        if (watched) {
+            expect(WaitForSingleObject(watched, 3000) == WAIT_OBJECT_0);
+            DWORD code = STILL_ACTIVE;
+            expect(GetExitCodeProcess(watched, &code) != 0);
+            expect(code != STILL_ACTIVE);
+            CloseHandle(watched);
+        }
     };
 #endif
 };
