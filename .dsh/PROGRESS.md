@@ -59,6 +59,7 @@
 - **C-low graceful shutdown 有界等待不谎报（2026-12-15，feat/cua-low，本地提交）**：shutdown收到ack后 `WaitForSingleObject(process,2000)`；若未退出则 terminate Job强杀+`m_faulted=true`+error="shutdown timeout"返回false；正常WAIT_OBJECT_0才清句柄返回true。真实首QA断言正常shutdown后 running false、非faulted、非ready。`qa_CLFCuaWin32Process` exit0/13 tests约3.14s；全量 **58/58 passed 11.79s**、version v0.10.1。**未构造ack后不退出helper的正向超时测试**，仅正常路径实证；非完整上层关闭状态机。
 - **C-low shutdown ack 等待也有界（2026-12-15，feat/cua-low，本地提交）**：shutdown临时把read timeout设2000ms发ack请求并恢复；请求超时/错误→terminate Job + faulted + false（不再无限阻塞/留下活进程）；成功才进入上一行的退出等待。全量真实进程13 tests exit0约3.33s、全量 **58/58 passed 11.91s**、version v0.10.1。正常关闭路径回归通过；**仍未构造shutdown ack不回应的正向夹具**覆盖该失败分支。
 - **C-low 错误 helper handshake失败→faulted真实回归（2026-12-15，feat/cua-low，本地提交）**：真实QA第14启动系统 `ping.exe`（无协议实现、无参数很快退出）作为helper路径：start成功但handshake有界返回false，`faulted=true/!ready`，不把进程存在误当Ready；随后terminate安全。`qa_CLFCuaWin32Process` **179 asserts/14 tests passed约3.31s**；全量 **58/58 passed 11.81s**、version v0.10.1。仅错误可执行/无协议失败的握手路径；谎报字段/版本/SendMessageTimeout真实OS上限仍由协议单位与HelperCore守护，未做真实谎报helper夹具。
+- **C-low 部分 right click 的 UP 释放重试真实回归（2026-12-15，feat/cua-low，本地提交）**：第15真实QA：partialRightProc WM_RBUTTONDOWN正常，首次WM_RBUTTONUP Sleep300ms；父经helper Click right count1→原CUA_TIMEOUT/!ok/dispatched/uncertain/message空/无sent_utf16_units；helper按最后RightButtonUp重试在250ms窗口真实进入WndProc，g_partialRightUps==2；shutdown正常。`qa_CLFCuaWin32Process` **187 asserts/15 tests passed约3.69s**；全量 **58/58 passed 11.72s**、version v0.10.1。中键部分失败/双击多事件逆序预算仍缺；异步cancel/Manager仍缺。
 
 ## 新会话接手清单（先做）
 
