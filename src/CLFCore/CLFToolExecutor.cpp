@@ -2,6 +2,7 @@
 // 包含 Write 工具的 diff 预览、TOCTOU 校验、确认流程
 
 #include "CLFCore/CLFToolExecutor.hpp"
+#include "CLFCore/CLFComputerUseManager.hpp"
 #include "CLFCore/CLFToolScheduler.hpp"   // 分册 3：execute 兼容壳 = 串行调度
 #include "CLFCore/CLFLogger.hpp"
 #include "CLFTypes/CLFTextUtil.hpp"
@@ -89,6 +90,33 @@ bool extractAndStripImages(const std::string& toolName, std::string& content,
             }
             if (ref.m_path.empty() || ref.m_mimeType.empty()) continue;
             ref.m_source = "tool:read_file";   // 宿主按实际工具身份强制赋值
+            outImages.push_back(std::move(ref));
+        }
+    } else if (toolName == "computer_screenshot" && imagesIt->is_array()) {
+        // CUA v2.4 §4.11：source 由宿主工具身份强制赋值，transient tag 仅内存保留。
+        for (const auto& item : *imagesIt) {
+            if (!item.is_object()) continue;
+            const auto pathIt = item.find("path");
+            const auto mimeIt = item.find("mime");
+            if (pathIt == item.end() || !pathIt->is_string() || mimeIt == item.end() ||
+                !mimeIt->is_string() || mimeIt->get<std::string>() != "image/png") continue;
+            CLFImageRef ref;
+            ref.m_path = pathIt->get<std::string>();
+            ref.m_mimeType = "image/png";
+            const auto sizeIt = item.find("size");
+            if (sizeIt != item.end()) {
+                if (sizeIt->is_number_unsigned()) ref.m_sizeBytes = sizeIt->get<std::uintmax_t>();
+                else if (sizeIt->is_number_integer() && sizeIt->get<long long>() >= 0)
+                    ref.m_sizeBytes = static_cast<std::uintmax_t>(sizeIt->get<long long>());
+            }
+            const auto genIt = item.find("generation");
+            const auto seqIt = item.find("captureSeq");
+            if (genIt != item.end() && genIt->is_number_unsigned())
+                ref.m_cuaCaptureTag.m_generation = genIt->get<std::uint64_t>();
+            if (seqIt != item.end() && seqIt->is_number_unsigned())
+                ref.m_cuaCaptureTag.m_captureSeq = seqIt->get<std::uint64_t>();
+            if (ref.m_path.empty()) continue;
+            ref.m_source = "tool:computer_screenshot";
             outImages.push_back(std::move(ref));
         }
     }
@@ -401,7 +429,9 @@ CLFToolExecutor::CLFToolExecutor(std::vector<CLFTool>& tools,
                                  const CLFTimerLabels* labels,
                                  std::atomic<int>* thinkingSec,
                                  CLF::CLFTypes::CLFEventBus* eventBus,
-                                 std::function<bool()> imageInputAllowed)
+                                 std::function<bool()> imageInputAllowed,
+                                 CLFComputerUseManager* cuaManager,
+                                 std::function<void(std::shared_ptr<CLFComputerUseAttempt>)> cuaAttemptObserver)
     : m_tools(tools)
     , m_securityPolicy(policy)
     , m_confirmCallback(std::move(confirmCallback))
@@ -413,7 +443,9 @@ CLFToolExecutor::CLFToolExecutor(std::vector<CLFTool>& tools,
     , m_thinkingSec(thinkingSec)
     , m_fileService(fileService)
     , m_eventBus(eventBus)
-    , m_imageInputAllowed(std::move(imageInputAllowed)) {
+    , m_imageInputAllowed(std::move(imageInputAllowed))
+    , m_cuaManager(cuaManager)
+    , m_cuaAttemptObserver(std::move(cuaAttemptObserver)) {
 }
 
 // ============================================================================
@@ -426,6 +458,63 @@ const CLFTool* CLFToolExecutor::findTool(const std::string& name) const {
     auto it = std::find_if(m_tools.begin(), m_tools.end(),
         [&](const CLFTool& t) { return t.m_name == name; });
     return it == m_tools.end() ? nullptr : &(*it);
+}
+
+std::string CLFToolExecutor::safeComputerUseKeyParam(const std::string& toolName,
+                                                      const std::string& arguments) {
+    std::string action = toolName.rfind("computer_", 0) == 0 ? toolName.substr(9) : std::string();
+    bool actionOk = !action.empty() && action.size() <= 32;
+    for (char c : action) {
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) { actionOk = false; break; }
+    }
+    if (!actionOk) action = "action";
+    std::string token;
+    try {
+        const auto json = nlohmann::json::parse(arguments);
+        if (json.is_object() && json.contains("window_id") && json["window_id"].is_string()) {
+            const std::string candidate = json["window_id"].get<std::string>();
+            bool tokenOk = !candidate.empty() && candidate.size() <= 128;
+            for (char c : candidate) {
+                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                      c == ':' || c == '-' || c == '_')) { tokenOk = false; break; }
+            }
+            if (tokenOk) token = candidate;
+        }
+    } catch (...) {
+        token.clear();
+    }
+    return token.empty() ? action : action + " window=" + token;
+}
+
+CLFToolExecutor::CuaResultView CLFToolExecutor::classifyComputerUseResult(const std::string& resultJson) {
+    CuaResultView view;
+    try {
+        const auto json = nlohmann::json::parse(resultJson);
+        if (!json.is_object() || !json.value("cua", false)) return view;
+        if (!json.contains("status") || !json["status"].is_string()) return view;
+        view.status = json["status"].get<std::string>();
+        view.errorCode = json.value("error_code", std::string());
+        if (view.status == "captured" || view.status == "ok") {
+            view.semanticOk = true;
+        } else if (view.status == "dispatched_unverified") {
+            view.semanticOk = true;
+            view.needsReverify = true;
+        } else if (view.status == "partial" || view.status == "uncertain") {
+            view.semanticOk = false;
+            view.needsReverify = true;
+            if (view.errorCode.empty()) view.errorCode = view.status;
+        } else if (view.status == "error" || view.status == "cancelled") {
+            view.semanticOk = false;
+            if (view.errorCode.empty()) view.errorCode = view.status;
+        } else {
+            // 未知 CUA 状态 fail-closed，不当作成功。
+            view.semanticOk = false;
+            if (view.errorCode.empty()) view.errorCode = "CUA_UNKNOWN_STATUS";
+        }
+    } catch (...) {
+        return view;
+    }
+    return view;
 }
 
 void CLFToolExecutor::beginBatch() {
@@ -500,7 +589,9 @@ CLFToolExecutor::PrepareOutcome CLFToolExecutor::prepare(
         return out;
     }
 
-    pc.keyParam = extractKeyParam(call.m_arguments);
+    pc.keyParam = call.m_name.rfind("computer_", 0) == 0
+                      ? safeComputerUseKeyParam(call.m_name, call.m_arguments)
+                      : extractKeyParam(call.m_arguments);
     std::string header = "● " + call.m_name;
     if (!pc.keyParam.empty()) {
         header += "(" + pc.keyParam + ")";
@@ -530,7 +621,8 @@ CLFToolExecutor::PrepareOutcome CLFToolExecutor::prepare(
     // 分册 4：ToolStarted 事件化发射（header 条件 core 算好——非渐进 ||
     // Write 显示 header，与现状 emitContent 条件逐字一致）
     emitToolStarted(call, pc.keyParam,
-                    !pc.useProgressive || tool.m_risk == CLFToolRisk::Write);
+                    !pc.useProgressive || tool.m_risk == CLFToolRisk::Write ||
+                        tool.m_risk == CLFToolRisk::ComputerUse);
 
     // 统计（B1：名字匹配 → 能力标签；口径 B1-4：read 桶含 list_directory。
     // prepare 串行闸门内执行——§3.4 天然串行安全；与现状"查找成功后计数"
@@ -538,6 +630,112 @@ CLFToolExecutor::PrepareOutcome CLFToolExecutor::prepare(
     if (tool.m_isSearch) ++m_batchSearchCount;
     if (tool.m_isRead)   ++m_batchReadCount;
 
+    if (tool.m_risk == CLF::CLFCore::CLFToolRisk::ComputerUse) {
+        // C-high：ComputerUse 只走专用 Manager gate；旧 CLFSecurityPolicy 已对其 fail-closed。
+        std::string cuaCode;
+        std::string cuaMessage;
+        if (!m_cuaManager) {
+            cuaCode = "CUA_DISABLED";
+            cuaMessage = "computer use is not configured";
+        } else {
+            const auto state = m_cuaManager->state();
+            if (state == CLFComputerUseState::Disabled) {
+                cuaCode = "CUA_DISABLED";
+                cuaMessage = "computer use is off";
+            } else if (state != CLFComputerUseState::Ready) {
+                const auto snapshot = m_cuaManager->snapshot();
+                cuaCode = snapshot.m_reasonCode.empty() ? "CUA_NOT_READY" : snapshot.m_reasonCode;
+                cuaMessage = "computer use is not ready";
+            }
+        }
+        if (!cuaCode.empty()) {
+            out.kind = PrepareOutcome::Kind::Fallback;
+            out.fallback.m_toolCallId = call.m_id;
+            out.fallback.m_name = call.m_name;
+            out.fallback.m_content = nlohmann::json{{"cua", true}, {"status", "error"},
+                                                     {"error_code", cuaCode}, {"error", cuaMessage}}.dump();
+            out.errorKind = "permission";
+            out.displayError = "  ⎿ ✗ " + cuaCode + "\n";
+            return out;
+        }
+        pc.isCuaTool = true;
+        const std::string action = call.m_name.substr(9);
+        if (action == "click" || action == "scroll" || action == "type_text" || action == "press_key") {
+            const auto argumentError = [&](const std::string& message) {
+                out.kind = PrepareOutcome::Kind::Fallback;
+                out.fallback.m_toolCallId = call.m_id;
+                out.fallback.m_name = call.m_name;
+                out.fallback.m_content = nlohmann::json{{"cua", true}, {"status", "error"},
+                    {"error_code", "CUA_INPUT_UNSUPPORTED"}, {"error", message}}.dump();
+                out.errorKind = "cua";
+                out.displayError = "  ⎿ ✗ CUA_INPUT_UNSUPPORTED\n";
+                return out;
+            };
+            nlohmann::json args;
+            std::string windowToken;
+            try {
+                args = nlohmann::json::parse(call.m_arguments);
+                if (!args.is_object() || !args.contains("window_id") || !args["window_id"].is_string())
+                    return argumentError("window_id string required");
+                windowToken = args["window_id"].get<std::string>();
+                args.erase("window_id");
+            } catch (...) {
+                return argumentError("invalid arguments JSON");
+            }
+            const auto responseId = m_cuaManager->observation().m_boundResponseId;
+            auto attempt = m_cuaManager->prepareInputAttempt(action, windowToken, args, responseId);
+            if (!attempt) return argumentError("attempt could not be prepared");
+            if (!attempt->ready()) {
+                const auto denied = attempt->execute();
+                out.kind = PrepareOutcome::Kind::Fallback;
+                out.fallback.m_toolCallId = call.m_id;
+                out.fallback.m_name = call.m_name;
+                out.fallback.m_content = denied.m_json.dump();
+                out.errorKind = "cua";
+                out.displayError = "  ⎿ ✗ " +
+                    (denied.m_errorCode.empty() ? action : denied.m_errorCode) + "\n";
+                return out;
+            }
+            if (m_cuaAttemptObserver) m_cuaAttemptObserver(attempt);
+            pc.m_cuaAttempt = std::move(attempt);
+        } else if (action == "screenshot") {
+            const auto argumentError = [&](const std::string& message) {
+                out.kind = PrepareOutcome::Kind::Fallback;
+                out.fallback.m_toolCallId = call.m_id;
+                out.fallback.m_name = call.m_name;
+                out.fallback.m_content = nlohmann::json{{"cua", true}, {"status", "error"},
+                    {"error_code", "CUA_INPUT_UNSUPPORTED"}, {"error", message}}.dump();
+                out.errorKind = "cua";
+                out.displayError = "  ⎿ ✗ CUA_INPUT_UNSUPPORTED\n";
+                return out;
+            };
+            std::string windowToken;
+            try {
+                const auto args = nlohmann::json::parse(call.m_arguments);
+                if (!args.is_object() || args.size() != 1u || !args.contains("window_id") ||
+                    !args["window_id"].is_string())
+                    return argumentError("computer_screenshot requires only window_id");
+                windowToken = args["window_id"].get<std::string>();
+            } catch (...) {
+                return argumentError("invalid arguments JSON");
+            }
+            auto attempt = m_cuaManager->prepareScreenshotAttempt(windowToken);
+            if (!attempt) return argumentError("attempt could not be prepared");
+            if (!attempt->ready()) {
+                const auto denied = attempt->execute();
+                out.kind = PrepareOutcome::Kind::Fallback;
+                out.fallback.m_toolCallId = call.m_id;
+                out.fallback.m_name = call.m_name;
+                out.fallback.m_content = denied.m_json.dump();
+                out.errorKind = "cua";
+                out.displayError = "  ⎿ ✗ " +
+                    (denied.m_errorCode.empty() ? action : denied.m_errorCode) + "\n";
+                return out;
+            }
+            if (m_cuaAttemptObserver) m_cuaAttemptObserver(attempt);
+            pc.m_cuaAttempt = std::move(attempt);
+        }
+    } else {
     // 安全策略检查
     bool needConfirm = false;
     if (!m_securityPolicy.isAllowed(tool.m_risk, needConfirm)) {
@@ -684,6 +882,7 @@ CLFToolExecutor::PrepareOutcome CLFToolExecutor::prepare(
             }
         }
     }
+    } // else: 非 ComputerUse 旧策略/危险命令/web_fetch/确认链路
 
     // P0-4: 执行中单行进度（动画帧由 Renderer 附加）——读类工具执行期可见。
     // 并行时多工具先后 showProgress → 单行覆盖先行（用户拍板：最后启动者
@@ -712,7 +911,24 @@ CLFToolExecutor::RunOutcome CLFToolExecutor::run(
         CLFLogger::instance().info(
             "[ToolExec] executing: " + call.m_name
             + (pc.keyParam.empty() ? "" : "(" + pc.keyParam + ")"));
-        out.result.m_content = tool.m_handler(call.m_arguments);
+        if (pc.m_cuaAttempt) {
+            // prepare 期已授权并 Close 观察；run 期仅执行一次性 Attempt（可被 F12/cancel 取消）。
+            const auto attemptResult = pc.m_cuaAttempt->execute();
+            auto attemptJson = attemptResult.m_json.is_object() ? attemptResult.m_json : nlohmann::json::object();
+            if (attemptResult.m_ok && call.m_name == "computer_screenshot" && m_cuaManager &&
+                attemptJson.value("status", "") == "captured") {
+                const auto obs = m_cuaManager->observation();
+                if (obs.m_state == CLFComputerUseObservationState::Captured) {
+                    attemptJson["images"] = nlohmann::json::array({{
+                        {"path", obs.m_pngPath}, {"mime", "image/png"}, {"size", obs.m_pngSizeBytes},
+                        {"generation", m_cuaManager->snapshot().m_generation},
+                        {"captureSeq", obs.m_captureSeq}}});
+                }
+            }
+            out.result.m_content = attemptJson.dump();
+        } else {
+            out.result.m_content = tool.m_handler(call.m_arguments);
+        }
         // A5-concludesTurn：仅 handler 成功路径复制静态声明（失败分支
         // 保持 false——工具失败不应提前结束回合，设计 §四 T2）
         out.result.m_concludesTurn = tool.m_concludesTurn;
@@ -721,7 +937,8 @@ CLFToolExecutor::RunOutcome CLFToolExecutor::run(
         // images；门禁回调默认空=不允许（fail-closed）。仅在通过门禁时附图，
         // 否则纯文本软降落（工具仍 success=true）。
         std::vector<CLFImageRef> images;
-        if (extractAndStripImages(call.m_name, out.result.m_content, images) &&
+        if ((!pc.m_cuaAttempt || call.m_name == "computer_screenshot") &&
+            extractAndStripImages(call.m_name, out.result.m_content, images) &&
             !images.empty()) {
             const bool allowed = m_imageInputAllowed && m_imageInputAllowed();
             if (!allowed) {
@@ -753,6 +970,19 @@ CLFToolExecutor::RunOutcome CLFToolExecutor::run(
         out.resultText = rd.text;
         out.resultLines = rd.lines;
         out.resultChars = rd.chars;
+        if (pc.isCuaTool) {
+            const auto cuaView = classifyComputerUseResult(out.result.m_content);
+            if (!cuaView.status.empty()) {
+                out.ok = cuaView.semanticOk;
+                if (cuaView.semanticOk) {
+                    out.resultText = cuaView.needsReverify
+                        ? "dispatched_unverified（已派发，待重新截图确认）"
+                        : cuaView.status;
+                } else {
+                    out.resultText = cuaView.errorCode;
+                }
+            }
+        }
     }
     return out;
 }
@@ -787,7 +1017,21 @@ CLFToolExecutor::FinalizeOutcome CLFToolExecutor::finalize(
         // displayResult；空 = 不显示（渐进读工具成功仅进度条））。
         // F10: 失败（!toolOk）也必须进永久内容——读工具失败的可见性
         std::string displayResult;
-        if (!pc.useProgressive || pc.isWriteTool || !toolOk) {
+        const auto cuaView = pc.isCuaTool ? classifyComputerUseResult(out.result.m_content)
+                                          : CLFToolExecutor::CuaResultView{};
+        if (pc.isCuaTool && !cuaView.status.empty()) {
+            const std::string tail = "(" + pc.keyParam + ")";
+            if (cuaView.status == "captured") {
+                displayResult = "  ✓ " + call.m_name + tail + " — captured（已捕获，等待模型实际收到图）\n";
+            } else if (cuaView.semanticOk && cuaView.needsReverify) {
+                displayResult = "  ⚠ " + call.m_name + tail +
+                                " — dispatched_unverified（已派发，待重新截图确认）\n";
+            } else if (!cuaView.semanticOk) {
+                displayResult = "  ✗ " + call.m_name + tail + " — " + cuaView.errorCode + "\n";
+            } else {
+                displayResult = "  ✓ " + call.m_name + tail + " — " + cuaView.status + "\n";
+            }
+        } else if (!pc.useProgressive || pc.isWriteTool || !toolOk) {
             // 渐进模式下仅写类工具/失败走永久内容；读类工具成功仅 showProgress
             if (pc.isWriteTool && pc.previewHasDiffLines) {
                 if (pc.previewAdded + pc.previewRemoved > 0 && !pc.previewDiffTruncated) {

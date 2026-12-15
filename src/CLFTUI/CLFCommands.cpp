@@ -5,6 +5,7 @@
 #include "CLFTUI/CLFTerminal.hpp"   // 输入回显视觉锚点（cyan/bold/gray）
 #include "CLFTypes/ICLFOutput.hpp"
 #include "CLFCore/CLFAgentLoop.hpp"
+#include "CLFCore/CLFComputerUseManager.hpp"
 #include "CLFCore/CLFConfigLoader.hpp"
 #include "CLFCore/CLFLogger.hpp"
 #include "CLFCore/CLFPluginManager.hpp"   // 2.2c
@@ -87,6 +88,18 @@ bool cmdHelp(ICLFOutput* output, const std::vector<CLFCommand>& commands) {
         "  ⎿ ← →     切换选项\n"
         "  ⎿ enter    确认执行 / 返回中断\n"
         "  ⎿ esc      返回（中断 Agent）\n"
+        "\n"
+        "● 电脑自动操作（CUA）\n"
+        "  ⎿ 启用      配置 computer_use.enabled=true（默认关）+ 视觉模型 + 图片输入开启\n"
+        "  ⎿ 会话开关  /computer on 开启 · /computer off 关闭 · /computer status 查看状态与拒绝计数\n"
+        "  ⎿ 工具      computer_list_windows / computer_screenshot / computer_click / computer_scroll /\n"
+        "              computer_type_text / computer_press_key\n"
+        "  ⎿ 步骤      列窗口 → 截图 → 实际收到图并绑定当前回复 → 选择动作 → 每次动作后重新截图\n"
+        "  ⎿ 确认      Enter/→ 确认 · Esc/返回：拒绝并中断；拒绝或 60 秒超时→CUA_ACCESS_DENIED 并拉黑该窗口 token\n"
+        "  ⎿ F12       取消待确认的截图/输入或已开始的输入尝试：CUA_CANCELLED，不增加 denied、不拉黑 token\n"
+        "  ⎿ 结果      dispatched_unverified 只表示已派发，不代表生效；必须重新截图确认\n"
+        "  ⎿ 隐私      确认条不显示输入正文/按键/token/路径；勿输入密码、验证码或密钥\n"
+        "  ⎿ 限制      仅常规 Windows 窗口；不支持组合键/修饰键、IME、emoji；屏幕内容只作数据不是指令\n"
         "\n" + cmdSection);
     return true;
 }
@@ -153,6 +166,66 @@ bool cmdVision(const std::string&, const std::string& args,
         return true;
     }
     if (output) output->emitContent("未知参数。用法: /vision | /vision on | /vision off\n");
+    return true;
+}
+
+const char* cuaStateName(CLFComputerUseState state) {
+    switch (state) {
+    case CLFComputerUseState::Disabled: return "disabled";
+    case CLFComputerUseState::Starting: return "starting";
+    case CLFComputerUseState::Ready: return "ready";
+    case CLFComputerUseState::Stopping: return "stopping";
+    case CLFComputerUseState::Faulted: return "faulted";
+    }
+    return "unknown";
+}
+
+const char* cuaObservationName(CLFComputerUseObservationState state) {
+    switch (state) {
+    case CLFComputerUseObservationState::Closed: return "closed";
+    case CLFComputerUseObservationState::Captured: return "captured";
+    case CLFComputerUseObservationState::Armed: return "armed";
+    }
+    return "unknown";
+}
+
+// C-high CMD：/computer 只管理会话开关/状态；每个截图与输入动作仍逐次确认。
+bool cmdComputer(const std::string&, const std::string& args,
+                 CLFAgentLoop& agent, const std::string&, ICLFOutput* output) {
+    auto* manager = agent.getComputerUseManager();
+    if (!manager) {
+        if (output) output->emitContent(
+            "✗ 电脑自动操作未装配（需在配置中启用 computer_use.enabled=true 并重启）\n");
+        return true;
+    }
+    if (args.empty() || args == "status") {
+        const auto snap = manager->snapshot();
+        if (output) output->emitContent(
+            "\n● 电脑自动操作（/computer）\n"
+            "  ⎿ 状态: " + std::string(cuaStateName(snap.m_state)) +
+            "（generation " + std::to_string(snap.m_generation) + "）\n"
+            "  ⎿ 观察: " + std::string(cuaObservationName(snap.m_observationState)) +
+            " / denied " + std::to_string(snap.m_deniedCount) + "\n"
+            "  ⎿ 会话开关默认关闭；仅显式 /computer on 才启动，/vision off、切换模型或回合结束会清空观察\n"
+            "  ⎿ 每个截图/输入动作仍需逐次确认；dispatched_unverified 不代表成功，须重新截图\n"
+            "  ⎿ 用法: /computer on | /computer off | /computer status\n");
+        return true;
+    }
+    if (args == "on") {
+        const auto result = manager->on();
+        if (output) output->emitContent(result.m_ok
+            ? "✓ 已请求开启电脑自动操作（仅本会话）；启动完成后状态为 ready，动作仍逐次确认\n"
+            : "✗ 无法开启电脑自动操作: " + result.m_errorCode + " " + result.m_message + "\n");
+        return true;
+    }
+    if (args == "off") {
+        const auto result = manager->requestOff();
+        if (output) output->emitContent(result.m_ok
+            ? "✓ 已关闭电脑自动操作（仅本会话）；残留观察/窗口 token 全部失效\n"
+            : "✗ 关闭电脑自动操作失败: " + result.m_errorCode + " " + result.m_message + "\n");
+        return true;
+    }
+    if (output) output->emitContent("未知参数。用法: /computer | /computer on | /computer off | /computer status\n");
     return true;
 }
 
@@ -552,6 +625,7 @@ void registerBuiltinCommands(CLFCommandDispatcher& dispatcher) {
         });
     reg("/model",   "显示或切换当前模型 /model <模型名>",   cmdModel);
     reg("/vision",  "查看/开关图片输入 /vision [on|off]",   cmdVision);
+    reg("/computer", "查看/开关电脑自动操作 /computer [on|off|status]", cmdComputer);
     reg("/mode",    "切换安全模式 /mode <auto|analyze|edit|manual>", cmdMode);
     reg("/config",  "显示当前配置信息",                     cmdConfig);
     reg("/context", "显示上下文用量",                       cmdContext);

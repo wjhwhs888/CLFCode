@@ -38,6 +38,7 @@ CLFLogger& CLFLogger::instance() {
 
 void CLFLogger::init(CLFLogLevel level, const std::string& filePath, bool consoleOutput) {
     std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_fileStream.is_open() && m_filePath != filePath) m_fileStream.close();
     m_level    = level;
     m_filePath = filePath;
     m_console  = consoleOutput;

@@ -26,6 +26,9 @@ const char* CLFSecurityPolicy::getModeName() const {
 bool CLFSecurityPolicy::isAllowed(CLFToolRisk risk, bool& needConfirm) const {
     needConfirm = false;
 
+    // CUA 风险值只能走专用 ComputerUse Gate 分支；旧通用策略四模式一律 fail-closed。
+    if (risk == CLFToolRisk::ComputerUse) return false;
+
     // 读操作永不限制
     if (risk == CLFToolRisk::Read) {
         return true;

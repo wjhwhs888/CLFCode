@@ -26,6 +26,8 @@ constexpr const char* const kDefaultTips[] = {
     "复杂任务可分阶段完成，触顶后输入「继续」接着做",
     "长时间无响应可 Esc 中断，或输入「停止过度思考」",
     "高危操作会弹出确认，仔细核对后选择",
+    "/vision 图片输入 · /computer 电脑自动操作（需视觉模型并启用配置）",
+    "CUA 截图/动作逐次确认 · F12 取消不拉黑 · dispatched_unverified 须重新截图确认",
 };
 
 } // anonymous namespace

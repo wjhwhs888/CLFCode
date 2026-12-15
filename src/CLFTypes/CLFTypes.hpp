@@ -31,7 +31,8 @@ enum class CLFSecurityMode {
 enum class CLFToolRisk {
     Read    = 0,  // 读操作：永不限制
     Write   = 1,  // 写操作（文件覆盖等）
-    Command = 2   // 命令执行（不可控副作用）
+    Command = 2,  // 命令执行（不可控副作用）
+    ComputerUse = 3 // CUA 专用：仅允许 CUA Gate 分支处理（旧策略 fail-closed）
 };
 
 // ============================================================================
@@ -149,6 +150,9 @@ struct CLFAgentConfig {
     bool        m_imageInput = false;              // agent.image_input：会话初始开关
     std::vector<std::string> m_visionModels;       // agent.vision_models：支持视觉的模型名
     int         m_imageHistoryRounds = 3;          // agent.image_history_rounds
+
+    // —— CUA 电脑自动操作（设计 v1.1 §八）——
+    bool        m_computerUseEnabled = false;      // computer_use.enabled：默认关闭，仅解锁能力
 
     // —— logging（日志配置）——
     std::string m_logLevel   = "info";

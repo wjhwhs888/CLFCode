@@ -16,6 +16,7 @@
 #include "CLFNetwork/CLFThinkingIndicator.hpp"
 #include "CLFCore/CLFToolExecutor.hpp"
 #include "CLFCore/CLFToolScheduler.hpp"   // 分册 3 第三批：工具执行切轨调度器
+#include "CLFCore/CLFComputerUseManager.hpp"
 #include "CLFNetwork/CLFHttpClient.hpp"
 #include "CLFCapabilities/FileOps/CLFFileServiceImpl.hpp"
 #include "CLFPluginApi/CLFFileService.hpp"
@@ -437,10 +438,19 @@ CLFAgentLoop::ToolExecutionOutcome CLFAgentLoop::executeToolCalls(
                              [this]() {
                                  return m_imageInputEnabled.load(std::memory_order_acquire) &&
                                         isVisionCapableModel();
+                             },
+                             m_computerUseManager,
+                             [this](std::shared_ptr<CLFComputerUseAttempt> attempt) {
+                                 std::lock_guard<std::mutex> lk(m_cuaAttemptMu);
+                                 m_activeCuaAttempt = std::move(attempt);
                              });
     ToolExecutionOutcome outcome;
     CLFToolScheduler scheduler(executor, m_config.m_maxParallelToolCalls);
     auto r = scheduler.schedule(toolCalls);
+    {
+        std::lock_guard<std::mutex> lk(m_cuaAttemptMu);
+        m_activeCuaAttempt.reset();
+    }
     for (const auto& result : r.m_results) {
         // C2b：tool result 内容截断在入库前（容器不再含内容策略）
         m_context.addToolResult(
@@ -1067,7 +1077,30 @@ void CLFAgentLoop::setModelName(const std::string& name) {
         CLFLogger::instance().info("[Model] max_tokens overridden by table: "
             + std::to_string(it->second));
     }
+    if (m_computerUseManager) {
+        m_computerUseManager->setModelVisionCapable(isVisionCapableModel());
+        m_computerUseManager->onImageGateChanged();
+    }
     CLFLogger::instance().info("[Model] switched to: " + name);
+}
+
+void CLFAgentLoop::setImageInputEnabled(bool on) {
+    m_imageInputEnabled.store(on, std::memory_order_release);
+    if (m_computerUseManager) {
+        m_computerUseManager->setVisionEnabled(on);
+        m_computerUseManager->onImageGateChanged();
+    }
+}
+
+bool CLFAgentLoop::cancelActiveComputerUseAttempt() {
+    std::shared_ptr<CLFComputerUseAttempt> attempt;
+    {
+        std::lock_guard<std::mutex> lk(m_cuaAttemptMu);
+        attempt = m_activeCuaAttempt;
+    }
+    if (!attempt) return false;
+    (void)attempt->cancel();
+    return true;
 }
 
 void CLFAgentLoop::generateAndCacheSummary() {

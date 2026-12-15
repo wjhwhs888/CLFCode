@@ -30,6 +30,9 @@
         "vision_models": ["deepseek-flash"],
         "image_history_rounds": 3
     },
+    "computer_use": {
+        "enabled": false
+    },
     "logging": {
         "level": "info",
         "file": "doc/log/clf_agent.log",

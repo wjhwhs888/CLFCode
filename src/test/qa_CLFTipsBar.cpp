@@ -66,6 +66,16 @@ const boost::ut::suite<"CLFTipsBar"> tests = [] {
 
         expect(bar.entryCount() > 0_ul);
         expect(!bar.currentLine(true).empty());
+        bool sawVision = false, sawComputer = false, sawF12 = false, sawUnverified = false;
+        for (std::size_t i = 0; i < bar.entryCount(); ++i) {
+            const std::string line = bar.currentLine(true);
+            if (line.find("/vision") != std::string::npos) sawVision = true;
+            if (line.find("/computer") != std::string::npos) sawComputer = true;
+            if (line.find("F12") != std::string::npos) sawF12 = true;
+            if (line.find("dispatched_unverified") != std::string::npos) sawUnverified = true;
+            bar.tick();
+        }
+        expect(sawVision && sawComputer && sawF12 && sawUnverified);
     };
 
     "P3 轮播切换：tick 后条目变化"_test = [] {

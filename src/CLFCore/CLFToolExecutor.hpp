@@ -38,6 +38,9 @@ class CLFEventBus;
 }
 namespace CLF::CLFCore {
 
+class CLFComputerUseManager;
+class CLFComputerUseAttempt;
+
 struct ToolStats;
 class CLFToolScheduler;
 
@@ -60,7 +63,9 @@ public:
                     // 多模态 v2.4 §4.3：图片输入能力门禁（会话开关 && 模型视觉）。
                     // 默认空 = 恒不允许（fail-closed，旧调用点零破坏）。并发段调用，
                     // 传入者须保证线程安全（AgentLoop 读 atomic + 只读配置）。
-                    std::function<bool()> imageInputAllowed = {});
+                    std::function<bool()> imageInputAllowed = {},
+                    CLFComputerUseManager* cuaManager = nullptr,
+                    std::function<void(std::shared_ptr<CLFComputerUseAttempt>)> cuaAttemptObserver = {});
     ~CLFToolExecutor();   // cpp 定义（unique_ptr<BatchProgressGuard> 需完整类型）
     CLFToolExecutor(CLFToolExecutor&&) = default;   // 引用成员可移（= 引用拷贝）；
                                                     // 拷贝构造保持删除（不可拷贝）
@@ -86,6 +91,11 @@ public:
         // 分册 4：diff 渲染行列表（buildDiffLines 的截断后最终条目；
         // second = ICLFOutput::LineStyle 枚举序）——DiffPreview 事件 payload
         std::vector<std::pair<std::string, int>> previewDiffLines;
+        // C-high：ComputerUse 风险工具走专用 gate（绕过旧安全模式 fail-closed）；
+        // 参数/确认/状态映射由 Manager 负责。
+        bool isCuaTool = false;
+        // C-high 输入工具：prepare 期已确认、已 Close 观察的一次性 Attempt；run 期执行/可取消。
+        std::shared_ptr<CLFComputerUseAttempt> m_cuaAttempt;
     };
 
     // prepare 结果三态：
@@ -147,6 +157,17 @@ public:
     bool isInterrupted() const { return m_interruptFlag && m_interruptFlag->load(); }
     // 工具查找（调度器分类用）；返回指针仅限调用方即时消费（不存）
     const CLFTool* findTool(const std::string& name) const;
+    // EX-08 隐私：computer_ 前缀工具的 ToolStarted/keyParam 绝不回退原文；只输出安全 action/token。
+    static std::string safeComputerUseKeyParam(const std::string& toolName, const std::string& arguments);
+    // EX-07：CUA 结果信封语义分类（error/partial/uncertain/cancelled 非成功；
+    // dispatched_unverified 属可继续但必须提示待重新截图核实）。
+    struct CuaResultView {
+        bool semanticOk = true;
+        bool needsReverify = false;
+        std::string status;
+        std::string errorCode;
+    };
+    static CuaResultView classifyComputerUseResult(const std::string& resultJson);
 
     // 兼容壳：串行调度（maxParallel=1——零行为变化承诺；第三批 AgentLoop
     // 切轨 CLFToolScheduler 后，此壳仅剩串行等价回归用途）
@@ -188,6 +209,8 @@ private:
     CLF::CLFPluginApi::ICLFFileService* m_fileService = nullptr;
     CLF::CLFTypes::CLFEventBus* m_eventBus = nullptr;   // 步骤 2 双轨发射
     std::function<bool()> m_imageInputAllowed;          // 多模态图片输入门禁（默认空=不允许）
+    CLFComputerUseManager* m_cuaManager = nullptr;      // 非拥有；nullptr=未装配 CUA
+    std::function<void(std::shared_ptr<CLFComputerUseAttempt>)> m_cuaAttemptObserver;
 
     // ---- 批次状态（beginBatch 重置；单线程批次假设——§3.4 提交游标/
     // 串行闸门内执行，天然串行安全）----

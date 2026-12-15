@@ -53,6 +53,38 @@ add_library(clf_types STATIC
 target_include_directories(clf_types PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 # ============================================================================
+# CLFComputerUse — CUA 独立底层（C-low：仅新目录/新 target，尚未接 core）
+# ============================================================================
+add_library(clf_cua STATIC
+    CLFComputerUse/CLFCuaProtocol.cpp
+    CLFComputerUse/CLFCuaClient.cpp
+    CLFComputerUse/CLFCuaClock.cpp
+)
+target_link_libraries(clf_cua PUBLIC clf_types)
+target_include_directories(clf_cua PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+add_library(clf_cua_helper_core STATIC
+    CLFCuaHelper/CLFCuaHelperCore.cpp
+    CLFCuaHelper/CLFCuaInputPlan.cpp
+)
+target_include_directories(clf_cua_helper_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+if(WIN32)
+    add_library(clf_cua_helper_win32 STATIC
+        CLFCuaHelper/CLFCuaWin32Input.cpp
+        CLFCuaHelper/CLFCuaWin32Capture.cpp
+        CLFCuaHelper/CLFCuaTempStorage.cpp
+        CLFCuaHelper/CLFCuaWin32Windows.cpp
+    )
+    target_link_libraries(clf_cua_helper_win32 PUBLIC clf_cua_helper_core user32 gdiplus dwmapi bcrypt)
+    target_include_directories(clf_cua_helper_win32 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+    add_executable(CLFCuaHelper CLFCuaHelper/CLFCuaHelperMain.cpp)
+    target_link_libraries(CLFCuaHelper PRIVATE clf_cua clf_cua_helper_win32)
+    target_sources(clf_cua PRIVATE CLFComputerUse/CLFCuaWin32Process.cpp CLFComputerUse/CLFCuaWin32Transport.cpp)
+endif()
+
+# ============================================================================
 # CLFCapabilities — 能力层雏形（C1：FileOps/Diff 归属修正，依赖 clf_types 单向）
 # 阶段 2 试点时 FileOps 域迁 DLL，此目标即迁移单元
 # ============================================================================
@@ -101,6 +133,9 @@ endif()
 add_library(clf_core STATIC
     CLFCore/CLFAgentLoop.cpp
     CLFCore/CLFArgParser.cpp
+    CLFCore/CLFComputerUseClientBackend.cpp
+    CLFCore/CLFComputerUseManager.cpp
+    CLFCore/CLFComputerUsePrompt.cpp
     CLFCore/CLFConfigLoader.cpp
     CLFCore/CLFContext.cpp
     CLFCore/CLFFileServiceProxy.cpp
@@ -129,7 +164,10 @@ add_library(clf_core STATIC
     CLFCore/CLFToolExecutor.cpp
     CLFCore/CLFToolScheduler.cpp
 )
-target_link_libraries(clf_core PUBLIC clf_types clf_network clf_capabilities clf_plugin_api)
+target_link_libraries(clf_core PUBLIC clf_types clf_network clf_capabilities clf_plugin_api clf_cua)
+if(WIN32)
+    target_link_libraries(clf_core PUBLIC user32)
+endif()
 if(MINGW)
     # ${CLF_OPENSSL_LIBS}：clf_core 成员（SummaryCache/Summarizer/AgentLoop）
     # 经 httplib 直接引用 OpenSSL 符号——仅 MinGW 收窄（GNU ld 单遍解析静态库
@@ -168,6 +206,7 @@ target_include_directories(clf_tui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # ============================================================================
 add_library(clf_tools STATIC
     CLFTools/CLFBuiltinTools.cpp
+    CLFTools/CLFComputerUseTools.cpp
     CLFTools/CLFCommandExec.cpp
     CLFTools/CLFCommandToolHandler.cpp
     CLFTools/CLFSearchToolHandler.cpp

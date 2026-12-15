@@ -78,6 +78,21 @@ std::function<bool(const std::string&)> concurrencyDeclaration(const std::string
 
 } // namespace
 
+namespace detail {
+bool pluginToolDeclarationAllowed(const std::string& name, int risk, std::string& reason) {
+    reason.clear();
+    if (risk < 0 || risk > 2) {
+        reason = "invalid plugin tool risk (only 0/1/2 allowed)";
+        return false;
+    }
+    if (name.rfind("computer_", 0) == 0) {
+        reason = "reserved computer_ tool name";
+        return false;
+    }
+    return true;
+}
+} // namespace detail
+
 void registerPluginTools(CLF::CLFCore::CLFAgentLoop& agent,
                          CLF::CLFCore::CLFPluginManager& manager) {
     using CLF::CLFCore::CLFTool;
@@ -93,6 +108,12 @@ void registerPluginTools(CLF::CLFCore::CLFAgentLoop& agent,
             }
             // 工具名查重（防御：与 core 静态注册冲突 → 跳过 + warn）
             const std::string toolName = meta->name;
+            std::string declarationReason;
+            if (!detail::pluginToolDeclarationAllowed(toolName, meta->risk, declarationReason)) {
+                CLFLogger::instance().warn(std::string("[Plugin] tool '") + toolName +
+                                           "' rejected: " + declarationReason);
+                continue;
+            }
             bool dup = false;
             for (const auto& t : agent.getTools()) {
                 if (t.m_name == toolName) {

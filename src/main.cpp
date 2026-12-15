@@ -1,9 +1,14 @@
 #include <filesystem>
+#include <chrono>
+#include <cstdlib>
 #include <exception>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <string>
+#include <thread>
+#include <utility>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -13,6 +18,8 @@
 #endif
 
 #include "CLFCore/CLFAgentLoop.hpp"
+#include "CLFCore/CLFComputerUseClientBackend.hpp"
+#include "CLFCore/CLFComputerUseManager.hpp"
 #include "CLFCore/CLFArgParser.hpp"
 #include "CLFCore/CLFConfigLoader.hpp"
 #include "CLFTypes/CLFPlatform.hpp"   // 平台层收敛（2026-09-23）：initConsoleEncoding 原语
@@ -24,6 +31,7 @@
 #include "CLFTUI/CLFRepl.hpp"
 #include "CLFTUI/CLFTerminal.hpp"
 #include "CLFTools/CLFBuiltinTools.hpp"
+#include "CLFTools/CLFComputerUseTools.hpp"
 
 namespace {
 
@@ -83,6 +91,17 @@ int main(int argc, char* argv[]) {
     std::string projectRoot = args.projectRoot.empty()
         ? CLF::CLFCore::CLFConfigLoader::findProjectRoot()
         : args.projectRoot;
+    if (!args.projectRoot.empty()) {
+        // --project-root 声明的是 Workspace root：相对路径文件工具/命令执行使用
+        // std::filesystem::current_path 作为工作区，必须真实切换进程 cwd；
+        // 仅用于日志/历史路径拼接会让 write_file 等误写启动目录（LIVE 实抓）。
+        std::error_code cwdEc;
+        std::filesystem::current_path(std::filesystem::u8path(projectRoot), cwdEc);
+        if (cwdEc) {
+            std::cerr << "[Error] Cannot enter --project-root: " << projectRoot << std::endl;
+            return 1;
+        }
+    }
 
     std::string configPath = args.configPath.empty()
         ? projectRoot + "/config/agent_settings.local.json"
@@ -142,11 +161,51 @@ int main(int argc, char* argv[]) {
     CLF::CLFCore::CLFPluginManager pluginManager;      // 缺省 = exe 目录/plugins
     pluginManager.loadAll();                           // 无插件 → 0，静默降级
     CLF::CLFCore::CLFFileServiceProxy fileProxy(&pluginManager);
+    // C-high：计算机使用默认不装配；配置 enabled=true 仅解锁能力，会话仍需 /computer on。
+    // 声明在 agent 之前，保证析构时 Manager 晚于 Agent/REPL 释放。
+    std::unique_ptr<CLF::CLFCore::CLFComputerUseManager> cuaManager;
     CLF::CLFCore::CLFAgentLoop agent(config, nullptr, {}, &fileProxy);   // fileService 第 4 参
     CLF::CLFTools::registerBuiltinTools(agent);        // core 内建工具（5 工具 + 2 core）
     CLF::CLFTools::registerPluginTools(agent, pluginManager);   // 插件工具装配
+    if (config.m_computerUseEnabled) {
+        auto backend = std::make_shared<CLF::CLFCore::CLFComputerUseClientBackend>();
+        cuaManager = std::make_unique<CLF::CLFCore::CLFComputerUseManager>(std::move(backend));
+        cuaManager->setMasterEnabled(true);
+        cuaManager->setModelVisionCapable(agent.isVisionCapableModel());
+        cuaManager->setVisionEnabled(agent.isImageInputEnabled());
+        cuaManager->setHelperPresent(true);
+        agent.setComputerUseManager(cuaManager.get());
+        agent.setImageDeliveryObserver(cuaManager.get());
+        CLF::CLFTools::registerComputerUseTools(agent, cuaManager.get(), true);
+    }
 
     if (nonInteractive) {
+        // QA-only LIVE 自动化：仅显式设置 CLF_CUA_LIVE_AUTOTEST 且配置解锁时，
+        // 为 one-shot 测试自动开启会话并确认 CUA 动作。交互模式与未设置环境时绝不启用。
+        if (cuaManager && std::getenv("CLF_CUA_LIVE_AUTOTEST") != nullptr) {
+            cuaManager->setConfirmHandler([](const CLF::CLFCore::CLFComputerUseConfirmRequest& request) {
+                std::cerr << "[CUA-LIVE-QA] auto-approved action=" << request.m_action << std::endl;
+                return CLF::CLFCore::CLFCuaConfirmDecision::Allow;
+            });
+            const auto turnedOn = cuaManager->on();
+            if (!turnedOn.m_ok) {
+                std::cerr << "[CUA-LIVE-QA] on failed: " << turnedOn.m_errorCode << std::endl;
+                return 2;
+            }
+            for (int i = 0; i < 200; ++i) {
+                const auto state = cuaManager->state();
+                if (state == CLF::CLFCore::CLFComputerUseState::Ready) break;
+                if (state == CLF::CLFCore::CLFComputerUseState::Faulted ||
+                    state == CLF::CLFCore::CLFComputerUseState::Disabled) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            if (cuaManager->state() != CLF::CLFCore::CLFComputerUseState::Ready) {
+                const auto snap = cuaManager->snapshot();
+                std::cerr << "[CUA-LIVE-QA] not ready: " << snap.m_reasonCode << std::endl;
+                return 2;
+            }
+            std::cerr << "[CUA-LIVE-QA] ready helper=" << cuaManager->helperVersion() << std::endl;
+        }
         agent.setSecurityMode(args.allowWrite
             ? CLF::CLFCore::CLFSecurityMode::Auto
             : CLF::CLFCore::CLFSecurityMode::Analyze);

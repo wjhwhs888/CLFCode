@@ -43,6 +43,9 @@ std::string todoWriteHandlerImpl(const std::string& args,
 // ============================================================================
 namespace detail {
 
+// EX-05 插件边界：插件仅可声明旧 risk 0/1/2，且不得占用 computer_ 保留前缀。
+bool pluginToolDeclarationAllowed(const std::string& name, int risk, std::string& reason);
+
 //判定路径是否位于工作区（cwd）之内（S2-1）
 // 用 weakly_canonical 跟随 symlink/junction，防软链接逃逸；
 // 逐段比较而非字符串前缀，避免 "proj-evil" 被误判在 "proj" 内
