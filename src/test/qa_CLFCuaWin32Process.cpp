@@ -78,7 +78,8 @@ HANDLE g_firstCancelChar = nullptr;
 std::atomic<int> g_cancelChars{0};
 LRESULT CALLBACK cancelableTypeProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_CHAR) {
-        if (++g_cancelChars == 1) { SetEvent(g_firstCancelChar); Sleep(100); }
+        if (++g_cancelChars == 1) SetEvent(g_firstCancelChar);
+        Sleep(80);
         return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
@@ -812,18 +813,27 @@ suite qa_CLFCuaWin32Process = [] {
             std::string id; for (wchar_t c : std::wstring(idbuf)) id.push_back(static_cast<char>(c));
             proc.setReadTimeoutMs(3000);
             CLFCuaFrame r, ack;
-            expect(proc.request(CLFCuaMethod::TypeText, nlohmann::json{{"window_id", id}, {"text", "ABCDE"}}, r, err,
-                [&](std::uint64_t) { WaitForSingleObject(first, 2000); }, &ack));
+            expect(proc.request(CLFCuaMethod::TypeText, nlohmann::json{{"window_id", id}, {"text", "ABCDEFGHIJ"}}, r, err,
+                [&](std::uint64_t) {
+                    WaitForSingleObject(first, 2000);
+                    // 慢速type_text仍在途时排队第二普通请求；本request读循环按id分派其BUSY响应。
+                    std::string busyErr;
+                    expect(proc.sendQueuedRequest(CLFCuaMethod::ListWindows, nlohmann::json::object(), busyErr));
+                }, &ack));
             expect(ack.m_ok && ack.m_result["accepted"].get<bool>() && ack.m_result["reason"] == "cancel_requested");
             expect(!r.m_ok && r.m_error.m_code == "CUA_CANCELLED");
             expect(r.m_error.m_dispatched && r.m_error.m_uncertain && r.m_error.m_message.empty());
-            expect(r.m_error.m_sentUtf16Units.has_value() && *r.m_error.m_sentUtf16Units == 1);
-            expect(g_cancelChars.load() == 1);
+            const int cancelledCount = g_cancelChars.load();
+            expect(cancelledCount >= 1 && cancelledCount < 10);   // 已处理前缀，未发送完全部10字符
+            expect(r.m_error.m_sentUtf16Units.has_value() && *r.m_error.m_sentUtf16Units == cancelledCount);
+            CLFCuaFrame busy;
+            expect(proc.takeQueuedResponse(busy));
+            expect(!busy.m_ok && busy.m_error.m_code == "CUA_BUSY");
             proc.setReadTimeoutMs(0);
             // 取消后的下一轮：worker已被join、旗标已清；同一helper/窗口可继续正常输入。
             expect(proc.request(CLFCuaMethod::TypeText, nlohmann::json{{"window_id", id}, {"text", "OK"}}, r, err));
             expect(r.m_ok && r.m_result["sent_utf16_units"].get<int>() == 2);
-            expect(g_cancelChars.load() == 3);
+            expect(g_cancelChars.load() == cancelledCount + 2);
             expect(proc.shutdown(err));
         }
         g_firstCancelChar = nullptr;

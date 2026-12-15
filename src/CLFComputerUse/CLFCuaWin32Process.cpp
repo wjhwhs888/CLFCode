@@ -1,6 +1,7 @@
 // CLFCuaWin32Process.cpp — 真实 CreateProcessW + PROC_THREAD_ATTRIBUTE_HANDLE_LIST + Job
 #include "CLFComputerUse/CLFCuaWin32Process.hpp"
 #ifdef _WIN32
+#include <algorithm>
 #include <cstring>
 namespace CLF::CLFCua {
 namespace {
@@ -135,6 +136,10 @@ bool CLFCuaWin32HelperProcess::request(CLFCuaMethod method, const nlohmann::json
             if (m_pending.terminalResponse(cancelId) != CLFCuaDelivery::CancelAck) { error = "cancel ack state"; return false; }
             if (cancelAck) *cancelAck = r;
             cancelDone = true;
+        } else if (std::find(m_queuedIds.begin(), m_queuedIds.end(), r.m_id) != m_queuedIds.end()) {
+            if (m_pending.terminalResponse(r.m_id) != CLFCuaDelivery::Delivered) { error = "queued response state"; return false; }
+            m_queuedIds.erase(std::remove(m_queuedIds.begin(), m_queuedIds.end(), r.m_id), m_queuedIds.end());
+            m_queuedResponses.push_back(r);
         } else { error = "unexpected response id"; return false; }
     }
     if (method == CLFCuaMethod::Hello) {
@@ -146,6 +151,27 @@ bool CLFCuaWin32HelperProcess::request(CLFCuaMethod method, const nlohmann::json
         m_helperVersion = response.m_result["helperVersion"].get<std::string>();
         m_sessionLocked = response.m_result["session_locked"].get<bool>();
     }
+    return true;
+}
+bool CLFCuaWin32HelperProcess::sendQueuedRequest(CLFCuaMethod method, const nlohmann::json& params, std::string& error) {
+    if (m_faulted) { error = "faulted"; return false; }
+    if (!m_process) { error = "not started"; return false; }
+    if (m_helperVersion.empty()) { error = "not ready"; return false; }
+    if (method == CLFCuaMethod::Hello || method == CLFCuaMethod::Shutdown || method == CLFCuaMethod::Cancel) {
+        error = "not an ordinary queued method"; return false;
+    }
+    const auto id = m_pending.allocateId();
+    m_lastId = id;
+    if (!m_pending.openOrdinary(id)) { error = "pending open failed"; return false; }
+    std::vector<std::uint8_t> out;
+    if (!encodeRequest(id, method, params, out, error) || !writeFrame(out, error)) return false;
+    m_queuedIds.push_back(id);
+    return true;
+}
+bool CLFCuaWin32HelperProcess::takeQueuedResponse(CLFCuaFrame& out) {
+    if (m_queuedResponses.empty()) return false;
+    out = m_queuedResponses.front();
+    m_queuedResponses.erase(m_queuedResponses.begin());
     return true;
 }
 bool CLFCuaWin32HelperProcess::handshake(std::string& error) {

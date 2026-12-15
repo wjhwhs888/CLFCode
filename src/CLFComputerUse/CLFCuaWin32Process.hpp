@@ -35,6 +35,9 @@ public:
     // 立即发一条 cancel 控制帧。给出后必须同时收齐目标终态与 cancelAck 才返回。
     bool request(CLFCuaMethod method, const nlohmann::json& params, CLFCuaFrame& response, std::string& error,
                  const std::function<void(std::uint64_t)>& afterWrite = {}, CLFCuaFrame* cancelAck = nullptr);
+    // 非阻塞排队普通请求；request 读循环按 id 分派并保存其响应，之后用 takeQueuedResponse 取。
+    bool sendQueuedRequest(CLFCuaMethod method, const nlohmann::json& params, std::string& error);
+    bool takeQueuedResponse(CLFCuaFrame& out);
     // 启动唯一握手：hello + validateHelloResult，默认 3s 墙钟上限；保存 helperVersion/sessionLocked。
     bool handshake(std::string& error);
     std::string helperVersion() const { return m_helperVersion; }
@@ -67,6 +70,8 @@ private:
     bool m_sessionLocked = false;
     bool m_faulted = false;
     std::uint64_t m_generation = 0;
+    std::vector<std::uint64_t> m_queuedIds;
+    std::vector<CLFCuaFrame> m_queuedResponses;
 };
 } // namespace CLF::CLFCua
 #endif
