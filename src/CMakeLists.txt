@@ -53,6 +53,15 @@ add_library(clf_types STATIC
 target_include_directories(clf_types PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 # ============================================================================
+# CLFComputerUse — CUA 独立底层（C-low：仅新目录/新 target，尚未接 core）
+# ============================================================================
+add_library(clf_cua STATIC
+    CLFComputerUse/CLFCuaProtocol.cpp
+)
+target_link_libraries(clf_cua PUBLIC clf_types)
+target_include_directories(clf_cua PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ============================================================================
 # CLFCapabilities — 能力层雏形（C1：FileOps/Diff 归属修正，依赖 clf_types 单向）
 # 阶段 2 试点时 FileOps 域迁 DLL，此目标即迁移单元
 # ============================================================================
