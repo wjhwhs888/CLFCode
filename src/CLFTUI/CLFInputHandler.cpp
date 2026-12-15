@@ -4,6 +4,7 @@
 // 成员状态仍驻留 CLFRepl（friend 访问）
 
 #include "CLFTUI/CLFInputHandler.hpp"
+#include "CLFCore/CLFAgentLoop.hpp"
 
 #include "CLFTUI/CLFRepl.hpp"
 #include "CLFTUI/CLFReplView.hpp"
@@ -141,6 +142,14 @@ bool CLFInputHandler::handle(ftxui::Event e) {
             terminal->submitConfirm(false);
         };
 
+        if (e == ftxui::Event::F12) {
+            // CUA Attempt 取消：若已有已授权在途 Attempt 则转发取消；
+            // 尚未 prepare 完成的确认请求以拒绝结束（不打断整个模型回合）。
+            (void)m_repl.m_agent.cancelActiveComputerUseAttempt();
+            terminal->submitConfirm(false);
+            return true;
+        }
+
         if (e == ftxui::Event::Return) {
             if (terminal->confirmSelection() == 0) {
                 // "确认" → 同意执行
@@ -166,6 +175,13 @@ bool CLFInputHandler::handle(ftxui::Event e) {
             return true;
         }
         return true;  // 屏蔽其他所有按键
+    }
+
+    // F12：仅取消当前 CUA 输入 Attempt（执行前零 dispatch；在途转发 backend.cancelActive），
+    // 不向模型请求发中断，也不退出 REPL。
+    if (e == ftxui::Event::F12) {
+        (void)m_repl.m_agent.cancelActiveComputerUseAttempt();
+        return true;
     }
 
     // === 1.4 选区态事件接管（验收收敛：仅鼠标拖选，松手自动复制） ===

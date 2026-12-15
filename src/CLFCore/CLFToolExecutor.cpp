@@ -430,7 +430,8 @@ CLFToolExecutor::CLFToolExecutor(std::vector<CLFTool>& tools,
                                  std::atomic<int>* thinkingSec,
                                  CLF::CLFTypes::CLFEventBus* eventBus,
                                  std::function<bool()> imageInputAllowed,
-                                 CLFComputerUseManager* cuaManager)
+                                 CLFComputerUseManager* cuaManager,
+                                 std::function<void(std::shared_ptr<CLFComputerUseAttempt>)> cuaAttemptObserver)
     : m_tools(tools)
     , m_securityPolicy(policy)
     , m_confirmCallback(std::move(confirmCallback))
@@ -443,7 +444,8 @@ CLFToolExecutor::CLFToolExecutor(std::vector<CLFTool>& tools,
     , m_fileService(fileService)
     , m_eventBus(eventBus)
     , m_imageInputAllowed(std::move(imageInputAllowed))
-    , m_cuaManager(cuaManager) {
+    , m_cuaManager(cuaManager)
+    , m_cuaAttemptObserver(std::move(cuaAttemptObserver)) {
 }
 
 // ============================================================================
@@ -657,6 +659,46 @@ CLFToolExecutor::PrepareOutcome CLFToolExecutor::prepare(
             return out;
         }
         pc.isCuaTool = true;
+        const std::string action = call.m_name.substr(9);
+        if (action == "click" || action == "scroll" || action == "type_text" || action == "press_key") {
+            const auto argumentError = [&](const std::string& message) {
+                out.kind = PrepareOutcome::Kind::Fallback;
+                out.fallback.m_toolCallId = call.m_id;
+                out.fallback.m_name = call.m_name;
+                out.fallback.m_content = nlohmann::json{{"cua", true}, {"status", "error"},
+                    {"error_code", "CUA_INPUT_UNSUPPORTED"}, {"error", message}}.dump();
+                out.errorKind = "cua";
+                out.displayError = "  ⎿ ✗ CUA_INPUT_UNSUPPORTED\n";
+                return out;
+            };
+            nlohmann::json args;
+            std::string windowToken;
+            try {
+                args = nlohmann::json::parse(call.m_arguments);
+                if (!args.is_object() || !args.contains("window_id") || !args["window_id"].is_string())
+                    return argumentError("window_id string required");
+                windowToken = args["window_id"].get<std::string>();
+                args.erase("window_id");
+            } catch (...) {
+                return argumentError("invalid arguments JSON");
+            }
+            const auto responseId = m_cuaManager->observation().m_boundResponseId;
+            auto attempt = m_cuaManager->prepareInputAttempt(action, windowToken, args, responseId);
+            if (!attempt) return argumentError("attempt could not be prepared");
+            if (!attempt->ready()) {
+                const auto denied = attempt->execute();
+                out.kind = PrepareOutcome::Kind::Fallback;
+                out.fallback.m_toolCallId = call.m_id;
+                out.fallback.m_name = call.m_name;
+                out.fallback.m_content = denied.m_json.dump();
+                out.errorKind = "cua";
+                out.displayError = "  ⎿ ✗ " +
+                    (denied.m_errorCode.empty() ? action : denied.m_errorCode) + "\n";
+                return out;
+            }
+            if (m_cuaAttemptObserver) m_cuaAttemptObserver(attempt);
+            pc.m_cuaAttempt = std::move(attempt);
+        }
     } else {
     // 安全策略检查
     bool needConfirm = false;
@@ -833,7 +875,14 @@ CLFToolExecutor::RunOutcome CLFToolExecutor::run(
         CLFLogger::instance().info(
             "[ToolExec] executing: " + call.m_name
             + (pc.keyParam.empty() ? "" : "(" + pc.keyParam + ")"));
-        out.result.m_content = tool.m_handler(call.m_arguments);
+        if (pc.m_cuaAttempt) {
+            // prepare 期已授权并 Close 观察；run 期仅执行一次性 Attempt（可被 F12/cancel 取消）。
+            const auto attemptResult = pc.m_cuaAttempt->execute();
+            out.result.m_content = attemptResult.m_json.is_object() ? attemptResult.m_json.dump()
+                                                                    : std::string("{}");
+        } else {
+            out.result.m_content = tool.m_handler(call.m_arguments);
+        }
         // A5-concludesTurn：仅 handler 成功路径复制静态声明（失败分支
         // 保持 false——工具失败不应提前结束回合，设计 §四 T2）
         out.result.m_concludesTurn = tool.m_concludesTurn;
@@ -842,7 +891,7 @@ CLFToolExecutor::RunOutcome CLFToolExecutor::run(
         // images；门禁回调默认空=不允许（fail-closed）。仅在通过门禁时附图，
         // 否则纯文本软降落（工具仍 success=true）。
         std::vector<CLFImageRef> images;
-        if (extractAndStripImages(call.m_name, out.result.m_content, images) &&
+        if (!pc.m_cuaAttempt && extractAndStripImages(call.m_name, out.result.m_content, images) &&
             !images.empty()) {
             const bool allowed = m_imageInputAllowed && m_imageInputAllowed();
             if (!allowed) {

@@ -439,10 +439,18 @@ CLFAgentLoop::ToolExecutionOutcome CLFAgentLoop::executeToolCalls(
                                  return m_imageInputEnabled.load(std::memory_order_acquire) &&
                                         isVisionCapableModel();
                              },
-                             m_computerUseManager);
+                             m_computerUseManager,
+                             [this](std::shared_ptr<CLFComputerUseAttempt> attempt) {
+                                 std::lock_guard<std::mutex> lk(m_cuaAttemptMu);
+                                 m_activeCuaAttempt = std::move(attempt);
+                             });
     ToolExecutionOutcome outcome;
     CLFToolScheduler scheduler(executor, m_config.m_maxParallelToolCalls);
     auto r = scheduler.schedule(toolCalls);
+    {
+        std::lock_guard<std::mutex> lk(m_cuaAttemptMu);
+        m_activeCuaAttempt.reset();
+    }
     for (const auto& result : r.m_results) {
         // C2b：tool result 内容截断在入库前（容器不再含内容策略）
         m_context.addToolResult(
@@ -1082,6 +1090,17 @@ void CLFAgentLoop::setImageInputEnabled(bool on) {
         m_computerUseManager->setVisionEnabled(on);
         m_computerUseManager->onImageGateChanged();
     }
+}
+
+bool CLFAgentLoop::cancelActiveComputerUseAttempt() {
+    std::shared_ptr<CLFComputerUseAttempt> attempt;
+    {
+        std::lock_guard<std::mutex> lk(m_cuaAttemptMu);
+        attempt = m_activeCuaAttempt;
+    }
+    if (!attempt) return false;
+    (void)attempt->cancel();
+    return true;
 }
 
 void CLFAgentLoop::generateAndCacheSummary() {

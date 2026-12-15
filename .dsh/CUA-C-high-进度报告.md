@@ -22,13 +22,14 @@
 | TUI 命令 | `/computer [on|off|status]` 注册与行为；`/help` 同源；`/vision off/on`、模型切换清 Captured/Armed；非法参数不改状态 | `a6174f8` `48766f7` |
 | 交互确认 | REPL 复用 ConfirmRequested 事件/终端确认条；安全提示渲染（动作类别/脱敏标题/应用/PID；无正文/按键/token/ESC）；等待结果三态 Accepted/Rejected/TimedOut，REPL 分别映射 Allow/Deny/Timeout | `b5925b4` 及本轮 |
 | 自动化闭环 | mock HTTP 驱动真实 AgentLoop：模型 screenshot→Executor/Manager captured→请求体真实携图→manifest 自动 Armed→模型 click→最终答复；另有真实 helper+真实窗口端到端 | `50a480a` `3e5bf2a` |
+| 输入 Attempt/F12 | 四类输入 prepare 期确认并立即 Close→一次性 `CLFComputerUseAttempt`；run 期 execute；执行前 cancel 零 dispatch；在途 cancel 转发 `ICLFCuaBackend::cancelActive`（真实 ClientBackend→CLFCuaClient.cancelActive）并返回 helper 真实 partial/终态；Executor PreparedCall 持 Attempt；AgentLoop 注册活动 Attempt 供 F12 取消 | 本轮 |
 
 ## 2. 最新实测
 
 - Debug 全量构建 exit 0。
-- `ctest --test-dir build -C Debug --output-on-failure -j6`：**60/60 passed，11.73s**。
+- `ctest --test-dir build -C Debug --output-on-failure -j6`：**60/60 passed，14.25s**（Attempt/F12 切片实测）。
 - `.\bin\Debug\CLFCode.exe --version`：`v0.10.1`，exit 0。
-- `qa_CLFComputerUseManager`：**27 tests / 850 asserts**；含真实 helper 端到端与 mock AgentLoop 链，连续 5 次独立运行全过。
+- `qa_CLFComputerUseManager`：**29 tests / 927 asserts**；含真实 helper 端到端、mock AgentLoop 链与 Attempt 取消/并发测试，连续 5 次独立运行全过。
 - `qa_CLFComputerUseTools`：**7 tests / 194 asserts**。
 - `qa_CLFCommandDispatcher`：**11 tests / 87 asserts**。
 - `qa_CLFConfigLoader`：**9 tests / 93 asserts**。
@@ -38,11 +39,12 @@
 
 ## 3. 尚未完成 / 未声称验收的缺口
 
-### 执行器/Attempt（重点）
-- 当前 CUA 工具在 Executor `run` 调 handler 后由 Manager 同步确认并执行；**尚未拆成** prepare 期预授权/确认、`PreparedCall::m_cuaAttempt`、run 期 Attempt 执行/取消的统一协议。
-- F12 取消当前进行中的 CUA 确认/Attempt 未实现；ESC/Ctrl+C 仍走原 AgentLoop 中断路径。
+### 执行器/Attempt（部分完成）
+- 四类输入已拆为 prepare 期确认/立即 Close + `PreparedCall::m_cuaAttempt` + run 期 execute/cancel；自动化覆盖执行前取消零 dispatch、在途 cancel 转发与 helper partial CANCELLED 终态、execute 幂等。
+- **screenshot 仍走 handler 内同步确认/执行**，尚无 screenshot Attempt；`computer_list_windows` 保持无确认。
+- F12 已接入 InputHandler/AgentLoop 活动 Attempt：确认条激活时 F12 提交拒绝（尚无 Attempt 可取消，因此该阶段是 Deny 而非 Cancel，且可能拉黑 token）；无确认时 F12 取消当前输入 Attempt，在途转发 backend.cancelActive。**不能取消 screenshot 的在途同步调用**。未做真实 FTXUI 手工 F12 smoke/事件级自动化。
 - REPL 60s 超时现已经 `CLFEventBus::publishRequestAndWaitResult` 区分 TimedOut→Manager Timeout（用户拒绝仍 Deny）；未做真实等待60s的终端 smoke。
-- 并发 Attempt/取消后 partial 结果与 UI 实时状态事件的完整集成未做。
+- 并发/取消后 partial 结果已由 Manager 映射并测试；UI 实时状态事件/徽标仍只最小命令与最终 ToolFinished 文案。
 
 ### TUI/实机
 - 未在真实 FTXUI 终端手工选择确认条做 smoke；现有证据为提示纯函数测试、REPL 编译接线、命令行为测试。
@@ -57,5 +59,5 @@
 ## 4. 接手建议
 
 1. 先读 `.dsh/PROGRESS.md` 最新 Round 记录及本报告。
-2. 首先重构 Attempt：Manager 提供 prepare authorize/confirm→Attempt handle；Executor PreparedCall 持 Attempt；run 执行并可 cancel；并补 F12。
+2. 如需完整取消语义：把 screenshot 也纳入 Attempt，并给 pending confirm 增加独立取消结果（区别于 Deny），再补 TUI F12 实机 smoke。
 3. 再做真实 FTXUI 手工 smoke 与真实 API LIVE，记录证据并决定是否签整体 PASS。

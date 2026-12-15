@@ -263,6 +263,112 @@ CLFComputerUseToolResult mapInputFailure(const std::string& action, const std::s
 }
 } // namespace
 
+struct CLFComputerUseAttempt::Impl {
+    enum class State { Ready, Running, Finished, PreCancelled };
+    mutable std::mutex m_mu;
+    State m_state = State::Ready;
+    std::function<CLFComputerUseToolResult()> m_run;
+    std::function<void()> m_cancelBackend;
+    std::thread m_cancelThread;
+    bool m_cancelRequested = false;
+    CLFComputerUseToolResult m_stored;
+    CLFComputerUseToolResult m_cancelResult;
+    CLFComputerUseToolResult m_pendingCancelResult;
+
+    bool ready() const {
+        std::lock_guard<std::mutex> lk(m_mu);
+        return m_state == State::Ready;
+    }
+    bool cancelRequested() const {
+        std::lock_guard<std::mutex> lk(m_mu);
+        return m_cancelRequested || m_state == State::PreCancelled;
+    }
+    CLFComputerUseToolResult execute() {
+        std::function<CLFComputerUseToolResult()> run;
+        {
+            std::lock_guard<std::mutex> lk(m_mu);
+            if (m_state == State::Finished || m_state == State::PreCancelled) return m_stored;
+            if (m_state == State::Running) {
+                CLFComputerUseToolResult busy;
+                busy.m_errorCode = "CUA_BUSY";
+                busy.m_message = "attempt is already executing";
+                busy.m_json = {{"cua", true}, {"status", "error"}, {"error_code", "CUA_BUSY"}};
+                return busy;
+            }
+            m_state = State::Running;
+            run = m_run;
+        }
+        CLFComputerUseToolResult result;
+        try {
+            result = run ? run() : CLFComputerUseToolResult{};
+        } catch (...) {
+            result = {};
+            result.m_errorCode = "CUA_HELPER_CRASHED";
+            result.m_message = "attempt backend exception";
+            result.m_json = {{"cua", true}, {"status", "error"}, {"error_code", "CUA_HELPER_CRASHED"}};
+        }
+        std::thread joinThread;
+        {
+            std::lock_guard<std::mutex> lk(m_mu);
+            m_stored = result;
+            m_state = State::Finished;
+            if (m_cancelThread.joinable()) joinThread = std::move(m_cancelThread);
+        }
+        if (joinThread.joinable()) joinThread.join();
+        return result;
+    }
+    CLFComputerUseToolResult cancel() {
+        std::lock_guard<std::mutex> lk(m_mu);
+        if (m_state == State::Finished || m_state == State::PreCancelled) return m_stored;
+        if (m_state == State::Ready) {
+            m_state = State::PreCancelled;
+            m_stored = m_cancelResult;
+            return m_stored;
+        }
+        if (!m_cancelRequested) {
+            m_cancelRequested = true;
+            if (m_cancelBackend && !m_cancelThread.joinable()) {
+                try {
+                    m_cancelThread = std::thread(m_cancelBackend);
+                } catch (...) {
+                    // 线程创建失败：保持 cancelRequested，后端终态仍由 execute 返回。
+                }
+            }
+        }
+        return m_pendingCancelResult;
+    }
+};
+
+CLFComputerUseAttempt::CLFComputerUseAttempt(std::shared_ptr<Impl> impl) : m_impl(std::move(impl)) {}
+
+CLFComputerUseAttempt::~CLFComputerUseAttempt() {
+    if (!m_impl) return;
+    std::thread joinThread;
+    {
+        std::lock_guard<std::mutex> lk(m_impl->m_mu);
+        if (m_impl->m_cancelThread.joinable()) joinThread = std::move(m_impl->m_cancelThread);
+    }
+    if (joinThread.joinable()) joinThread.join();
+}
+
+bool CLFComputerUseAttempt::ready() const { return m_impl && m_impl->ready(); }
+bool CLFComputerUseAttempt::cancelRequested() const {
+    return m_impl && m_impl->cancelRequested();
+}
+CLFComputerUseToolResult CLFComputerUseAttempt::execute() {
+    if (!m_impl) {
+        CLFComputerUseToolResult result;
+        result.m_errorCode = "CUA_NOT_READY";
+        result.m_json = {{"cua", true}, {"status", "error"}, {"error_code", "CUA_NOT_READY"}};
+        return result;
+    }
+    return m_impl->execute();
+}
+CLFComputerUseToolResult CLFComputerUseAttempt::cancel() {
+    if (!m_impl) return {};
+    return m_impl->cancel();
+}
+
 CLFComputerUseManager::CLFComputerUseManager(std::shared_ptr<ICLFCuaBackend> backend,
                                              std::shared_ptr<CLF::CLFCua::ICLFCuaClock> clock)
     : m_backend(std::move(backend)), m_clock(std::move(clock)) {
@@ -887,6 +993,181 @@ void CLFComputerUseManager::onTurnEnded(CLFImageTurnEndReason reason) {
     const auto snapshot = publishLocked();
     lock.unlock();
     deliver(snapshot);
+}
+
+std::shared_ptr<CLFComputerUseAttempt> CLFComputerUseManager::prepareInputAttempt(
+    const std::string& action, const std::string& windowToken, const nlohmann::json& args,
+    std::uint64_t responseId) {
+    const auto notReady = [](CLFComputerUseToolResult result) {
+        auto impl = std::make_shared<CLFComputerUseAttempt::Impl>();
+        impl->m_state = CLFComputerUseAttempt::Impl::State::Finished;
+        impl->m_stored = std::move(result);
+        return std::shared_ptr<CLFComputerUseAttempt>(
+            new CLFComputerUseAttempt(std::move(impl)));
+    };
+    const auto fail = [](std::string code, std::string message) {
+        CLFComputerUseToolResult out;
+        out.m_ok = false;
+        out.m_errorCode = std::move(code);
+        out.m_message = std::move(message);
+        out.m_json = {{"cua", true}, {"status", "error"}, {"error_code", out.m_errorCode},
+                      {"error", out.m_message}};
+        return out;
+    };
+    std::lock_guard<std::mutex> confirmLock(m_confirmMu);
+    CLFComputerUseConfirmHandler confirm;
+    CLFComputerUseConfirmRequest request;
+    std::uint64_t generation = 0;
+    RawWindow raw;
+    PreparedInput prepared;
+    {
+        std::lock_guard<std::mutex> lock(m_mu);
+        if (m_state == CLFComputerUseState::Disabled)
+            return notReady(fail("CUA_DISABLED", "computer use is off"));
+        if (m_state != CLFComputerUseState::Ready)
+            return notReady(fail("CUA_NOT_READY", "computer use is not ready"));
+        if (!m_masterEnabled) return notReady(fail("CUA_DISABLED", "computer_use.enabled is false"));
+        if (!m_modelVisionCapable)
+            return notReady(fail("CUA_MODEL_UNSUPPORTED", "current model is not vision capable"));
+        if (!m_visionEnabled)
+            return notReady(fail("CUA_VISION_OFF", "image input is off; run /vision on first"));
+        const auto it = m_windows.find(windowToken);
+        if (it == m_windows.end())
+            return notReady(fail("CUA_WINDOW_INVALID", "unknown or expired window token"));
+        if (m_deniedTokens.count(windowToken) != 0)
+            return notReady(fail("CUA_ACCESS_DENIED",
+                                 "confirmation was already denied for this window token"));
+        if (responseId == 0 || m_observation.m_state != CLFComputerUseObservationState::Armed ||
+            m_observation.m_windowToken != windowToken || m_observation.m_boundResponseId != responseId)
+            return notReady(fail("CUA_STALE_OBSERVATION", "no Armed observation for this response/window"));
+        std::string errorCode;
+        std::string errorMessage;
+        if (!prepareInput(action, args, it->second.m_rawId, m_observation, prepared,
+                          errorCode, errorMessage)) {
+            return notReady(fail(std::move(errorCode), std::move(errorMessage)));
+        }
+        generation = m_generation;
+        raw = it->second;
+        request.m_windowToken = windowToken;
+        request.m_title = raw.m_title;
+        request.m_app = raw.m_app;
+        request.m_pid = raw.m_pid;
+        request.m_action = action;
+        confirm = m_confirm;
+    }
+
+    const CLFCuaConfirmDecision decision = confirm ? confirm(request) : CLFCuaConfirmDecision::Deny;
+    if (decision != CLFCuaConfirmDecision::Allow) {
+        CLFComputerUseUiSnapshot snapshot;
+        bool changed = false;
+        {
+            std::lock_guard<std::mutex> lock(m_mu);
+            if (m_state == CLFComputerUseState::Ready && m_generation == generation &&
+                m_windows.count(windowToken) != 0) {
+                m_deniedTokens.insert(windowToken);
+                m_deniedCount = m_deniedTokens.size();
+                if (m_observation.m_state == CLFComputerUseObservationState::Armed &&
+                    m_observation.m_windowToken == windowToken &&
+                    m_observation.m_boundResponseId == responseId) {
+                    m_observation = CLFComputerUseObservation{};
+                    m_observationState = CLFComputerUseObservationState::Closed;
+                }
+                snapshot = publishLocked();
+                changed = true;
+            }
+        }
+        if (changed) deliver(snapshot);
+        return notReady(fail("CUA_ACCESS_DENIED",
+                             decision == CLFCuaConfirmDecision::Timeout ? "confirmation timed out"
+                                                                       : "confirmation denied"));
+    }
+
+    CLFComputerUseUiSnapshot closedSnapshot;
+    {
+        std::lock_guard<std::mutex> lock(m_mu);
+        if (m_state == CLFComputerUseState::Disabled)
+            return notReady(fail("CUA_DISABLED", "computer use was turned off during confirmation"));
+        if (m_state != CLFComputerUseState::Ready)
+            return notReady(fail("CUA_NOT_READY", "computer use is not ready"));
+        if (m_generation != generation)
+            return notReady(fail("CUA_NOT_READY", "generation changed during confirmation"));
+        if (!m_masterEnabled) return notReady(fail("CUA_DISABLED", "computer_use.enabled is false"));
+        if (!m_modelVisionCapable)
+            return notReady(fail("CUA_MODEL_UNSUPPORTED", "current model is not vision capable"));
+        if (!m_visionEnabled)
+            return notReady(fail("CUA_VISION_OFF", "image input is off; run /vision on first"));
+        const auto it = m_windows.find(windowToken);
+        if (it == m_windows.end())
+            return notReady(fail("CUA_WINDOW_INVALID", "window listing changed during confirmation"));
+        if (m_deniedTokens.count(windowToken) != 0)
+            return notReady(fail("CUA_ACCESS_DENIED", "confirmation was denied for this window token"));
+        if (m_observation.m_state != CLFComputerUseObservationState::Armed ||
+            m_observation.m_windowToken != windowToken ||
+            m_observation.m_boundResponseId != responseId)
+            return notReady(fail("CUA_STALE_OBSERVATION", "observation changed during confirmation"));
+        // prepare 期通过确认即立即 Close 观察（本次确认只消费一次）；run 期只剩 backend dispatch。
+        m_observation = CLFComputerUseObservation{};
+        m_observationState = CLFComputerUseObservationState::Closed;
+        closedSnapshot = publishLocked();
+    }
+    deliver(closedSnapshot);
+
+    auto impl = std::make_shared<CLFComputerUseAttempt::Impl>();
+    impl->m_cancelResult.m_ok = false;
+    impl->m_cancelResult.m_errorCode = "CUA_CANCELLED";
+    impl->m_cancelResult.m_message = "cancelled before dispatch";
+    impl->m_cancelResult.m_json = {{"cua", true}, {"status", "cancelled"}, {"dispatched", false},
+                                   {"uncertain", false}, {"error_code", "CUA_CANCELLED"},
+                                   {"action", action}, {"window_id", windowToken}};
+    impl->m_pendingCancelResult.m_ok = false;
+    impl->m_pendingCancelResult.m_errorCode = "CUA_CANCELLED";
+    impl->m_pendingCancelResult.m_message = "cancellation requested while in flight";
+    impl->m_pendingCancelResult.m_json = {{"cua", true}, {"status", "uncertain"}, {"dispatched", nullptr},
+                                          {"uncertain", true}, {"error_code", "CUA_CANCELLED"},
+                                          {"action", action}, {"window_id", windowToken}};
+    impl->m_run = [this, prepared, action, windowToken, generation]() -> CLFComputerUseToolResult {
+        CLF::CLFCua::CLFCuaCallResult reply;
+        {
+            std::lock_guard<std::mutex> callLock(m_callMu);
+            try {
+                reply = m_backend ? m_backend->call(prepared.m_method, prepared.m_params)
+                                  : CLF::CLFCua::CLFCuaCallResult{};
+            } catch (...) {
+                reply = CLF::CLFCua::CLFCuaCallResult{};
+                reply.m_faulted = true;
+                reply.m_code = "CUA_HELPER_CRASHED";
+                reply.m_message = "backend input exception";
+            }
+        }
+        if (reply.m_faulted) {
+            const std::string code = reply.m_code.empty() ? "CUA_HELPER_CRASHED" : reply.m_code;
+            CLFComputerUseUiSnapshot snapshot;
+            bool changed = false;
+            {
+                std::lock_guard<std::mutex> lock(m_mu);
+                if (m_state == CLFComputerUseState::Ready && m_generation == generation) {
+                    m_state = CLFComputerUseState::Faulted;
+                    m_reasonCode = code;
+                    m_reasonMessage = reply.m_message;
+                    m_windows.clear();
+                    m_deniedTokens.clear();
+                    m_deniedCount = 0;
+                    m_observation = CLFComputerUseObservation{};
+                    m_observationState = CLFComputerUseObservationState::Closed;
+                    snapshot = publishLocked();
+                    changed = true;
+                }
+            }
+            if (changed) deliver(snapshot);
+        }
+        if (reply.m_ok) return mapInputSuccess(action, windowToken);
+        return mapInputFailure(action, windowToken, reply);
+    };
+    const auto backend = m_backend;
+    impl->m_cancelBackend = [backend]() {
+        if (backend) (void)backend->cancelActive();
+    };
+    return std::shared_ptr<CLFComputerUseAttempt>(new CLFComputerUseAttempt(impl));
 }
 
 CLFComputerUseToolResult CLFComputerUseManager::input(const std::string& action,

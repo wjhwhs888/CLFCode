@@ -30,6 +30,11 @@ CLF::CLFCua::CLFCuaCallResult localError(std::string code, std::string message) 
 CLFComputerUseClientBackend::CLFComputerUseClientBackend() = default;
 CLFComputerUseClientBackend::~CLFComputerUseClientBackend() = default;
 
+bool CLFComputerUseClientBackend::cancelActive() {
+    const auto result = m_client.cancelActive();
+    return result.m_ok && result.m_accepted;
+}
+
 CLFCuaBackendStartResult CLFComputerUseClientBackend::start() {
     CLFCuaBackendStartResult result;
     std::string error;

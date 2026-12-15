@@ -33,6 +33,7 @@ namespace CLF::CLFCore {
 
 class CLFStreamAccumulator;  // 事件化重构步骤 0：流式回调拆分引用（仅声明）
 class CLFComputerUseManager;  // C-high：非拥有工具执行门禁
+class CLFComputerUseAttempt;
 
 class CLFAgentLoop {
 public:
@@ -181,6 +182,8 @@ public:
     // C-high：由 main 装配后注入（非拥有）；Executor 对 ComputerUse 工具只走此 Manager gate。
     void setComputerUseManager(CLFComputerUseManager* manager) { m_computerUseManager = manager; }
     CLFComputerUseManager* getComputerUseManager() const { return m_computerUseManager; }
+    // F12：取消当前正在确认/执行后的 CUA 输入 Attempt（不打断普通模型请求回合）。
+    bool cancelActiveComputerUseAttempt();
 
     // 获取上下文（/context 命令用）
     const CLFContext& getContext() const { return m_context; }
@@ -333,6 +336,8 @@ private:
     bool                              m_lastRequestHadImages = false; // 最近请求的 manifest 是否含图片
     ICLFImageDeliveryObserver*         m_imageDeliveryObserver = nullptr;
     CLFComputerUseManager*              m_computerUseManager = nullptr;
+    std::mutex                          m_cuaAttemptMu;
+    std::shared_ptr<CLFComputerUseAttempt> m_activeCuaAttempt;
     std::uint64_t                     m_nextResponseId = 1;       // 进程内单调不复用
     std::uint64_t                     m_currentResponseId = 0;    // 当前已接受响应批
     // 一次性发送 sidecar：仅本进程内存，键(generation,captureSeq)；不持久化/不清理至退出。

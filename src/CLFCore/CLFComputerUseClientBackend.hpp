@@ -20,6 +20,7 @@ public:
     CLFCuaBackendShutdownResult shutdown() override;
     CLF::CLFCua::CLFCuaCallResult call(CLF::CLFCua::CLFCuaMethod method,
                                        const nlohmann::json& params) override;
+    bool cancelActive() override;
 
     // 测试/装配只读：底层 client 状态（不用于绕过 Manager 授权）。
     CLF::CLFCua::CLFCuaClient& client() { return m_client; }

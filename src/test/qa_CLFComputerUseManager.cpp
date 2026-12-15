@@ -51,6 +51,7 @@ struct FakeBackend final : ICLFCuaBackend {
     bool m_releaseShutdown = false;
     int m_startCalls = 0;
     int m_shutdownCalls = 0;
+    int m_cancelCalls = 0;
     std::deque<CLF::CLFCua::CLFCuaCallResult> m_callResults;
     int m_callCalls = 0;
     bool m_blockCall = false;
@@ -97,6 +98,16 @@ struct FakeBackend final : ICLFCuaBackend {
     void enqueueCall(CLF::CLFCua::CLFCuaCallResult result) {
         std::lock_guard<std::mutex> lk(m_mu);
         m_callResults.push_back(std::move(result));
+    }
+    bool cancelActive() override {
+        std::lock_guard<std::mutex> lk(m_mu);
+        ++m_cancelCalls;
+        m_cv.notify_all();
+        return true;
+    }
+    int cancelCalls() const {
+        std::lock_guard<std::mutex> lk(m_mu);
+        return m_cancelCalls;
     }
     void blockCall(bool block) {
         std::lock_guard<std::mutex> lk(m_mu);
@@ -1472,8 +1483,12 @@ suite qa_CLFComputerUseManager = [] {
         expect(!pcNo.isCuaTool);
         const auto noMgrJson = nlohmann::json::parse(noMgr.fallback.m_content);
         expect(noMgrJson.value("error_code", "") == "CUA_DISABLED");
+        std::shared_ptr<CLFComputerUseAttempt> observedAttempt;
         CLFToolExecutor executor(tools, policy, nullptr, stats, nullptr, nullptr, nullptr, nullptr,
-                                 nullptr, nullptr, nullptr, [&] { return true; }, raw);
+                                 nullptr, nullptr, nullptr, [&] { return true; }, raw,
+                                 [&](std::shared_ptr<CLFComputerUseAttempt> attempt) {
+                                     observedAttempt = std::move(attempt);
+                                 });
         CLFToolExecutor::PreparedCall pcDisabled;
         auto disabled = executor.prepare(listCall, pcDisabled);
         expect(disabled.kind == CLFToolExecutor::PrepareOutcome::Kind::Fallback);
@@ -1494,7 +1509,11 @@ suite qa_CLFComputerUseManager = [] {
         const auto listResult = m->listWindows();
         expect(listResult.m_ok);
         const std::string token = listResult.m_json["windows"][0]["window_id"].get<std::string>();
-        m->setConfirmHandler([](const CLFComputerUseConfirmRequest&) { return CLFCuaConfirmDecision::Allow; });
+        int confirms = 0;
+        m->setConfirmHandler([&](const CLFComputerUseConfirmRequest&) {
+            ++confirms;
+            return CLFCuaConfirmDecision::Allow;
+        });
         m.backend->enqueueCall(scriptedOk(screenshotResult("C:/private/executor-captured.png")));
         CLFToolCall shotCall{"c2", "computer_screenshot", nlohmann::json{{"window_id", token}}.dump()};
         CLFToolExecutor::PreparedCall pcShot;
@@ -1527,9 +1546,17 @@ suite qa_CLFComputerUseManager = [] {
         m.backend->enqueueCall(scriptedOk(nlohmann::json{{"status", "ok"}, {"processed", 2}}));
         CLFToolCall clickCall{"c3", "computer_click", nlohmann::json{{"window_id", token}, {"x", 12}, {"y", 14}}.dump()};
         CLFToolExecutor::PreparedCall pcClick;
+        const int confirmsBeforeClick = confirms;
+        const int callsBeforeClick = m.backend->callCalls();
         const auto clickPrepared = executor.prepare(clickCall, pcClick);
         expect(clickPrepared.kind == CLFToolExecutor::PrepareOutcome::Kind::Ready);
         expect(pcClick.isCuaTool && pcClick.keyParam == "click window=" + token);
+        // prepare 期已确认并立即 Close；尚未 dispatch backend；Attempt 已就绪可被取消。
+        expect(confirms == confirmsBeforeClick + 1);
+        expect(m.backend->callCalls() == callsBeforeClick);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+        expect(pcClick.m_cuaAttempt != nullptr && pcClick.m_cuaAttempt->ready());
+        expect(observedAttempt == pcClick.m_cuaAttempt);
         auto clickRun = executor.run(clickCall, pcClick);
         expect(!clickRun.exceptionCaught && clickRun.ok);
         expect(clickRun.resultText.find("dispatched_unverified") != std::string::npos);
@@ -1540,7 +1567,119 @@ suite qa_CLFComputerUseManager = [] {
         expect(m.backend->lastMethod() == CLF::CLFCua::CLFCuaMethod::Click);
         expect(m.backend->lastParams().value("x", -1) == 12 &&
                m.backend->lastParams().value("y", -1) == 14);
+        expect(m.backend->callCalls() == callsBeforeClick + 1);
+        expect(!pcClick.m_cuaAttempt->ready());
     };
+    "Attempt：prepare期确认并Close零dispatch；执行前cancel→cancelled零backend；denied Attempt幂等错误"_test = [] {
+        {
+            ManagerFixture m;
+            const ArmedFixture a = armWindow(m, 21);
+            int confirms = 0;
+            m->setConfirmHandler([&](const CLFComputerUseConfirmRequest&) {
+                ++confirms;
+                return CLFCuaConfirmDecision::Allow;
+            });
+            const int callsBefore = m.backend->callCalls();
+            auto attempt = m->prepareInputAttempt("click", a.token, nlohmann::json{{"x", 1}, {"y", 2}}, 21);
+            expect(attempt != nullptr);
+            if (attempt) {
+                expect(attempt->ready() && !attempt->cancelRequested());
+                expect(confirms == 1 && m.backend->callCalls() == callsBefore);
+                expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+                expect(m->snapshot().m_observationState == CLFComputerUseObservationState::Closed);
+                const auto cancelled = attempt->cancel();
+                expect(!cancelled.m_ok && cancelled.m_errorCode == "CUA_CANCELLED");
+                expect(cancelled.m_json.value("status", "") == "cancelled");
+                expect(cancelled.m_json.value("dispatched", true) == false);
+                expect(cancelled.m_json.value("uncertain", true) == false);
+                expect(cancelled.m_json.value("action", "") == "click");
+                expect(!attempt->ready() && attempt->cancelRequested());
+                const auto executeAfterCancel = attempt->execute();
+                expect(executeAfterCancel.m_errorCode == "CUA_CANCELLED");
+                expect(executeAfterCancel.m_json == cancelled.m_json);
+                expect(attempt->execute().m_json == cancelled.m_json); // 幂等，不 dispatch 第二次
+                expect(attempt->cancel().m_json == cancelled.m_json);
+                expect(m.backend->callCalls() == callsBefore);
+                expect(m.backend->cancelCalls() == 0);
+            }
+        }
+        {
+            ManagerFixture m;
+            const ArmedFixture a = armWindow(m, 22);
+            int confirms = 0;
+            m->setConfirmHandler([&](const CLFComputerUseConfirmRequest&) {
+                ++confirms;
+                return CLFCuaConfirmDecision::Deny;
+            });
+            const int callsBefore = m.backend->callCalls();
+            auto attempt = m->prepareInputAttempt("type_text", a.token, nlohmann::json{{"text", "ABCD"}}, 22);
+            expect(attempt != nullptr);
+            if (attempt) {
+                expect(!attempt->ready());
+                expect(confirms == 1 && m.backend->callCalls() == callsBefore);
+                expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+                expect(m->snapshot().m_deniedCount == 1u);
+                const auto first = attempt->execute();
+                expect(!first.m_ok && first.m_errorCode == "CUA_ACCESS_DENIED");
+                expect(attempt->execute().m_json == first.m_json);
+                expect(first.m_json.dump().find("ABCD") == std::string::npos);
+                expect(m.backend->callCalls() == callsBefore);
+            }
+            const auto again = m->prepareInputAttempt("press_key", a.token, nlohmann::json{{"key", "Delete"}}, 22);
+            expect(again != nullptr && !again->ready() && confirms == 1);
+            if (again) expect(again->execute().m_errorCode == "CUA_ACCESS_DENIED");
+            expect(m.backend->callCalls() == callsBefore);
+        }
+    };
+
+    "Attempt：run期在途cancel转发backend.cancelActive一次；helper真实partial CANCELLED终态保留；execute幂等"_test = [] {
+        ManagerFixture m;
+        const ArmedFixture a = armWindow(m, 23);
+        int confirms = 0;
+        m->setConfirmHandler([&](const CLFComputerUseConfirmRequest&) {
+            ++confirms;
+            return CLFCuaConfirmDecision::Allow;
+        });
+        auto reply = scriptedError("CUA_CANCELLED", "cancelled partial", false, true);
+        reply.m_dispatched = true;
+        reply.m_uncertain = true;
+        reply.m_sentUtf16Units = 2;
+        m.backend->resetCallState();
+        m.backend->blockCall(true);
+        m.backend->enqueueCall(reply);
+        const int callsBefore = m.backend->callCalls();
+        auto attempt = m->prepareInputAttempt("type_text", a.token, nlohmann::json{{"text", "ABCD"}}, 23);
+        expect(attempt != nullptr && attempt->ready());
+        expect(confirms == 1 && m.backend->callCalls() == callsBefore);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+        CLFComputerUseToolResult executed;
+        std::thread worker([&] { executed = attempt->execute(); });
+        expect(m.backend->waitCallEntered());
+        const auto pending = attempt->cancel();
+        expect(!pending.m_ok && pending.m_errorCode == "CUA_CANCELLED");
+        expect(pending.m_json.value("status", "") == "uncertain");
+        expect(pending.m_json.contains("dispatched") && pending.m_json["dispatched"].is_null());
+        expect(pending.m_json.value("uncertain", false) == true);
+        expect(attempt->cancelRequested());
+        expect(eventually([&] { return m.backend->cancelCalls() == 1; }));
+        expect(attempt->cancel().m_errorCode == "CUA_CANCELLED");
+        expect(m.backend->cancelCalls() == 1);
+        m.backend->releaseCall();
+        worker.join();
+        expect(!executed.m_ok && executed.m_errorCode == "CUA_CANCELLED");
+        expect(executed.m_json.value("status", "") == "partial");
+        expect(executed.m_json.value("dispatched", false) == true);
+        expect(executed.m_json.value("uncertain", false) == true);
+        expect(executed.m_json.value("sent_utf16_units", 0) == 2);
+        expect(executed.m_json.dump().find("ABCD") == std::string::npos);
+        expect(!attempt->ready());
+        expect(attempt->execute().m_json == executed.m_json);
+        expect(attempt->cancel().m_json == executed.m_json);
+        expect(m.backend->callCalls() == callsBefore + 1);
+        expect(m.backend->cancelCalls() == 1);
+        m.backend->blockCall(false);
+    };
+
     "接线：AgentLoop setImageInputEnabled/setModelName 自动同步Manager gate并关闭Captured/Armed；重开后可重拍"_test = [] {
         ManagerFixture m;
         expect(m->on().m_ok);

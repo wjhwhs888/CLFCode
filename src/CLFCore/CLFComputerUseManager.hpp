@@ -64,6 +64,8 @@ public:
     virtual CLFCuaBackendShutdownResult shutdown() = 0;
     virtual CLF::CLFCua::CLFCuaCallResult call(CLF::CLFCua::CLFCuaMethod method,
                                                const nlohmann::json& params) = 0;
+    // 对在途 helper 请求发送独立 cancel（新 id）；默认不支持=不打断，由后端返回真实终态。
+    virtual bool cancelActive() { return false; }
 };
 
 struct CLFComputerUseOperationResult {
@@ -113,6 +115,27 @@ struct CLFComputerUseUiSnapshot {
     std::uint64_t m_revision = 0;
 };
 
+// C-high Attempt：Manager 在 prepare 期完成一次授权/确认并立即 Close 观察；run 期只执行
+// 已授权的 canonical backend call。可在执行前取消（绝不 dispatch）；在途取消转发
+// ICLFCuaBackend::cancelActive，execute 仍返回 helper 的真实终态（可能 partial/uncertain）。
+class CLFComputerUseAttempt {
+public:
+    ~CLFComputerUseAttempt();
+    CLFComputerUseAttempt(const CLFComputerUseAttempt&) = delete;
+    CLFComputerUseAttempt& operator=(const CLFComputerUseAttempt&) = delete;
+
+    bool ready() const;       // true=已授权且尚未执行；false=不可执行（错误/已取消/已完成）
+    bool cancelRequested() const;
+    CLFComputerUseToolResult execute(); // 至多一次真实 dispatch；重复调用幂等返回已存结果
+    CLFComputerUseToolResult cancel();  // 执行前取消→cancelled 且零 dispatch；在途→转发 cancel
+
+private:
+    struct Impl;
+    explicit CLFComputerUseAttempt(std::shared_ptr<Impl> impl);
+    std::shared_ptr<Impl> m_impl;
+    friend class CLFComputerUseManager;
+};
+
 class CLFComputerUseManager : public ICLFImageDeliveryObserver {
 public:
     explicit CLFComputerUseManager(std::shared_ptr<ICLFCuaBackend> backend,
@@ -139,6 +162,13 @@ public:
     // 拒绝/超时记该 window token denied；后续同 token 直接 CUA_ACCESS_DENIED 不再弹确认。
     void setConfirmHandler(CLFComputerUseConfirmHandler handler);
     CLFComputerUseToolResult screenshot(const std::string& windowToken);
+    // 输入 Attempt：prepare 内完成严格参数校验→脱敏确认→允许后复验并立即 Close/发布；
+    // 拒绝/超时/静态错误返回 not-ready Attempt（其 execute 幂等返回同一错误，零 backend）。
+    // ready Attempt 的 execute 才调用 backend；cancel 见 CLFComputerUseAttempt。
+    std::shared_ptr<CLFComputerUseAttempt> prepareInputAttempt(const std::string& action,
+                                                               const std::string& windowToken,
+                                                               const nlohmann::json& args,
+                                                               std::uint64_t responseId);
     // 输入四类：click/scroll/type_text/press_key。严格参数校验→Armed/responseId/窗口静态验证→
     // 本次动作确认（脱敏）→允许后复验并立即 Close 观察（拒绝也 Close）→参数映射→backend.call→
     // 统一结果映射（dispatched_unverified/partial/cancelled/uncertain/error）。拒绝/超时记 token denied。
