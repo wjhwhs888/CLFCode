@@ -849,6 +849,8 @@ suite qa_CLFCuaWin32Process = [] {
             expect(proc.takeQueuedResponse(busy2));
             expect(!busy2.m_ok && busy2.m_error.m_code == "CUA_BUSY");
             expect(busy2.m_id == busy.m_id + 1u);
+            CLFCuaFrame none;
+            expect(!proc.takeQueuedResponse(none));   // 两条均已分派取完，不重复交付
             proc.setReadTimeoutMs(0);
             // 取消后的下一轮：worker已被join、旗标已清；同一helper/窗口可继续正常输入。
             expect(proc.request(CLFCuaMethod::TypeText, nlohmann::json{{"window_id", id}, {"text", "OK"}}, r, err));
