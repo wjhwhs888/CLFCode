@@ -99,6 +99,7 @@ bool CLFCuaWin32HelperProcess::readFrame(CLFCuaFrame& frame, std::string& error)
     frame = d.m_frame; return true;
 }
 bool CLFCuaWin32HelperProcess::request(CLFCuaMethod method, const nlohmann::json& params, CLFCuaFrame& response, std::string& error) {
+    if (m_faulted) { error = "faulted"; return false; }
     if (!m_process) { error = "not started"; return false; }
     const auto id = m_pending.allocateId();
     m_lastId = id;

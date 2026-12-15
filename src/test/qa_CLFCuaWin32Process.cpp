@@ -206,6 +206,11 @@ suite qa_CLFCuaWin32Process = [] {
             expect(watched != nullptr && WaitForSingleObject(watched, 3000) == WAIT_OBJECT_0);
             if (watched) CloseHandle(watched);
             expect(proc.generation() == 1u);
+            {
+                CLFCuaFrame rejected;
+                expect(!proc.request(CLFCuaMethod::ListWindows, nlohmann::json::object(), rejected, err));
+                expect(err == "faulted");
+            }
             // 不自动重启；显式重新 start 才是新 generation，重置进程层状态并能重新握手。
             expect(proc.start(helper, err));
             expect(proc.generation() == 2u && proc.running() && !proc.faulted());
@@ -252,6 +257,13 @@ suite qa_CLFCuaWin32Process = [] {
             expect(proc.shutdown(err));
         }
         PostThreadMessageW(tid.load(), WM_QUIT, 0, 0); pump.join(); UnregisterClassW(cls.c_str(), inst);
+    };
+    "start 不存在的 helper：明确失败、不递增 generation、不留下 running"_test = [] {
+        CLFCuaWin32HelperProcess proc; std::string err;
+        wchar_t temp[MAX_PATH]{}; GetTempPathW(MAX_PATH, temp);
+        expect(!proc.start(std::wstring(temp) + L"CLFCuaHelper-does-not-exist.exe", err));
+        expect(!proc.running() && proc.generation() == 0u && !proc.ready());
+        expect(err.find("CreateProcessW") == 0u);
     };
 };
 int main() {}
