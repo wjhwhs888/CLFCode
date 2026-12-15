@@ -599,6 +599,56 @@ CLFComputerUseToolResult CLFComputerUseManager::screenshot(const std::string& wi
     }
 }
 
+void CLFComputerUseManager::onImagesDelivered(const CLFImageDeliveryManifest& manifest,
+                                               std::uint64_t responseId) {
+    if (responseId == 0) return;
+    std::unique_lock<std::mutex> lock(m_mu);
+    if (m_state != CLFComputerUseState::Ready) return;
+    if (m_observation.m_state != CLFComputerUseObservationState::Captured) return;
+    const std::uint64_t generation = m_generation;
+    for (const auto& item : manifest.m_items) {
+        if (item.m_captureTag.m_generation != generation ||
+            item.m_captureTag.m_captureSeq != m_observation.m_captureSeq)
+            continue;
+        if (item.m_ref.m_source != "tool:computer_screenshot") continue;
+        if (item.m_ref.m_path != m_observation.m_pngPath) continue;
+        if (item.m_ref.m_mimeType != "image/png") continue;
+        if (item.m_ref.m_sizeBytes != m_observation.m_pngSizeBytes) continue;
+        m_observation.m_state = CLFComputerUseObservationState::Armed;
+        m_observation.m_boundResponseId = responseId;
+        m_observationState = CLFComputerUseObservationState::Armed;
+        const auto snapshot = publishLocked();
+        lock.unlock();
+        deliver(snapshot);
+        return;
+    }
+}
+
+void CLFComputerUseManager::onResponseFinished(std::uint64_t responseId) {
+    std::unique_lock<std::mutex> lock(m_mu);
+    if (m_observation.m_state != CLFComputerUseObservationState::Armed ||
+        m_observation.m_boundResponseId != responseId)
+        return;
+    m_observation = CLFComputerUseObservation{};
+    m_observationState = CLFComputerUseObservationState::Closed;
+    const auto snapshot = publishLocked();
+    lock.unlock();
+    deliver(snapshot);
+}
+
+void CLFComputerUseManager::onTurnEnded(CLFImageTurnEndReason reason) {
+    (void)reason;
+    std::unique_lock<std::mutex> lock(m_mu);
+    if (m_observation.m_state == CLFComputerUseObservationState::Closed &&
+        m_observationState == CLFComputerUseObservationState::Closed)
+        return;
+    m_observation = CLFComputerUseObservation{};
+    m_observationState = CLFComputerUseObservationState::Closed;
+    const auto snapshot = publishLocked();
+    lock.unlock();
+    deliver(snapshot);
+}
+
 CLFComputerUseState CLFComputerUseManager::state() const {
     std::lock_guard<std::mutex> lock(m_mu);
     return m_state;

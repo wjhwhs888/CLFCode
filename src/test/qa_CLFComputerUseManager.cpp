@@ -7,6 +7,7 @@
 #include "CLFCore/CLFComputerUseManager.hpp"
 
 #include <atomic>
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -190,6 +191,21 @@ nlohmann::json screenshotResult(const std::string& path, int width = 800, int he
                           {"width", width}, {"height", height},
                           {"client_width", 800}, {"client_height", 600},
                           {"dpi", 144}, {"scaled", scaled}};
+}
+
+CLFImageDeliveryManifest cuaManifest(std::uint64_t generation, std::uint64_t captureSeq,
+                                     const std::string& path) {
+    CLFImageDeliveryManifest manifest;
+    CLFImageDeliveryManifestItem item;
+    item.m_ref.m_path = path;
+    item.m_ref.m_mimeType = "image/png";
+    item.m_ref.m_sizeBytes = 1234;
+    item.m_ref.m_source = "tool:computer_screenshot";
+    item.m_ref.m_cuaCaptureTag = CLFCuaCaptureTag{generation, captureSeq};
+    item.m_toolCallId = "call-1";
+    item.m_captureTag = CLFCuaCaptureTag{generation, captureSeq};
+    manifest.m_items.push_back(std::move(item));
+    return manifest;
 }
 
 template <typename Pred>
@@ -795,6 +811,144 @@ suite qa_CLFComputerUseManager = [] {
             expect(m->observation().m_captureSeq == seqBeforeGate + 1u); // 门禁变化不重置 seq
             expect(confirms == confirmsBefore + 1);
         }
+    };
+
+    "MG-07/09：仅当前generation+seq+path+source匹配manifest才Armed；零/旧/伪造tag忽略；onResponseFinished只过期绑定Armed"_test = [] {
+        ManagerFixture m;
+        expect(m->on().m_ok);
+        expect(eventually([&] { return m->state() == CLFComputerUseState::Ready; }));
+        m.backend->enqueueCall(scriptedOk(oneWindowListResult()));
+        const std::string token = m->listWindows().m_json["windows"][0]["window_id"].get<std::string>();
+        m->setConfirmHandler([](const CLFComputerUseConfirmRequest&) { return CLFCuaConfirmDecision::Allow; });
+        m.backend->enqueueCall(scriptedOk(screenshotResult("C:/private/deliver.png")));
+        const auto shot = m->screenshot(token);
+        expect(shot.m_ok);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Captured);
+        const std::uint64_t generation = m->snapshot().m_generation;
+        const auto captured = m->observation();
+        expect(generation == 1u && captured.m_captureSeq == 1u);
+        const auto manifest = cuaManifest(generation, captured.m_captureSeq, captured.m_pngPath);
+        std::uint64_t rev = m->snapshot().m_revision;
+
+        auto zero = manifest;
+        zero.m_items[0].m_captureTag = CLFCuaCaptureTag{0, 0};
+        zero.m_items[0].m_ref.m_cuaCaptureTag = CLFCuaCaptureTag{0, 0};
+        m->onImagesDelivered(zero, 5);
+        auto oldGen = manifest;
+        oldGen.m_items[0].m_captureTag.m_generation = generation - 1;
+        m->onImagesDelivered(oldGen, 5);
+        auto oldSeq = manifest;
+        oldSeq.m_items[0].m_captureTag.m_captureSeq = captured.m_captureSeq - 1;
+        m->onImagesDelivered(oldSeq, 5);
+        auto wrongPath = manifest;
+        wrongPath.m_items[0].m_ref.m_path = "C:/private/other.png";
+        m->onImagesDelivered(wrongPath, 5);
+        auto wrongSource = manifest;
+        wrongSource.m_items[0].m_ref.m_source = "tool:read_file";
+        m->onImagesDelivered(wrongSource, 5);
+        auto wrongSize = manifest;
+        wrongSize.m_items[0].m_ref.m_sizeBytes = 999;
+        m->onImagesDelivered(wrongSize, 5);
+        m->onImagesDelivered(manifest, 0); // responseId 0 不武装
+        expect(m->observation().m_state == CLFComputerUseObservationState::Captured);
+        expect(m->observation().m_boundResponseId == 0u);
+        expect(m->snapshot().m_revision == rev);
+
+        // 同清单混入普通 read_file 零 tag 项：仅匹配 CUA 项武装。
+        auto mixed = manifest;
+        CLFImageDeliveryManifestItem other;
+        other.m_ref.m_path = "C:/private/read-file.png";
+        other.m_ref.m_mimeType = "image/png";
+        other.m_ref.m_sizeBytes = 321;
+        other.m_ref.m_source = "tool:read_file";
+        other.m_toolCallId = "call-other";
+        mixed.m_items.insert(mixed.m_items.begin(), std::move(other));
+        m->onImagesDelivered(mixed, 7);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Armed);
+        expect(m->observation().m_boundResponseId == 7u);
+        expect(m->snapshot().m_observationState == CLFComputerUseObservationState::Armed);
+        expect(m->snapshot().m_revision > rev);
+        // 已 Armed 后重复/错 responseId 的 manifest 不重新武装/不做第二次回调。
+        rev = m->snapshot().m_revision;
+        m->onImagesDelivered(manifest, 8);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Armed);
+        expect(m->observation().m_boundResponseId == 7u);
+        expect(m->snapshot().m_revision == rev);
+        m->onResponseFinished(6);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Armed);
+        expect(m->snapshot().m_revision == rev);
+        m->onResponseFinished(7);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+        expect(m->snapshot().m_observationState == CLFComputerUseObservationState::Closed);
+        rev = m->snapshot().m_revision;
+        m->onResponseFinished(7); // 幂等
+        expect(m->snapshot().m_revision == rev);
+
+        // 新采集 Captured 不被旧 responseId 的 onResponseFinished 关闭；任何回合退出关闭它。
+        m.backend->enqueueCall(scriptedOk(screenshotResult("C:/private/new-captured.png")));
+        const auto newCapture = m->screenshot(token);
+        expect(newCapture.m_ok);
+        const auto obsNew = m->observation();
+        expect(obsNew.m_state == CLFComputerUseObservationState::Captured && obsNew.m_captureSeq == 2u);
+        m->onResponseFinished(7);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Captured);
+        expect(m->observation().m_captureSeq == 2u);
+        m->onTurnEnded(CLFImageTurnEndReason::Normal);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+        expect(m->snapshot().m_observationState == CLFComputerUseObservationState::Closed);
+    };
+
+    "MG-09/13：onTurnEnded 六种退出原因均关闭 Captured/Armed；不改变 Ready/generation；onImageGateChanged 清 Armed"_test = [] {
+        ManagerFixture m;
+        expect(m->on().m_ok);
+        expect(eventually([&] { return m->state() == CLFComputerUseState::Ready; }));
+        m.backend->enqueueCall(scriptedOk(oneWindowListResult()));
+        const std::string token = m->listWindows().m_json["windows"][0]["window_id"].get<std::string>();
+        m->setConfirmHandler([](const CLFComputerUseConfirmRequest&) { return CLFCuaConfirmDecision::Allow; });
+        const std::array<CLFImageTurnEndReason, 6> reasons{
+            CLFImageTurnEndReason::Normal, CLFImageTurnEndReason::Error,
+            CLFImageTurnEndReason::Interrupted, CLFImageTurnEndReason::Exception,
+            CLFImageTurnEndReason::Concluded, CLFImageTurnEndReason::WrapUp};
+        const std::uint64_t generation = m->snapshot().m_generation;
+        std::uint64_t lastSeq = 0;
+        for (std::size_t i = 0; i < reasons.size(); ++i) {
+            const std::string path = "C:/private/turn-" + std::to_string(i) + ".png";
+            m.backend->enqueueCall(scriptedOk(screenshotResult(path)));
+            const auto shot = m->screenshot(token);
+            expect(shot.m_ok);
+            const auto obs = m->observation();
+            expect(obs.m_state == CLFComputerUseObservationState::Captured);
+            expect(obs.m_captureSeq == lastSeq + 1u);
+            lastSeq = obs.m_captureSeq;
+            if (i < 3u) {
+                m->onImagesDelivered(cuaManifest(generation, obs.m_captureSeq, obs.m_pngPath), 20u + i);
+                expect(m->observation().m_state == CLFComputerUseObservationState::Armed);
+                expect(m->observation().m_boundResponseId == 20u + i);
+            }
+            m->onTurnEnded(reasons[i]);
+            expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+            expect(m->snapshot().m_observationState == CLFComputerUseObservationState::Closed);
+            expect(m->state() == CLFComputerUseState::Ready);
+            expect(m->snapshot().m_generation == generation);
+        }
+        // onImageGateChanged 同样关闭 Armed 且不清 captureSeq。
+        m.backend->enqueueCall(scriptedOk(screenshotResult("C:/private/armed-gate.png")));
+        expect(m->screenshot(token).m_ok);
+        const auto obs = m->observation();
+        m->onImagesDelivered(cuaManifest(generation, obs.m_captureSeq, obs.m_pngPath), 33);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Armed);
+        m->onImageGateChanged();
+        expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+        expect(m->snapshot().m_observationState == CLFComputerUseObservationState::Closed);
+        m->setModelVisionCapable(false);
+        m->onImageGateChanged();
+        m.backend->enqueueCall(scriptedOk(screenshotResult("C:/private/after-gate.png")));
+        const auto after = m->screenshot(token);
+        expect(!after.m_ok && after.m_errorCode == "CUA_MODEL_UNSUPPORTED");
+        m->setModelVisionCapable(true);
+        m.backend->enqueueCall(scriptedOk(screenshotResult("C:/private/after-gate2.png")));
+        expect(m->screenshot(token).m_ok);
+        expect(m->observation().m_captureSeq == obs.m_captureSeq + 1u);
     };
 };
 

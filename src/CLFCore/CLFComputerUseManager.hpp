@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "CLFComputerUse/CLFCuaClient.hpp"
+#include "CLFTypes/CLFImageInput.hpp"
 
 namespace CLF::CLFCore {
 
@@ -112,7 +113,7 @@ struct CLFComputerUseUiSnapshot {
     std::uint64_t m_revision = 0;
 };
 
-class CLFComputerUseManager {
+class CLFComputerUseManager : public ICLFImageDeliveryObserver {
 public:
     explicit CLFComputerUseManager(std::shared_ptr<ICLFCuaBackend> backend,
                                    std::shared_ptr<CLF::CLFCua::ICLFCuaClock> clock = {});
@@ -142,6 +143,13 @@ public:
     CLFComputerUseObservation observation() const;
     // /vision off/on 或模型能力变化：关闭仍存活的 Captured/Armed；不清 captureSeq。
     void onImageGateChanged();
+    // 多模态 v2.4 §4.11：只有当前 generation+captureSeq/path/source 匹配 Captured 的清单项才
+    // Captured→Armed 并绑定 responseId；零/旧/伪造 tag 忽略；responseId==0 不武装。
+    void onImagesDelivered(const CLFImageDeliveryManifest& manifest, std::uint64_t responseId) override;
+    // 仅过期仍 Armed 且绑定该 responseId 的观察；本批新采集 Captured 保留；重复/旧 id 幂等。
+    void onResponseFinished(std::uint64_t responseId) override;
+    // 任意回合退出原因：关闭 Captured/Armed 并清绑定批号（不清 captureSeq，不改 Ready）。
+    void onTurnEnded(CLFImageTurnEndReason reason) override;
 
     CLFComputerUseState state() const;
     CLFComputerUseUiSnapshot snapshot() const;
