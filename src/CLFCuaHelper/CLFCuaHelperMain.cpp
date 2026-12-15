@@ -7,8 +7,11 @@
 #include <fcntl.h>
 #include <cstring>
 #include <cstdio>
+#include <atomic>
 #include <filesystem>
+#include <mutex>
 #include <optional>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -24,6 +27,8 @@ using namespace CLF::CLFCua;
 
 namespace {
 constexpr const char* kHelperVersion = "cua-helper-0.1-c-low";
+std::mutex g_outMutex;
+std::atomic_bool g_cancelFlag{false};
 
 std::string utf8(const std::wstring& text) {
     if (text.empty()) return {};
@@ -37,6 +42,7 @@ std::string utf8(const std::wstring& text) {
 }
 
 bool writeAll(const std::vector<std::uint8_t>& bytes) {
+    std::lock_guard<std::mutex> lock(g_outMutex);
     return std::fwrite(bytes.data(), 1, bytes.size(), stdout) == bytes.size() && std::fflush(stdout) == 0;
 }
 
@@ -51,9 +57,10 @@ bool sendError(std::uint64_t id, const char* code, const std::string& message = 
     return encodeResponseError(id, e, out, err) && writeAll(out);
 }
 bool sendInputFailure(std::uint64_t id, const CLFCuaSendOutcome& outcome, bool utf16Units = false) {
-    CLFCuaError e{outcome.m_timedOut ? "CUA_TIMEOUT" : "CUA_INPUT_FAILED", {}, false, false, std::nullopt};
+    CLFCuaError e{outcome.m_cancelled ? "CUA_CANCELLED" :
+                  (outcome.m_timedOut ? "CUA_TIMEOUT" : "CUA_INPUT_FAILED"), {}, false, false, std::nullopt};
     // SendMessageTimeout 超时：目标可能随后仍处理已排队的消息；即使尚无成功事件也不宣称未送达。
-    e.m_uncertain = outcome.m_timedOut;
+    e.m_uncertain = outcome.m_timedOut || outcome.m_cancelled;
     if (outcome.m_processed > 0) {
         e.m_dispatched = true;
         e.m_uncertain = true;   // 已处理部分事件后失败：不可宣称全成，也不可自动重试
@@ -85,7 +92,8 @@ std::string safeStatus(CLFCuaCaptureStatus s) {
 }
 
 // 返回 false 表示 stdout 写失败或 shutdown 应退出；outExit 表示正常 exit 标志。
-bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown) {
+bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown,
+              const std::atomic_bool* cancel = nullptr) {
     const auto& p = f.m_params;
     const auto id = f.m_id;
     switch (f.m_method) {
@@ -132,7 +140,7 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown)
         if (!leaf) return sendError(id, "CUA_INVALID_PARAMS", "point outside root client");
         const auto plan = planClick(b, count, leaf->m_x, leaf->m_y);
         if (!plan.ok()) return sendError(id, "CUA_INPUT_UNSUPPORTED", "click params");
-        const auto out = sendInputMessagesBounded(reinterpret_cast<HWND>(leaf->m_hwnd), plan.m_messages);
+        const auto out = sendInputMessagesBounded(reinterpret_cast<HWND>(leaf->m_hwnd), plan.m_messages, kEventTimeoutMs, cancel);
         if (!out.m_ok) {
             // 已发出部分事件后才失败：在单事件上限内尽量重发计划中的最终 up 释放。
             if (out.m_processed > 0 && !plan.m_messages.empty()) {
@@ -158,7 +166,7 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown)
         if (!leaf) return sendError(id, "CUA_INVALID_PARAMS", "point outside root client");
         const auto plan = planScroll(p["delta_x"].get<int>(), p["delta_y"].get<int>(), screenX, screenY);
         if (!plan.ok()) return sendError(id, "CUA_INPUT_UNSUPPORTED", "scroll params");
-        const auto out = sendInputMessagesBounded(reinterpret_cast<HWND>(leaf->m_hwnd), plan.m_messages);
+        const auto out = sendInputMessagesBounded(reinterpret_cast<HWND>(leaf->m_hwnd), plan.m_messages, kEventTimeoutMs, cancel);
         if (!out.m_ok) return sendInputFailure(id, out);
         return sendOk(id, nlohmann::json{{"status", "ok"}, {"processed", out.m_processed}});
     }
@@ -168,7 +176,7 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown)
             return sendError(id, "CUA_INVALID_PARAMS", "text");
         const auto plan = planTypeText(p["text"].get<std::string>());
         if (!plan.ok()) return sendError(id, "CUA_INPUT_UNSUPPORTED", "text must be BMP printable");
-        const auto out = sendInputMessagesBounded(*hwnd, plan.m_messages);
+        const auto out = sendInputMessagesBounded(*hwnd, plan.m_messages, kEventTimeoutMs, cancel);
         if (!out.m_ok) return sendInputFailure(id, out, true);
         return sendOk(id, nlohmann::json{{"status", "ok"}, {"sent_utf16_units", out.m_processed}});
     }
@@ -178,7 +186,7 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown)
             return sendError(id, "CUA_INVALID_PARAMS", "key");
         const auto plan = planPressKey(p["key"].get<std::string>());
         if (!plan.ok()) return sendError(id, "CUA_INPUT_UNSUPPORTED", "single whitelisted key only");
-        const auto out = sendInputMessagesBounded(*hwnd, plan.m_messages);
+        const auto out = sendInputMessagesBounded(*hwnd, plan.m_messages, kEventTimeoutMs, cancel);
         if (!out.m_ok) {
             // down 已成功而 up 失败/超时：在单事件上限内再尝试一次最终 KeyUp 释放。
             if (out.m_processed > 0 && !plan.m_messages.empty() &&
@@ -229,6 +237,16 @@ int main() {
         CLFCuaTempStorage::cleanupOrphans(root, GetCurrentProcessId(), removedOrphans);
     }
     bool shutdown = false;
+    std::thread worker;
+    std::atomic_bool workerDone{true};
+    std::uint64_t activeTarget = 0;
+    auto joinFinished = [&]() {
+        if (worker.joinable() && workerDone.load()) {
+            worker.join();
+            activeTarget = 0;
+            g_cancelFlag.store(false);
+        }
+    };
     while (!shutdown) {
         std::uint32_t header = 0;
         if (std::fread(&header, 1, 4, stdin) != 4) break;
@@ -238,8 +256,47 @@ int main() {
         if (std::fread(frame.data() + 4, 1, header, stdin) != header) break;
         const auto decoded = decodeFrame(std::string_view(frame.data(), frame.size()));
         if (decoded.m_status != CLFDecodeStatus::Ok || decoded.m_frame.m_isResponse) break;
-        if (!dispatch(decoded.m_frame, tempDir.wstring(), shutdown)) break;
+        const auto& frameIn = decoded.m_frame;
+        if (frameIn.m_method == CLFCuaMethod::Cancel) {
+            const auto target = frameIn.m_params.value("target_id", std::uint64_t{0});
+            if (activeTarget != 0 && target == activeTarget && !workerDone.load()) {
+                g_cancelFlag.store(true, std::memory_order_release);
+                if (!sendOk(frameIn.m_id, nlohmann::json{{"accepted", true}, {"reason", "cancel_requested"}})) break;
+            } else {
+                joinFinished();
+                if (!sendOk(frameIn.m_id, nlohmann::json{{"accepted", false}, {"reason", "already_settled"}})) break;
+            }
+            continue;
+        }
+        if (activeTarget != 0 && !workerDone.load()) {
+            for (int i = 0; i < 20 && !workerDone.load(); ++i) Sleep(1);
+        }
+        joinFinished();
+        const bool asyncInput = frameIn.m_method == CLFCuaMethod::Click ||
+            frameIn.m_method == CLFCuaMethod::Scroll || frameIn.m_method == CLFCuaMethod::TypeText ||
+            frameIn.m_method == CLFCuaMethod::PressKey;
+        if (activeTarget != 0) {
+            if (!sendError(frameIn.m_id, "CUA_BUSY")) break;
+            continue;
+        }
+        if (asyncInput) {
+            g_cancelFlag.store(false);
+            activeTarget = frameIn.m_id;
+            workerDone.store(false);
+            const CLFCuaFrame frameCopy = frameIn;
+            const std::wstring dirCopy = tempDir.wstring();
+            worker = std::thread([frameCopy, dirCopy, &workerDone]() mutable {
+                bool stop = false;
+                dispatch(frameCopy, dirCopy, stop, &g_cancelFlag);
+                workerDone.store(true);
+            });
+            continue;
+        }
+        if (!dispatch(frameIn, tempDir.wstring(), shutdown)) break;
     }
+    g_cancelFlag.store(true);
+    if (worker.joinable()) worker.join();
+    joinFinished();
     if (!tempDir.empty()) CLFCuaTempStorage::cleanupDirectory(tempDir.wstring());
     return 0;
 }
