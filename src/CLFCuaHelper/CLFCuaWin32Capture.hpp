@@ -18,7 +18,7 @@
 namespace CLF::CLFCua {
 
 enum class CLFCuaCaptureStatus {
-    Ok, InvalidWindow, ZeroClient, Minimized, PrintFailed, EncodeFailed, TooLarge
+    Ok, InvalidWindow, ZeroClient, Minimized, Cloaked, PrintFailed, EncodeFailed, TooLarge
 };
 
 struct CLFCuaCapture {

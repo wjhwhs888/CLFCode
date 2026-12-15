@@ -4,6 +4,7 @@
 
 #ifdef _WIN32
 #include <gdiplus.h>
+#include <dwmapi.h>
 #include <objidl.h>
 #include <algorithm>
 #include <string>
@@ -47,6 +48,12 @@ CLFCuaCapture fail(CLFCuaCaptureStatus status, DWORD lastError = 0) {
     return c;
 }
 
+bool isCloaked(HWND hwnd) {
+    DWORD cloaked = 0;
+    const HRESULT hr = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
+    return hr == S_OK && cloaked != 0;   // 查询失败不凭猜测拒绝；后续 API 结果仍兜底
+}
+
 bool encodePng(Gdiplus::Bitmap& bitmap, const CLSID& clsid, std::vector<std::uint8_t>& out) {
     IStream* stream = nullptr;
     if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)) || stream == nullptr) return false;
@@ -88,6 +95,7 @@ bool encodeScaled(Gdiplus::Bitmap& source, int width, int height, const CLSID& c
 CLFCuaCapture captureClientPng(HWND hwnd) {
     if (hwnd == nullptr || !IsWindow(hwnd)) return fail(CLFCuaCaptureStatus::InvalidWindow);
     if (IsIconic(hwnd)) return fail(CLFCuaCaptureStatus::Minimized);
+    if (isCloaked(hwnd)) return fail(CLFCuaCaptureStatus::Cloaked);
     RECT rc{};
     if (!GetClientRect(hwnd, &rc)) return fail(CLFCuaCaptureStatus::ZeroClient, GetLastError());
     const int width = rc.right - rc.left;
@@ -159,6 +167,7 @@ CLFCuaCapture captureClientPng(HWND hwnd) {
 CLFCuaCapture captureClientPngBounded(HWND hwnd) {
     if (hwnd == nullptr || !IsWindow(hwnd)) return fail(CLFCuaCaptureStatus::InvalidWindow);
     if (IsIconic(hwnd)) return fail(CLFCuaCaptureStatus::Minimized);
+    if (isCloaked(hwnd)) return fail(CLFCuaCaptureStatus::Cloaked);
     RECT rc{};
     if (!GetClientRect(hwnd, &rc)) return fail(CLFCuaCaptureStatus::ZeroClient, GetLastError());
     const int width = rc.right - rc.left;
