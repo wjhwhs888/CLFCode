@@ -62,5 +62,26 @@ std::optional<std::uintptr_t> parseWindowId(std::wstring_view text) {
     return value;
 }
 
+std::optional<CLFCuaLeafHit> hitTestDescendant(HWND root, int clientX, int clientY) {
+    if (root == nullptr || !IsWindow(root)) return std::nullopt;
+    RECT rc{};
+    if (!GetClientRect(root, &rc) || clientX < 0 || clientY < 0 ||
+        clientX >= rc.right - rc.left || clientY >= rc.bottom - rc.top) return std::nullopt;
+    POINT screen{clientX, clientY};
+    if (!ClientToScreen(root, &screen)) return std::nullopt;
+    HWND current = root;
+    for (int depth = 0; depth < 64; ++depth) {
+        POINT local = screen;
+        if (!ScreenToClient(current, &local)) return std::nullopt;
+        HWND child = ChildWindowFromPointEx(current, local,
+            CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT);
+        if (child == nullptr || child == current) break;
+        current = child;
+    }
+    POINT leaf = screen;
+    if (!ScreenToClient(current, &leaf)) return std::nullopt;
+    return CLFCuaLeafHit{reinterpret_cast<std::uintptr_t>(current), leaf.x, leaf.y};
+}
+
 } // namespace CLF::CLFCua
 #endif
