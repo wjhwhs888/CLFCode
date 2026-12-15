@@ -116,7 +116,7 @@ private:
     static constexpr const char* const kNoRequires[] = {nullptr};
     // 元数据与 CLFBuiltinTools 注册同文案同值（2.2b 切换后模型看到的工具定义零变化）
     static constexpr CLFToolMetaPOD kReadFileMeta{
-        "read_file", "读取文件内容（限工作区内，单文件上限 50MB，支持按行范围读取）",
+        "read_file", "读取文件内容（限工作区内，单文件上限 50MB，支持按行范围读取）；支持 PNG/JPEG/GIF/WebP 图片，图片会作为视觉内容提供给模型",
         R"({
         "type": "object",
         "properties": {

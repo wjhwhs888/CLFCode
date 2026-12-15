@@ -162,6 +162,10 @@ struct CLFAgentEvent {
     int         m_diffRemoved{0};
     int         m_diffHunks{0};
     bool        m_diffTruncated{false};
+
+    // —— 多模态（v2.4）：ToolFinished 工具结果附图引用（末尾追加）——
+    // 仅引用元数据，不携带 base64；transient captureTag 不在此事件做持久化。
+    std::vector<CLF::CLFCore::CLFImageRef> m_images;
 };
 
 } // namespace CLF::CLFTypes

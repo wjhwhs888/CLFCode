@@ -56,7 +56,11 @@ public:
                     std::atomic<int>* thinkingSec = nullptr,
                     // 事件化重构步骤 2：非空时发射 ToolStarted/ToolFinished
                     // （双轨——直调保留；nullptr = 不发射，既有调用点零改动）
-                    CLF::CLFTypes::CLFEventBus* eventBus = nullptr);
+                    CLF::CLFTypes::CLFEventBus* eventBus = nullptr,
+                    // 多模态 v2.4 §4.3：图片输入能力门禁（会话开关 && 模型视觉）。
+                    // 默认空 = 恒不允许（fail-closed，旧调用点零破坏）。并发段调用，
+                    // 传入者须保证线程安全（AgentLoop 读 atomic + 只读配置）。
+                    std::function<bool()> imageInputAllowed = {});
     ~CLFToolExecutor();   // cpp 定义（unique_ptr<BatchProgressGuard> 需完整类型）
     CLFToolExecutor(CLFToolExecutor&&) = default;   // 引用成员可移（= 引用拷贝）；
                                                     // 拷贝构造保持删除（不可拷贝）
@@ -183,6 +187,7 @@ private:
     std::atomic<int>* m_thinkingSec = nullptr;
     CLF::CLFPluginApi::ICLFFileService* m_fileService = nullptr;
     CLF::CLFTypes::CLFEventBus* m_eventBus = nullptr;   // 步骤 2 双轨发射
+    std::function<bool()> m_imageInputAllowed;          // 多模态图片输入门禁（默认空=不允许）
 
     // ---- 批次状态（beginBatch 重置；单线程批次假设——§3.4 提交游标/
     // 串行闸门内执行，天然串行安全）----

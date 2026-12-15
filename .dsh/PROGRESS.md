@@ -6,17 +6,17 @@
 ## 当前阶段
 
 - 主题：多模态图片输入（先行）、CUA 电脑自动操作（产品功能）、subagent（后置）、UI 界面信息显示优化（长期）。
-- 阶段：**M 批次进行中**。G0 已完成；**M1 已完成（2026-12-15）**，下一步 **M2**（read_file 图片分支 + executor 注入/抽取/软降落）。实现分支 `feat/multimodal`，尚未合并/推送。
-- 状态：多模态设计 **已批准 v2.4**（M1 已落地：`CLFImageRef`/`CLFCuaCaptureTag`/`CLFMessage.m_images`/`CLFToolResult.m_images`、`m_imageInput`/`m_visionModels`/`m_imageHistoryRounds` 配置、`CLFImageInput` 与 qa）；CUA 设计与测试 **已批准 v1.1**；subagent 测试 **已批准 v1.2**；UI 分析/设计/测试均已批准。CUA/subagent/UI 功能测试仍未执行；CUA 测试报告仍空白模板，不得写 PASS。分析 D5 收窄：首批 `computer_press_key` 仅白名单单键，不接受 modifiers/组合键。
+- 阶段：**M 批次进行中**。G0 → **M1 已完成 → M2 已完成（2026-12-15）**；下一步 **M3**（协议序列化/历史与 encoded 预算/manifest/一次性等）。实现分支 `feat/multimodal`，尚未合并/推送。
+- 状态：多模态设计 **已批准 v2.4**。M1：类型/配置/`CLFImageInput`；**M2**：`read_file` 图片分支（F-img1~3）、executor 注入/抽取/能力门禁/软降落（A1-A4/A6，含事件 `m_images` 与 `CLFContext.addToolResult` 可选 images）、AgentLoop `isVisionCapableModel`/atomic `m_imageInputEnabled`（A7-A8）、插件描述更新；协议序列化/落库/`/vision` 命令仍待 M3-M4。CUA/subagent/UI 功能测试仍未执行；CUA 测试报告仍空白模板，不得写 PASS。分析 D5 收窄：首批 `computer_press_key` 仅白名单单键，不接受 modifiers/组合键。
 - 更新：2026-12-15。
-- M1 实测（2026-12-15，Debug）：`cmake --build build --config Debug -j6` exit0；`ctest --test-dir build -C Debug --output-on-failure -j6` **47/47 passed**，Total Test time 12.17s（新增 `qa_CLFImageInput`，`qa_CLFConfigLoader` 扩展至 29 字段）；`.\bin\Debug\CLFCode.exe --version` 输出 `v0.10.1` exit0。G0 基线曾为 46/46、11.86s，二者都是真实执行记录。
-- 工作区：实现分支 `feat/multimodal`（从 master `4c8d221`）。M1 源码/测试改动 + 本进度更新见该分支提交；按用户「开工」推进，尚未推送该分支。活跃计划在 `.dsh/plans/`，`.claude/plans/` 与 archive 未改。
+- M2 实测（2026-12-15，Debug）：`cmake --build build --config Debug -j6` exit0；`ctest --test-dir build -C Debug --output-on-failure -j6` **47/47 passed**，Total Test time 11.73s（`qa_CLFFileOps` F-img1~3、`qa_CLFToolExecutor` A1/A2/A3/A4/A6、`qa_CLFAgentLoop` A7/A8、`qa_CLFContext` 图片存储；`qa_CLFPluginFileOps` 描述断言）。M1 记录 47/47、12.17s。`--version` v0.10.1 exit0。
+- 工作区：实现分支 `feat/multimodal`（从 master `4c8d221`）。M1 提交 `88d326b`；M2 源码/测试改动 + 本进度更新见该分支下一次提交；按用户「开工」推进，尚未推送该分支。活跃计划在 `.dsh/plans/`，`.claude/plans/` 与 archive 未改。
 
 ## 新会话接手清单（先做）
 
 1. 读本文件、`.dsh/plans/README.md`，再 `git status --short` / `git log -1 --oneline`。批准已落库，不需重新请示批准；若工作区有别人改动先核对，不 `reset/clean`。
-2. **下一步 M2**（M 批次关键路径；设计 v2.4 §4.2-§4.3 + §6.1 F-img1~3/A1-A8）。在 `feat/multimodal` 继续；每步保持可编译可回退，完成即更新本文件并实测构建/全量 ctest/`--version`。
-3. 当前只有 M1 底座（类型/配置/`CLFImageInput`）及测试；read_file 图片分支、executor 注入/抽取、协议/落库/vision、CUA `computer_*` 尚无实现。全量 47/47 含旧功能回归，不代表 M2+ 已通过；CUA 报告仍空白。
+2. **下一步 M3**（M 批次关键路径；设计 v2.4 §4.4-§4.5 + §6.1 P1-P10/W1/S2-S5/S7/S9）。在 `feat/multimodal` 继续；每步保持可编译可回退，完成即更新本文件并实测构建/全量 ctest/`--version`。
+3. 当前 M1+M2 已完成并通过 47/47：类型/配置/`CLFImageInput`、read_file 图片分支、executor 抽取/门禁/软降落/事件/上下文存储、AgentLoop 视觉能力/atomic 开关。**尚未**实现协议序列化/images 落库恢复/`/vision` 命令/文档/实机验证（M3-M4）及 CUA `computer_*`；全量 47/47 不代表 M3+ 或 CUA 已通过。
 4. 按“实施排期”选**最早未完成且门禁满足**的批次。C-low 可与 M 并行但仅限新目录/新 target、不碰共享文件；C-high 等同步点 S1；B 仍缺计划，S1 前必须补。
 5. 长期 UI 专题：分析/设计 v1.2/测试 v1.0 **均已批准**；仍不插队主序，实现放阶段边界，不得因 UI 自行改变当前主序或提前与 CUA/S 并行改 TUI/共享事件。
 
@@ -29,7 +29,7 @@
 | 顺序 | 批次 | 前置门禁/同步点 | 并行属性 | 当前 |
 |---|---|---|---|---|
 | G0 | 批准与基线冻结 | 用户授权复核；修订并批准草案；更新状态；基线构建/测试 | — | **已完成 2026-12-15**（构建 exit0；ctest 46/46；--version v0.10.1） |
-| M | 多模态底座 + v2.4 §4.11 产品 CUA 截图合同 | 多模态 v2.4 已批准；M1 已完成 | 关键路径，优先串行；只与 C-low 可并行 | **M1 已完成；下一步 M2，未开始** |
+| M | 多模态底座 + v2.4 §4.11 产品 CUA 截图合同 | 多模态 v2.4 已批准；M1、M2 已完成 | 关键路径，优先串行；只与 C-low 可并行 | **M2 已完成；下一步 M3，未开始** |
 | C-low | CUA 独立底层：探针/协议/helper/client | CUA 设计+测试 v1.1 已批准；只动新目录，**不碰共享文件** | 可与 M 并行（第二个执行者/独立 worktree） | 未开始；可并行备选 |
 | C-high | CUA Manager/gate/工具/TUI + 真实截图接入 + 验收 | **同步点 S1**：M 完成且 C-low 通过；共享文件权交给 CUA | 与 M 只通过 C-low 并行；C-high 阶段不再让 M/S 改共享 | 未开始 |
 | S0 | subagent 回合终态与结构化结果（不依赖异步底座） | 建议 C-high 完成后；subagent 测试 v1.2 已批准；G0 | 与 C-high 都会改 AgentLoop/TUI，**禁止并行** | 未开始 |
@@ -120,6 +120,7 @@
 6. 长期 UI 专题：2026-12-15 新增《分析-UI界面信息显示优化》，按用户指定补 DSHTerm 样例调研后经用户同意吸收并批准；设计经 v1.0→v1.1→v1.2 两轮独立审查修订后批准（前后端分离、进程内 view contract、后端工具/活动观测补充、配置/回退、V0-V4 分期）。测试 v1.0 经批准前复核补充（outcome/确认前警告/verbose限额/净化/Activity身份/精确diff预算等）后于 2026-12-15 批准，90 项全部未执行；未改主序、未实现。
 7. **G0（2026-12-15）**：用户授权复核后批准全部待批草案并同步分析 D5 收窄；基线 Debug 构建 exit0、全量 ctest 46/46、`--version` v0.10.1；文档提交并仅推 Gitee `origin master`。
 8. **M1（2026-12-15，feat/multimodal）**：`CLFTypes.hpp` 追加 `CLFCuaCaptureTag`/`CLFImageRef`（四持久字段+transient tag）、`CLFMessage.m_images`、`CLFToolResult.m_images`、`CLFAgentConfig` 三字段；新增 `CLFImageInput.hpp/.cpp`（probe 魔数/大小、data URL base64、textOnly/最近 rounds 历史裁剪、encoded 预算最旧降级、kMaxRawImageBytes 与 encoded 常量分开）；`CLFConfigLoader` 表新增 `agent.image_input/vision_models/image_history_rounds`。新增 `qa_CLFImageInput`（I1-I8，8 test/105 asserts 通过）并扩展 `qa_CLFConfigLoader`（29 字段 + L6 缺省 + L7 类型不符）。全量 47/47 通过。未改 read_file/executor/协议/事件/落库（留给 M2-M4）。
+9. **M2（2026-12-15，feat/multimodal）**：`CLFFileOpsHandlers.cpp` read_file 新增魔数图片分支（PNG/JPEG/GIF/WebP，raw>10MiB 软提示不报错；只回 path/mime/size images，不读图/base64；文本路径原样），插件 read_file 描述更新；`CLFToolExecutor` 构造末尾可注入 `imageInputAllowed`（空=fail-closed），run 内从结果 JSON 抽取并剥离 images（仅实际工具名 read_file 可附图；宿主强制 source=`tool:read_file`，忽略生产者自报；其它工具 images 一律剥离不附图），门禁不过清空 images 并在 content 追加 `[图片已跳过: …/vision on…]`（仍 success 文本软降落），放行写 `CLFToolResult.m_images` 且 ToolFinished 事件 `m_images` 同步；`CLFAgentLoop` 新增 `isVisionCapableModel()`（vision_models 精确忽略大小写 + 名称含 flash 兜底）、atomic `m_imageInputEnabled` 及 set/is，executeToolCalls 注入 `[this]{atomic && isVisionCapableModel}` 并把 result.m_images 传给 `CLFContext::addToolResult`（新增末尾默认空 images 参数）。`CLFAgentEvent` 末尾追加 m_images（枚举不动）。实测全量 47/47、11.73s、`--version` v0.10.1。协议/历史裁剪接入/落库/`/vision` 命令留 M3-M4。
 
 ## 同步说明
 

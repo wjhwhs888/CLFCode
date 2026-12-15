@@ -6,10 +6,12 @@
 #include "CLFCapabilities/FileOps/CLFFileOpsHandlers.hpp"
 
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <string>
 
 #include "CLFCapabilities/FileOps/CLFFileOps.hpp"
+#include "CLFTypes/CLFImageInput.hpp"
 #include "CLFTypes/CLFTextUtil.hpp"
 
 namespace CLF::CLFCapabilities {
@@ -18,6 +20,18 @@ namespace {
 
 // 单文件读取上限，防超大文件撑爆内存（与 search 的 1MB 上限相互独立）
 constexpr std::uintmax_t kMaxReadFileSize = 50ull * 1024 * 1024;
+
+std::string formatImageSize(std::uintmax_t bytes) {
+    if (bytes < 1024) return std::to_string(bytes) + " B";
+    char buf[48];
+    if (bytes < 1024ull * 1024 * 1024) {
+        std::snprintf(buf, sizeof(buf), "%.1f KB", static_cast<double>(bytes) / 1024.0);
+    } else {
+        std::snprintf(buf, sizeof(buf), "%.1f MB",
+                      static_cast<double>(bytes) / (1024.0 * 1024.0));
+    }
+    return buf;
+}
 
 } // namespace
 
@@ -56,6 +70,27 @@ std::string readFileToolHandler(const std::string& args, bool allowAbsolute,
             return;
         }
 
+        // ③ 多模态图片（v2.4 §4.2）：按魔数而非扩展名识别；只返回路径引用，
+        // 不在能力层/DLL 读图或编码。source 由宿主按实际工具身份赋值。
+        CLF::CLFCore::CLFImageRef imageRef;
+        std::string probeError;
+        if (CLF::CLFCore::CLFImageInput::probe(path, imageRef, probeError)) {
+            if (imageRef.m_sizeBytes > CLF::CLFCore::CLFImageInput::kMaxRawImageBytes) {
+                result["success"] = true;
+                result["content"] = "[图片过大，未加载: " + path + "]";
+                return;
+            }
+            result["success"] = true;
+            result["content"] = "[图片: " + path + " (" + imageRef.m_mimeType + ", " +
+                                formatImageSize(imageRef.m_sizeBytes) + ")]";
+            result["images"] = nlohmann::json::array({
+                {{"path", imageRef.m_path},
+                 {"mime", imageRef.m_mimeType},
+                 {"size", imageRef.m_sizeBytes}},
+            });
+            return;
+        }
+
         auto fileResult = CLF::CLFTools::readFile(path);
         result["success"] = fileResult.m_success;
         if (!fileResult.m_success) {
@@ -63,7 +98,7 @@ std::string readFileToolHandler(const std::string& args, bool allowAbsolute,
             return;
         }
 
-        // ③ 行范围切片（CLFTextUtil 归位版，语义与原 detail::sliceLines 一致）
+        // ④ 行范围切片（CLFTextUtil 归位版，语义与原 detail::sliceLines 一致）
         result["content"] = CLF::CLFCore::CLFTextUtil::sliceLines(fileResult.m_content, offset, limit);
     });
 }

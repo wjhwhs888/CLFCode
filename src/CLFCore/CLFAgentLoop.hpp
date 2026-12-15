@@ -165,6 +165,15 @@ public:
     // 获取当前配置（/config 命令用）
     const CLFAgentConfig& getConfig() const { return m_config; }
 
+    // 多模态 v2.4 §4.8：模型视觉能力与会话图片开关（/vision 命令与执行器门禁共用）
+    bool isVisionCapableModel() const;
+    bool isImageInputEnabled() const {
+        return m_imageInputEnabled.load(std::memory_order_acquire);
+    }
+    void setImageInputEnabled(bool on) {
+        m_imageInputEnabled.store(on, std::memory_order_release);
+    }
+
     // 获取上下文（/context 命令用）
     const CLFContext& getContext() const { return m_context; }
 
@@ -306,6 +315,7 @@ private:
     void accumulateUsage(const CLFAssistantResponse& usageSrc);
 
     CLFAgentConfig                    m_config;
+    std::atomic<bool>                 m_imageInputEnabled{false};  // 会话 /vision 开关（默认=config.m_imageInput）
     CLFTimerLabels                    m_labels;
     CLFContext                        m_context;
     CLFContextWindow                  m_window;    // C2b: 窗口截断策略（发 API 前 apply）

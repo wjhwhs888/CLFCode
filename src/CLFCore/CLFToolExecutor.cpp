@@ -52,6 +52,74 @@ std::string extractKeyParam(const std::string& argsJson) {
     return argsJson;
 }
 
+// 多模态 v2.4 §4.3/§4.11：从工具结果 JSON 抽取 images 并剥离该字段。
+// 只有实际工具身份 read_file 可产生普通读图附件；宿主强制 source，不信任
+// 生产者 JSON 自报值。其它工具（含未来 CUA 的专用路径尚未接线时）的 images
+// 一律剥离且不读取路径、不附图。返回 false = 非对象/无 images 字段，内容原样。
+bool extractAndStripImages(const std::string& toolName, std::string& content,
+                           std::vector<CLFImageRef>& outImages) {
+    outImages.clear();
+    nlohmann::json j;
+    try {
+        j = nlohmann::json::parse(content);
+    } catch (...) {
+        return false;
+    }
+    if (!j.is_object()) return false;
+    auto imagesIt = j.find("images");
+    if (imagesIt == j.end()) return false;
+
+    if (toolName == "read_file" && imagesIt->is_array()) {
+        for (const auto& item : *imagesIt) {
+            if (!item.is_object()) continue;
+            CLFImageRef ref;
+            auto pathIt = item.find("path");
+            auto mimeIt = item.find("mime");
+            if (pathIt == item.end() || !pathIt->is_string()) continue;
+            if (mimeIt == item.end() || !mimeIt->is_string()) continue;
+            ref.m_path = pathIt->get<std::string>();
+            ref.m_mimeType = mimeIt->get<std::string>();
+            auto sizeIt = item.find("size");
+            if (sizeIt != item.end()) {
+                if (sizeIt->is_number_unsigned()) {
+                    ref.m_sizeBytes = sizeIt->get<std::uintmax_t>();
+                } else if (sizeIt->is_number_integer() && sizeIt->get<long long>() >= 0) {
+                    ref.m_sizeBytes = static_cast<std::uintmax_t>(sizeIt->get<long long>());
+                }
+            }
+            if (ref.m_path.empty() || ref.m_mimeType.empty()) continue;
+            ref.m_source = "tool:read_file";   // 宿主按实际工具身份强制赋值
+            outImages.push_back(std::move(ref));
+        }
+    }
+    j.erase("images");
+    content = j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    return true;
+}
+
+// 软降落提示写入工具结果 JSON 的 content 文本（模型可见）；非 JSON 兜底追加。
+void appendImageGateNotice(std::string& content, const std::string& notice) {
+    try {
+        auto j = nlohmann::json::parse(content);
+        if (j.is_object()) {
+            auto it = j.find("content");
+            if (it != j.end() && it->is_string()) {
+                std::string text = it->get<std::string>();
+                if (!text.empty()) text += "\n";
+                text += notice;
+                *it = std::move(text);
+            } else {
+                j["content"] = notice;
+            }
+            content = j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+            return;
+        }
+    } catch (...) {
+    }
+    if (!content.empty()) content += "\n";
+    content += notice;
+}
+
 // formatToolResult/ToolResultDisplay 已上提 CLFTextUtil（分册 4 渲染切轨——
 // 适配器与 core 同函数重算 ✓/✗ 行，单点维护防口径漂移）
 
@@ -332,7 +400,8 @@ CLFToolExecutor::CLFToolExecutor(std::vector<CLFTool>& tools,
                                  std::atomic<bool>* interruptFlag,
                                  const CLFTimerLabels* labels,
                                  std::atomic<int>* thinkingSec,
-                                 CLF::CLFTypes::CLFEventBus* eventBus)
+                                 CLF::CLFTypes::CLFEventBus* eventBus,
+                                 std::function<bool()> imageInputAllowed)
     : m_tools(tools)
     , m_securityPolicy(policy)
     , m_confirmCallback(std::move(confirmCallback))
@@ -343,7 +412,8 @@ CLFToolExecutor::CLFToolExecutor(std::vector<CLFTool>& tools,
     , m_labels(labels)
     , m_thinkingSec(thinkingSec)
     , m_fileService(fileService)
-    , m_eventBus(eventBus) {
+    , m_eventBus(eventBus)
+    , m_imageInputAllowed(std::move(imageInputAllowed)) {
 }
 
 // ============================================================================
@@ -646,6 +716,23 @@ CLFToolExecutor::RunOutcome CLFToolExecutor::run(
         // A5-concludesTurn：仅 handler 成功路径复制静态声明（失败分支
         // 保持 false——工具失败不应提前结束回合，设计 §四 T2）
         out.result.m_concludesTurn = tool.m_concludesTurn;
+
+        // 多模态 v2.4 §4.3：handler 返回后、formatToolResult 前抽取并剥离
+        // images；门禁回调默认空=不允许（fail-closed）。仅在通过门禁时附图，
+        // 否则纯文本软降落（工具仍 success=true）。
+        std::vector<CLFImageRef> images;
+        if (extractAndStripImages(call.m_name, out.result.m_content, images) &&
+            !images.empty()) {
+            const bool allowed = m_imageInputAllowed && m_imageInputAllowed();
+            if (!allowed) {
+                images.clear();
+                appendImageGateNotice(
+                    out.result.m_content,
+                    "[图片已跳过: 图片输入未开启或当前模型不支持（/vision on 可开启）]");
+            } else {
+                out.result.m_images = std::move(images);
+            }
+        }
     } catch (const std::exception& e) {
         out.exceptionCaught = true;
         out.result.m_content = std::string("Tool execution error: ") + e.what();
@@ -801,6 +888,7 @@ void CLFToolExecutor::emitToolFinished(const CLFToolResult& r, bool ok,
     ev.m_displayResult = displayResult;
     ev.m_displayError = displayError;
     ev.m_warningText = warningText;
+    ev.m_images = r.m_images;   // 多模态 v2.4：ToolFinished 与落库/UI 共用引用
     m_eventBus->publish(ev);
 }
 

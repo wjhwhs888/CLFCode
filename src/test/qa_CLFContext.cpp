@@ -10,6 +10,8 @@
 
 using namespace boost::ut;
 using CLF::CLFCore::CLFContext;
+using CLF::CLFCore::CLFCuaCaptureTag;
+using CLF::CLFCore::CLFImageRef;
 using CLF::CLFCore::CLFMessage;
 using CLF::CLFCore::CLFToolCall;
 
@@ -68,6 +70,30 @@ const boost::ut::suite<"CLFContext"> tests = [] {
         auto messages = ctx.getMessages();
         expect(messages.size() == 1u);
         expect(messages[0].m_role == "user");
+    };
+
+    "addToolResult images 可选参数：默认空零破坏，传入时随消息保存"_test = [] {
+        CLFContext ctx;
+        ctx.addToolResult("call_1", "write_file", "ok");
+        CLFImageRef ref;
+        ref.m_path = "pic.png";
+        ref.m_mimeType = "image/png";
+        ref.m_sizeBytes = 42;
+        ref.m_source = "tool:read_file";
+        CLFCuaCaptureTag captureTag;
+        captureTag.m_generation = 7;
+        captureTag.m_captureSeq = 11;
+        ref.m_cuaCaptureTag = captureTag;
+        ctx.addToolResult("call_2", "read_file", "tool text", {ref});
+        const auto messages = ctx.getMessages();
+        expect(messages.size() == 2u);
+        expect(messages[0].m_images.empty());
+        expect(messages[1].m_images.size() == 1u);
+        expect(messages[1].m_images[0].m_path == std::string("pic.png"));
+        expect(messages[1].m_images[0].m_source == std::string("tool:read_file"));
+        expect(messages[1].m_images[0].m_cuaCaptureTag.m_generation == 7u);
+        expect(messages[1].m_images[0].m_cuaCaptureTag.m_captureSeq == 11u);
+        expect(messages[1].m_content == std::string("tool text"));
     };
 };
 

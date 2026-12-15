@@ -1454,6 +1454,62 @@ const boost::ut::suite<"CLFAgentLoop"> tests = [] {
         expect(!hasParseError);
         expect(out.kinds.back() == CLF::CLFTypes::ICLFOutput::StatusKind::Warn);
     };
+
+    // ========== v2.4 §4.8 / M2：视觉能力判定与会话图片开关 ==========
+
+    "A7 视觉能力：vision_models 精确匹配（大小写不敏感）+ flash 兜底"_test = [] {
+        CLF::CLFCore::CLFAgentConfig cfg;
+        cfg.m_apiKey = "test-key";
+        cfg.m_modelName = "deepseek-v4-flash";
+        auto flash = std::make_shared<CLF::CLFCore::CLFAgentLoop>(cfg);
+        expect(flash->isVisionCapableModel());
+
+        cfg.m_modelName = "DeepSeek-V4-Pro";
+        auto pro = std::make_shared<CLF::CLFCore::CLFAgentLoop>(cfg);
+        expect(!pro->isVisionCapableModel());
+
+        cfg.m_visionModels = {"deepseek-v4-pro"};
+        auto listed = std::make_shared<CLF::CLFCore::CLFAgentLoop>(cfg);
+        expect(listed->isVisionCapableModel());
+        cfg.m_visionModels = {"DEEPSEEK-V4-PRO"};
+        auto ci = std::make_shared<CLF::CLFCore::CLFAgentLoop>(cfg);
+        expect(ci->isVisionCapableModel());
+
+        cfg.m_modelName = "plain-text-model";
+        cfg.m_visionModels.clear();
+        auto plain = std::make_shared<CLF::CLFCore::CLFAgentLoop>(cfg);
+        expect(!plain->isVisionCapableModel());
+    };
+
+    "A8 会话图片开关：初始=config.image_input，set/is 使用 atomic（无数据竞争）"_test = [] {
+        CLF::CLFCore::CLFAgentConfig cfg;
+        cfg.m_apiKey = "test-key";
+        cfg.m_imageInput = true;
+        auto on = std::make_shared<CLF::CLFCore::CLFAgentLoop>(cfg);
+        expect(on->isImageInputEnabled());
+        on->setImageInputEnabled(false);
+        expect(!on->isImageInputEnabled());
+        on->setImageInputEnabled(true);
+        expect(on->isImageInputEnabled());
+
+        cfg.m_imageInput = false;
+        auto off = std::make_shared<CLF::CLFCore::CLFAgentLoop>(cfg);
+        expect(!off->isImageInputEnabled());
+
+        // 并发读写 atomic 开关（压力用例；结果只要求不崩溃/读到 bool 值）
+        std::atomic<bool> stop{false};
+        std::thread reader([&] {
+            while (!stop.load(std::memory_order_relaxed)) {
+                const bool v = off->isImageInputEnabled();
+                (void)v;
+            }
+        });
+        for (int i = 0; i < 2000; ++i) off->setImageInputEnabled((i & 1) == 0);
+        stop.store(true, std::memory_order_relaxed);
+        reader.join();
+        off->setImageInputEnabled(false);
+        expect(!off->isImageInputEnabled());
+    };
 };
 
 // Boost.UT：测试在静态初始化时注册，cfg 析构时自动运行并输出报告

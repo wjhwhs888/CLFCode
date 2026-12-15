@@ -29,7 +29,8 @@ public:
     // 添加 tool 角色结果消息
     void addToolResult(const std::string& toolCallId,
                        const std::string& name,
-                       const std::string& content);
+                       const std::string& content,
+                       std::vector<CLFImageRef> images = {});
 
     // 完整添加一条消息（会话恢复用，保留全部字段）
     void appendMessage(const CLFMessage& msg);

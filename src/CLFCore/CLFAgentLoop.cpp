@@ -37,6 +37,13 @@ namespace {
 constexpr const char* kTurnCapWrapUpPrompt =
     "已达本轮工具调用上限。请总结已完成的工作与剩余工作，不要调用工具。";
 
+std::string asciiLower(std::string value) {
+    for (char& c : value) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return value;
+}
+
 // （分册 2 块 1：kTurnCapNotice 迁适配器——core 不再拼提示文案）
 
 } // anonymous namespace
@@ -46,6 +53,7 @@ CLFAgentLoop::CLFAgentLoop(const CLFAgentConfig& config,
                            const CLFTimerLabels& labels,
                            CLF::CLFPluginApi::ICLFFileService* fileService)
     : m_config(config)
+    , m_imageInputEnabled(config.m_imageInput)
     , m_labels(labels)
     , m_context()
     , m_window(config.m_maxContextWindow)
@@ -67,6 +75,15 @@ CLFAgentLoop::CLFAgentLoop(const CLFAgentConfig& config,
 
 CLFAgentLoop::~CLFAgentLoop() {
     if (m_output) m_output->onInterrupt(nullptr);  // 清空回调, 防止悬空指针
+}
+
+bool CLFAgentLoop::isVisionCapableModel() const {
+    const std::string model = asciiLower(m_config.m_modelName);
+    for (const auto& configured : m_config.m_visionModels) {
+        if (asciiLower(configured) == model) return true;
+    }
+    // 用户拍板的兜底：模型名含 flash（大小写不敏感）视为视觉能力模型。
+    return model.find("flash") != std::string::npos;
 }
 
 void CLFAgentLoop::setOutput(CLF::CLFTypes::ICLFOutput* output) {
@@ -330,7 +347,12 @@ CLFAgentLoop::ToolExecutionOutcome CLFAgentLoop::executeToolCalls(
                              m_confirmCallback, m_lastToolStats,
                              m_fileService, m_output, m_output,
                              &m_interrupted, &m_labels, &thinking.sec(),
-                             m_eventBus);   // 步骤 2：ToolStarted/ToolFinished 双轨
+                             m_eventBus,   // 步骤 2：ToolStarted/ToolFinished 双轨
+                             // 多模态 v2.4 §4.3：并发段可调用——atomic 读 + 只读配置
+                             [this]() {
+                                 return m_imageInputEnabled.load(std::memory_order_acquire) &&
+                                        isVisionCapableModel();
+                             });
     ToolExecutionOutcome outcome;
     CLFToolScheduler scheduler(executor, m_config.m_maxParallelToolCalls);
     auto r = scheduler.schedule(toolCalls);
@@ -338,7 +360,7 @@ CLFAgentLoop::ToolExecutionOutcome CLFAgentLoop::executeToolCalls(
         // C2b：tool result 内容截断在入库前（容器不再含内容策略）
         m_context.addToolResult(
             result.m_toolCallId, result.m_name,
-            CLFTextUtil::truncateToolResult(result.m_content));
+            CLFTextUtil::truncateToolResult(result.m_content), result.m_images);
         if (result.m_concludesTurn) outcome.m_concluded = true;
     }
     // 失败静默上报（§3.6"以首个失败上报"）：最小落地 = 日志记录——行为

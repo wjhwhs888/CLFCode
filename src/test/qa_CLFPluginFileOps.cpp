@@ -236,6 +236,10 @@ const boost::ut::suite<"CLFPluginFileOps"> tests = [] {
                     expect(std::string(meta->name) == expectNames[i]);
                     expect(meta->risk == expectRisks[i]);
                     expect(meta->flags == expectFlags[i]);
+                    if (i == 0) {   // v2.4 §4.2：read_file 描述告知支持图片
+                        expect(std::string(meta->description).find("PNG/JPEG/GIF/WebP") !=
+                               std::string::npos);
+                    }
                 }
             }
             expect(provider->toolMeta(4) == nullptr);

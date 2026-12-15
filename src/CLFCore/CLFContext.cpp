@@ -25,7 +25,8 @@ void CLFContext::addAssistantToolCalls(const std::vector<CLFToolCall>& toolCalls
 
 void CLFContext::addToolResult(const std::string& toolCallId,
                                const std::string& name,
-                               const std::string& content) {
+                               const std::string& content,
+                               std::vector<CLFImageRef> images) {
     // C2b：内容截断移出（CLFTextUtil::truncateToolResult，调用方截断后入库）；
     // 容器仅保证存储不变量（sanitize 合法 UTF-8）
     CLFMessage msg;
@@ -33,6 +34,7 @@ void CLFContext::addToolResult(const std::string& toolCallId,
     msg.m_content    = CLFEncoding::sanitizeUtf8(content);
     msg.m_toolCallId = toolCallId;
     msg.m_name       = name;
+    msg.m_images     = std::move(images);
     m_messages.push_back(std::move(msg));
 }
 
