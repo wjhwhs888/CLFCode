@@ -71,6 +71,21 @@ suite qa_CLFCuaWin32Windows = [] {
                 expect(inChild->m_hwnd == reinterpret_cast<std::uintptr_t>(edit));
                 expect(inChild->m_x == 25 && inChild->m_y == 7);
             }
+            // 多层嵌套：parent→container(180,100)→EDIT(5,6)，root点(193,115)应到叶(8,9)。
+            HWND container = CreateWindowExW(0, cls.c_str(), L"", WS_CHILD | WS_VISIBLE,
+                                             180, 100, 150, 100, parent, nullptr, inst, nullptr);
+            HWND grand = container ? CreateWindowExW(0, L"EDIT", L"grand", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                                                     5, 6, 80, 24, container, nullptr, inst, nullptr) : nullptr;
+            expect(container != nullptr && grand != nullptr);
+            if (grand) {
+                UpdateWindow(parent);
+                const auto deep = hitTestDescendant(parent, 193, 115);
+                expect(deep.has_value());
+                if (deep) {
+                    expect(deep->m_hwnd == reinterpret_cast<std::uintptr_t>(grand));
+                    expect(deep->m_x == 8 && deep->m_y == 9);
+                }
+            }
             const auto onRoot = hitTestDescendant(parent, 2, 2);
             expect(onRoot.has_value() && onRoot->m_hwnd == reinterpret_cast<std::uintptr_t>(parent));
             expect(onRoot && onRoot->m_x == 2 && onRoot->m_y == 2);
