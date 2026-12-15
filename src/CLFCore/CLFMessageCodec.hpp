@@ -90,7 +90,12 @@ public:
                                          const std::string& name,
                                          bool ok,
                                          const std::string& summary,
-                                         uint64_t seq);
+                                         uint64_t seq,
+                                         const std::vector<CLFImageRef>& images = {});
+
+    // 多模态 v2.4 §4.6：图片引用四持久字段往返。绝不序列化/恢复 transient tag。
+    static nlohmann::json imagesToJson(const std::vector<CLFImageRef>& images);
+    static std::vector<CLFImageRef> imagesFromJson(const nlohmann::json& arr);
 
     static bool parseTurnLine(const nlohmann::json& obj,
                               std::vector<CLFMessage>& outMessages,

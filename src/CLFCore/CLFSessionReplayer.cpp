@@ -155,6 +155,7 @@ size_t CLFSessionReplayer::replay(const std::string& jsonlPath,
                         ev.m_name = m.m_name;
                         ev.m_ok = true;   // 兜底显示不误标失败（信息在 summary 文本）
                         ev.m_summary = m.m_content;
+                        ev.m_images = m.m_images;   // 老文件无 event_log 时按 turn 行兜底
                         publish(std::move(ev));
                     }
                 }
@@ -168,6 +169,8 @@ size_t CLFSessionReplayer::replay(const std::string& jsonlPath,
             ev.m_name = l.value("name", "");
             ev.m_ok = l.value("ok", true);
             ev.m_summary = l.value("summary", "");
+            ev.m_images = CLFMessageCodec::imagesFromJson(
+                l.value("images", nlohmann::json::array()));
             publish(std::move(ev));
         } else if (type == JsonlType::kSummary) {
             CLFSessionSummary summary;

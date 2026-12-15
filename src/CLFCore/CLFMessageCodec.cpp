@@ -32,6 +32,7 @@ nlohmann::json messagesToJson(const std::vector<CLFMessage>& messages) {
         }
         if (!msg.m_toolCallId.empty()) m["tool_call_id"] = msg.m_toolCallId;
         if (!msg.m_name.empty())       m["name"] = msg.m_name;
+        if (!msg.m_images.empty())     m["images"] = CLFMessageCodec::imagesToJson(msg.m_images);
         msgs.push_back(std::move(m));
     }
     return msgs;
@@ -61,6 +62,9 @@ std::vector<CLFMessage> messagesFromJson(const nlohmann::json& arr) {
                 call.m_arguments = tc.value("arguments", "");
                 msg.m_toolCalls.push_back(std::move(call));
             }
+        }
+        if (m.contains("images") && m["images"].is_array()) {
+            msg.m_images = CLFMessageCodec::imagesFromJson(m["images"]);
         }
         result.push_back(std::move(msg));
     }
@@ -162,6 +166,51 @@ std::string dumpLine(const nlohmann::json& line) {
 }
 
 } // anonymous namespace
+
+nlohmann::json CLFMessageCodec::imagesToJson(const std::vector<CLFImageRef>& images) {
+    nlohmann::json arr = nlohmann::json::array();
+    for (const auto& ref : images) {
+        nlohmann::json obj;
+        // 只写四持久字段；m_cuaCaptureTag 是宿主 transient，永不落库。
+        obj["path"] = ref.m_path;
+        obj["mime"] = ref.m_mimeType;
+        obj["size"] = ref.m_sizeBytes;
+        obj["source"] = ref.m_source;
+        arr.push_back(std::move(obj));
+    }
+    return arr;
+}
+
+std::vector<CLFImageRef> CLFMessageCodec::imagesFromJson(const nlohmann::json& arr) {
+    std::vector<CLFImageRef> out;
+    if (!arr.is_array()) return out;
+    for (const auto& obj : arr) {
+        if (!obj.is_object()) continue;
+        if (!obj.contains("path") || !obj["path"].is_string()) continue;
+        if (!obj.contains("mime") || !obj["mime"].is_string()) continue;
+        CLFImageRef ref;
+        ref.m_path = obj["path"].get<std::string>();
+        ref.m_mimeType = obj["mime"].get<std::string>();
+        if (ref.m_path.empty() || ref.m_mimeType.empty()) continue;
+        if (obj.contains("size")) {
+            if (obj["size"].is_number_unsigned()) {
+                ref.m_sizeBytes = obj["size"].get<std::uintmax_t>();
+            } else if (obj["size"].is_number_integer() && obj["size"].get<long long>() >= 0) {
+                ref.m_sizeBytes = static_cast<std::uintmax_t>(obj["size"].get<long long>());
+            }
+        }
+        // 来源闭集：旧/缺省归一为 tool:read_file；未知来源丢弃；tag 恒零。
+        std::string source = "tool:read_file";
+        if (obj.contains("source") && obj["source"].is_string()) {
+            const std::string persisted = obj["source"].get<std::string>();
+            if (!persisted.empty()) source = persisted;
+        }
+        if (source != "tool:read_file" && source != "tool:computer_screenshot") continue;
+        ref.m_source = source;
+        out.push_back(std::move(ref));
+    }
+    return out;
+}
 
 std::string CLFMessageCodec::serialize(const std::vector<CLFMessage>& messages,
                                         const std::string& savedAt,
@@ -294,7 +343,8 @@ std::string CLFMessageCodec::serializeEventLog(const std::string& turnId,
                                                const std::string& name,
                                                bool ok,
                                                const std::string& summary,
-                                               uint64_t seq) {
+                                               uint64_t seq,
+                                               const std::vector<CLFImageRef>& images) {
     nlohmann::json line;
     line["type"]    = JsonlType::kEventLog;
     line["ts"]      = ts;
@@ -304,6 +354,7 @@ std::string CLFMessageCodec::serializeEventLog(const std::string& turnId,
     line["ok"]      = ok;
     line["summary"] = summary;
     line["seq"]     = seq;
+    if (!images.empty()) line["images"] = imagesToJson(images);
     return dumpLine(line);
 }
 

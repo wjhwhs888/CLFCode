@@ -167,6 +167,7 @@ void CLFSessionWriter::writeTurnLine(const CLF::CLFTypes::CLFAgentEvent& ev,
         tmsg.m_name = tool.m_name;
         // 截断口径与差集路径统一（truncateToolResult 头尾 8000×2，W-6）
         tmsg.m_content = CLFTextUtil::truncateToolResult(tool.m_summary);
+        tmsg.m_images = tool.m_images;   // 多模态 v2.4 §4.6：引用随 tool 消息落库（四持久字段）
         messages.push_back(std::move(tmsg));
     }
 
@@ -182,7 +183,7 @@ void CLFSessionWriter::writeTurnLine(const CLF::CLFTypes::CLFAgentEvent& ev,
             const std::string el = CLFMessageCodec::serializeEventLog(
                 ev.m_turnId, ts, tool.m_callId, tool.m_name,
                 tool.m_ok, CLFTextUtil::truncateToolResult(tool.m_summary),
-                tool.m_seq);
+                tool.m_seq, tool.m_images);
             if (!CLFSessionManager::appendEventLog(path, el)) {
                 CLFLogger::instance().warn("[SessionWriter] event_log append failed: " + path);
             }

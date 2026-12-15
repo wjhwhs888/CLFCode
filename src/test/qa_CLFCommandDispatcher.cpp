@@ -68,7 +68,7 @@ public:
 };
 
 // 组装 fixture。成员声明序 = 构造序，逆序析构——dispatcher 持 agent 引用
-// 且先于 agent 析构，生命周期安全（dispatcher 构造时批量注册 13 内置命令）
+// 且先于 agent 析构，生命周期安全（dispatcher 构造时批量注册 14 内置命令）
 struct CmdSetup {
     std::shared_ptr<MockHttpClient> mock;
     std::unique_ptr<CLFAgentLoop> agent;
@@ -91,7 +91,7 @@ struct CmdSetup {
 // 注册序全集（registerBuiltinCommands 顺序钉——防误删命令，
 // qa_CLFConfigLoader 26 字段先例）
 const std::vector<std::string> kAllCommands = {
-    "/exit", "/help", "/clear", "/plugin", "/model", "/mode",
+    "/exit", "/help", "/clear", "/plugin", "/model", "/vision", "/mode",
     "/config", "/context", "/skill", "/history", "/resume", "/init", "/version",
 };
 
@@ -163,7 +163,7 @@ suite<"CLFCommandDispatcher"> cmdSuite = [] {
         CmdSetup s;
         expect(s.dispatcher->handle("/help"));
         const std::string help = s.output.joined();
-        // 13 个命令名各出现（命令段动态生成自注册表）
+        // 14 个命令名各出现（命令段动态生成自注册表）
         for (const auto& name : kAllCommands) {
             expect(help.find(name) != std::string::npos)
                 << "help 缺少命令: " << name;
@@ -174,6 +174,33 @@ suite<"CLFCommandDispatcher"> cmdSuite = [] {
         // 旧硬编码漂移文案不复存在
         expect(help.find("插件管理（list/load/unload/reload）")
                == std::string::npos);
+    };
+
+    "M10 /vision：显示/on/off 会话切换、不支持视觉仍开启但提示、非法参数不改状态"_test = [] {
+        CmdSetup s;
+        expect(!s.agent->isImageInputEnabled());
+        expect(s.dispatcher->handle("/vision on"));
+        expect(s.agent->isImageInputEnabled());
+        expect(s.output.joined().find("图片输入已开启") != std::string::npos);
+        expect(s.output.joined().find("会被跳过") != std::string::npos);
+        expect(!s.agent->getConfig().m_imageInput);   // 只改会话开关，不改配置默认
+
+        expect(s.dispatcher->handle("/vision"));
+        const std::string status = s.output.joined();
+        expect(status.find("当前模型: test-model") != std::string::npos);
+        expect(status.find("模型视觉能力: 不支持") != std::string::npos);
+        expect(status.find("会话开关: 开") != std::string::npos);
+        expect(status.find("配置默认: 关") != std::string::npos);
+        expect(status.find("/vision on | /vision off") != std::string::npos);
+
+        expect(s.dispatcher->handle("/vision off"));
+        expect(!s.agent->isImageInputEnabled());
+        expect(s.output.joined().find("图片输入已关闭") != std::string::npos);
+
+        s.agent->setImageInputEnabled(true);
+        expect(s.dispatcher->handle("/vision bogus"));
+        expect(s.agent->isImageInputEnabled());   // 非法参数不改状态
+        expect(s.output.joined().find("未知参数") != std::string::npos);
     };
 };
 

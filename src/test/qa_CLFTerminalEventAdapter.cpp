@@ -32,6 +32,7 @@ struct RenderMockOutput : public CLF::CLFTypes::ICLFOutput {
     std::vector<std::string> contents;
     std::vector<std::string> statusTexts;
     std::vector<ICLFOutput::StatusKind> kinds;
+    std::vector<std::string> foldedLines;
     int clearThinkingCalls = 0;
 
     void emitContent(const std::string& t) override { contents.push_back(t); }
@@ -47,6 +48,10 @@ struct RenderMockOutput : public CLF::CLFTypes::ICLFOutput {
     void appendThinking(const std::string&) override {}
     void clearThinking() override { ++clearThinkingCalls; }
     void setStatusKind(StatusKind k) override { kinds.push_back(k); }
+    void showFoldedBlock(const std::string&,
+                         const std::vector<std::string>& lines) override {
+        foldedLines = lines;
+    }
 };
 
 // 双轨集成用最小 HTTP mock（同步路径单响应）
@@ -371,6 +376,59 @@ const boost::ut::suite<"CLFTerminalEventAdapter"> tests = [] {
         bus.drainAll();
         // 停表：无断言可查（StatusTimer 析构 setStatus("")——setStatus 未记录）
         expect(out.contents.size() == 1_u);   // 仅 ✻ 行（workedSec=0 → "0s"）
+    };
+
+    "v2.4 E1 ToolFinished.images → 路径+大小占位行，不输出 base64/tag"_test = [] {
+        CLFEventBus bus(false);
+        RenderMockOutput out;
+        CLF::CLFCore::CLFTimerLabels labels;
+        CLFTerminalEventAdapter adapter(&bus, &out, &labels, /*render=*/true);
+        CLFAgentEvent ev;
+        ev.m_type = CLFEventType::ToolFinished;
+        ev.m_name = "read_file";
+        ev.m_displayResult = "  ✓ read_file(pic.png)\n";
+        CLF::CLFCore::CLFImageRef ref;
+        ref.m_path = "C:/tmp/图片.png";
+        ref.m_mimeType = "image/png";
+        ref.m_sizeBytes = 312ull * 1024;
+        ref.m_source = "tool:read_file";
+        ref.m_cuaCaptureTag.m_generation = 77;
+        ref.m_cuaCaptureTag.m_captureSeq = 88;
+        ev.m_images.push_back(ref);
+        bus.publish(ev);
+        bus.drainAll();
+        expect(out.contents.size() == 2u);
+        expect(out.contents[0] == std::string("  ✓ read_file(pic.png)\n"));
+        expect(out.contents[1].find("   ⎿ 图片: C:/tmp/图片.png (312.0 KB)") != std::string::npos);
+        expect(out.contents[1].find("base64") == std::string::npos);
+        expect(out.contents[1].find("77") == std::string::npos);
+        expect(out.contents[1].find("88") == std::string::npos);
+    };
+
+    "v2.4 E2 HistoryToolTrace.images → 恢复历史同样显示占位行"_test = [] {
+        CLFEventBus bus(false);
+        RenderMockOutput out;
+        CLF::CLFCore::CLFTimerLabels labels;
+        CLFTerminalEventAdapter adapter(&bus, &out, &labels, /*render=*/true);
+        CLFAgentEvent trace;
+        trace.m_type = CLFEventType::HistoryToolTrace;
+        trace.m_name = "read_file";
+        trace.m_ok = true;
+        trace.m_summary = "4 lines";
+        CLF::CLFCore::CLFImageRef ref;
+        ref.m_path = "C:/tmp/resume.png";
+        ref.m_mimeType = "image/png";
+        ref.m_sizeBytes = 2ull * 1024 * 1024;
+        ref.m_source = "tool:read_file";
+        trace.m_images.push_back(ref);
+        bus.publish(trace);
+        CLFAgentEvent done;
+        done.m_type = CLFEventType::ResumeDone;
+        bus.publish(done);
+        bus.drainAll();
+        expect(out.foldedLines.size() == 2u);
+        expect(out.foldedLines[0] == std::string("  ↳ read_file 4 lines"));
+        expect(out.foldedLines[1] == std::string("   ⎿ 图片: C:/tmp/resume.png (2.0 MB)"));
     };
 };
 

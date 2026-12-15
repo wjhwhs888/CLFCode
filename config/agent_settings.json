@@ -25,7 +25,10 @@
         "command_default_timeout_sec": 120,
         "command_max_timeout_sec": 600,
         "interaction_language": "zh-CN",
-        "security_mode": "auto"
+        "security_mode": "auto",
+        "image_input": false,
+        "vision_models": ["deepseek-flash"],
+        "image_history_rounds": 3
     },
     "logging": {
         "level": "info",

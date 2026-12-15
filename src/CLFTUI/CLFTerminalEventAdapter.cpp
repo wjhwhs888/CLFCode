@@ -8,6 +8,8 @@
 #include "CLFTypes/CLFPeriodicTimer.hpp"
 #include "CLFTypes/CLFTextUtil.hpp"   // splitLines（HistoryAssistant 多行拆分）
 
+#include <cstdio>
+
 namespace CLF::CLFTUI {
 
 // 触顶提示文案（分册 2 块 1 迁入——原 AgentLoop 匿名命名空间常量逐字：
@@ -21,6 +23,29 @@ using CLF::CLFTypes::CLFEventType;
 using CLF::CLFTypes::ChannelPolicy;
 using CLF::CLFTypes::CLFPeriodicTimer;
 using CLF::CLFTypes::ICLFOutput;
+
+namespace {
+
+// v2.4 §4.7：图片附件只显示路径+大小占位，绝不输出 base64/图像字节/tag。
+std::string imagePlaceholderLine(const CLF::CLFCore::CLFImageRef& ref) {
+    const std::uintmax_t bytes = ref.m_sizeBytes;
+    std::string sizeText;
+    if (bytes < 1024) {
+        sizeText = std::to_string(bytes) + " B";
+    } else if (bytes < 1024ull * 1024) {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%.1f KB", static_cast<double>(bytes) / 1024.0);
+        sizeText = buf;
+    } else {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%.1f MB",
+                      static_cast<double>(bytes) / (1024.0 * 1024.0));
+        sizeText = buf;
+    }
+    return "   ⎿ 图片: " + ref.m_path + " (" + sizeText + ")";
+}
+
+} // anonymous namespace
 
 // 状态行自计时器（原 AgentLoop turnTimer 的状态行职责迁移——设计 4.2：
 // 50ms 驱动照旧；转圈 requestRefresh 保留在 TurnTimerGuard，职责一分为二）
@@ -146,6 +171,9 @@ void CLFTerminalEventAdapter::onEvent(const CLF::CLFTypes::CLFAgentEvent& ev) {
         if (!ev.m_ok) line += " ✗";
         if (!ev.m_summary.empty()) line += " " + ev.m_summary;
         m_historyLines.push_back(line);
+        for (const auto& image : ev.m_images) {
+            m_historyLines.push_back(imagePlaceholderLine(image));
+        }
         break;
     }
     case CLFEventType::HistorySummary: {
@@ -229,6 +257,13 @@ void CLFTerminalEventAdapter::onEvent(const CLF::CLFTypes::CLFAgentEvent& ev) {
         if (!ev.m_warningText.empty()) m_output->emitContent(ev.m_warningText);
         if (!ev.m_displayError.empty()) m_output->emitContent(ev.m_displayError);
         if (!ev.m_displayResult.empty()) m_output->emitContent(ev.m_displayResult);
+        if (!ev.m_images.empty()) {
+            std::string placeholders;
+            for (const auto& image : ev.m_images) {
+                placeholders += "\n" + imagePlaceholderLine(image) + "\n";
+            }
+            m_output->emitContent(placeholders);
+        }
         break;
 
     case CLFEventType::DiffPreview:

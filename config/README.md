@@ -77,6 +77,9 @@ CLFCode 自身的运行行为参数，**不传给 API**。
 | `command_max_timeout_sec` | int | `600` | execute_command 超时上限（秒）。有效超时 = min(模型请求值, 上限)。与 `max_response_delay_sec` 是不同故障域（一个管"跑命令"，一个管"等模型响应"） |
 | `interaction_language` | string | `zh-CN` | 默认交互语言。用于 system prompt 中的语言指令，指导模型用目标语言回复 |
 | `security_mode` | string | `auto` | 安全模式：`auto`（全放行）/ `analyze`（写/命令阻断）/ `edit`（写/命令确认）/ `manual`（每步确认）。运行时可用 `/mode` 切换 |
+| `image_input` | bool | `false` | 会话图片输入开关的启动默认值：`true` 启动即开启、`false` 需用 `/vision on`；运行时切换只影响当前会话、不写回配置，仍受模型视觉能力限制 |
+| `vision_models` | array | `[]` | 支持图片输入的模型名白名单（忽略大小写精确匹配）；另对名称含 `flash`（忽略大小写）的模型有兼容兜底；不在此列且不含 flash 的模型会软跳过图片 |
+| `image_history_rounds` | int | `3` | 发送历史图片时仅保留最近 N 个用户回合内的图片，更早图片在发送副本中替换为文字占位（原会话记录不改）；`<=0` 视为不再回看历史图片 |
 
 ---
 
@@ -132,7 +135,10 @@ CLFCode 自身的运行行为参数，**不传给 API**。
         "command_default_timeout_sec": 120,
         "command_max_timeout_sec": 600,
         "interaction_language": "zh-CN",
-        "security_mode": "auto"
+        "security_mode": "auto",
+        "image_input": false,
+        "vision_models": ["deepseek-flash"],
+        "image_history_rounds": 3
     },
     "logging": {
         "level": "info",

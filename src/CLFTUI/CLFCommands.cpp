@@ -113,6 +113,49 @@ bool cmdModel(const std::string&, const std::string& args,
     return true;
 }
 
+// v2.4 §4.8：多模态图片输入会话开关与能力显示。
+bool cmdVision(const std::string&, const std::string& args,
+               CLFAgentLoop& agent, const std::string&,
+               ICLFOutput* output) {
+    const auto& cfg = agent.getConfig();
+    const bool capable = agent.isVisionCapableModel();
+    if (args.empty()) {
+        std::string configured;
+        for (std::size_t i = 0; i < cfg.m_visionModels.size(); ++i) {
+            if (i) configured += ", ";
+            configured += cfg.m_visionModels[i];
+        }
+        if (configured.empty()) configured = "(未配置)";
+        if (output) output->emitContent(
+            "\n● 图片输入（/vision）\n"
+            "  ⎿ 当前模型: " + cfg.m_modelName + "\n"
+            "  ⎿ 模型视觉能力: " + std::string(capable ? "支持" : "不支持") + "\n"
+            "  ⎿ vision_models: " + configured + "\n"
+            "  ⎿ 会话开关: " + std::string(agent.isImageInputEnabled() ? "开" : "关") + "\n"
+            "  ⎿ 配置默认: " + std::string(cfg.m_imageInput ? "开" : "关") + "\n"
+            "  ⎿ 历史图片保留最近 " + std::to_string(cfg.m_imageHistoryRounds) + " 轮\n"
+            "  ⎿ 用法: /vision on | /vision off（不持久化，resume 回落配置默认）\n");
+        return true;
+    }
+    if (args == "on") {
+        agent.setImageInputEnabled(true);
+        std::string msg = "✓ 图片输入已开启（仅本会话）\n";
+        if (!capable) {
+            msg += "  ⎿ ⚠ 当前模型不在 vision_models 且名称不含 flash，图片会被跳过（软降落）\n";
+        }
+        msg += "  ⎿ 读取图片时会作为视觉内容随消息发送；受会话开关/模型能力影响\n";
+        if (output) output->emitContent(msg);
+        return true;
+    }
+    if (args == "off") {
+        agent.setImageInputEnabled(false);
+        if (output) output->emitContent("✓ 图片输入已关闭（仅本会话）\n");
+        return true;
+    }
+    if (output) output->emitContent("未知参数。用法: /vision | /vision on | /vision off\n");
+    return true;
+}
+
 bool cmdConfig(const std::string&, const std::string&,
                CLFAgentLoop& agent, const std::string&,
                ICLFOutput* output) {
@@ -508,6 +551,7 @@ void registerBuiltinCommands(CLFCommandDispatcher& dispatcher) {
                              [&dispatcher]() { return dispatcher.busy(); });
         });
     reg("/model",   "显示或切换当前模型 /model <模型名>",   cmdModel);
+    reg("/vision",  "查看/开关图片输入 /vision [on|off]",   cmdVision);
     reg("/mode",    "切换安全模式 /mode <auto|analyze|edit|manual>", cmdMode);
     reg("/config",  "显示当前配置信息",                     cmdConfig);
     reg("/context", "显示上下文用量",                       cmdContext);
