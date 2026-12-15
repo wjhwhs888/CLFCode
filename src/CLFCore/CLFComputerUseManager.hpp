@@ -15,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -25,6 +26,19 @@ namespace CLF::CLFCore {
 
 enum class CLFComputerUseState { Disabled, Starting, Ready, Stopping, Faulted };
 enum class CLFComputerUseObservationState { Closed, Captured, Armed };
+
+enum class CLFCuaConfirmDecision { Allow, Deny, Timeout };
+
+// 确认请求只带脱敏展示字段与动作类别；绝不包含 type_text 正文、裸 HWND、路径。
+struct CLFComputerUseConfirmRequest {
+    std::string m_windowToken;
+    std::string m_title;
+    std::string m_app;
+    std::uint64_t m_pid = 0;
+    std::string m_action; // screenshot / click / scroll / type_text / press_key
+};
+using CLFComputerUseConfirmHandler =
+    std::function<CLFCuaConfirmDecision(const CLFComputerUseConfirmRequest&)>;
 
 struct CLFCuaBackendStartResult {
     bool m_ok = false;
@@ -64,6 +78,30 @@ struct CLFComputerUseListResult {
     nlohmann::json m_json = nlohmann::json::object();
 };
 
+struct CLFComputerUseToolResult {
+    bool m_ok = false;
+    std::string m_errorCode;
+    std::string m_message;
+    nlohmann::json m_json = nlohmann::json::object();
+};
+
+// Captured/Armed 内部观察（后续 manifest/Attempt 消费；不作为 UI 快照/normal日志输出）。
+struct CLFComputerUseObservation {
+    CLFComputerUseObservationState m_state = CLFComputerUseObservationState::Closed;
+    std::uint64_t m_captureSeq = 0;
+    std::string m_captureId;
+    std::string m_windowToken;
+    std::string m_pngPath;
+    std::uint64_t m_pngSizeBytes = 0;
+    int m_shotWidth = 0;
+    int m_shotHeight = 0;
+    int m_clientWidth = 0;
+    int m_clientHeight = 0;
+    int m_dpi = 96;
+    bool m_scaled = false;
+    std::uint64_t m_boundResponseId = 0;
+};
+
 // 只读 UI 快照：无 HWND、无正文、无路径、无授权能力；仅显示用。
 struct CLFComputerUseUiSnapshot {
     CLFComputerUseState m_state = CLFComputerUseState::Disabled;
@@ -96,6 +134,14 @@ public:
     // computer_list_windows：Ready 时调用 backend.call(ListWindows,{})；成功将 helper 的裸 HWND
     // 映射成随机 nonce token（只返回 token 元数据），新列表使全部旧 token/观察失效并重置 denied。
     CLFComputerUseListResult listWindows();
+    // computer_screenshot：一次新的截图确认→通过后先 Close 旧观察→backend.call(Screenshot)→Captured。
+    // 拒绝/超时记该 window token denied；后续同 token 直接 CUA_ACCESS_DENIED 不再弹确认。
+    void setConfirmHandler(CLFComputerUseConfirmHandler handler);
+    CLFComputerUseToolResult screenshot(const std::string& windowToken);
+    // 只读内部观察副本（captureId/path 等仅供 Executor/Attempt/manifest 后续使用）。
+    CLFComputerUseObservation observation() const;
+    // /vision off/on 或模型能力变化：关闭仍存活的 Captured/Armed；不清 captureSeq。
+    void onImageGateChanged();
 
     CLFComputerUseState state() const;
     CLFComputerUseUiSnapshot snapshot() const;
@@ -122,6 +168,11 @@ private:
     };
     std::map<std::string, RawWindow> m_windows; // opaque random token -> raw identity
     std::mutex m_callMu;                        // 串行化 backend.call（不持状态锁等后端）
+    std::mutex m_confirmMu;                     // 每次至多一个确认（不阻塞 listWindows/off）
+    CLFComputerUseConfirmHandler m_confirm;
+    std::set<std::string> m_deniedTokens;
+    CLFComputerUseObservation m_observation;
+    std::uint64_t m_captureSeq = 0;
 
     std::shared_ptr<ICLFCuaBackend> m_backend;
     std::shared_ptr<CLF::CLFCua::ICLFCuaClock> m_clock;

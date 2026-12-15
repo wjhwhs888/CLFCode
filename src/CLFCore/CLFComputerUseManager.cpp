@@ -111,6 +111,9 @@ CLFComputerUseOperationResult CLFComputerUseManager::on() {
     m_reasonMessage.clear();
     m_observationState = CLFComputerUseObservationState::Closed;
     m_deniedCount = 0;
+    m_deniedTokens.clear();
+    m_observation = CLFComputerUseObservation{};
+    m_captureSeq = 0;
     m_windows.clear();
     m_helperVersion.clear();
     m_sessionLocked = false;
@@ -143,6 +146,8 @@ CLFComputerUseOperationResult CLFComputerUseManager::requestOff() {
     m_reasonMessage.clear();
     m_observationState = CLFComputerUseObservationState::Closed;
     m_deniedCount = 0;
+    m_deniedTokens.clear();
+    m_observation = CLFComputerUseObservation{};
     m_windows.clear();
     const auto snapshot = publishLocked();
     const std::uint64_t generation = m_generation;
@@ -188,6 +193,9 @@ void CLFComputerUseManager::runStart(std::uint64_t generation) {
             m_reasonCode = result.m_errorCode.empty() ? "CUA_HELPER_CRASHED" : result.m_errorCode;
             m_reasonMessage = result.m_error;
             m_observationState = CLFComputerUseObservationState::Closed;
+            m_observation = CLFComputerUseObservation{};
+            m_deniedTokens.clear();
+            m_deniedCount = 0;
         }
         snapshot = publishLocked();
         publish = true;
@@ -222,6 +230,8 @@ void CLFComputerUseManager::runStop(std::uint64_t generation) {
             m_reasonMessage = result.m_error;
         }
         m_observationState = CLFComputerUseObservationState::Closed;
+        m_observation = CLFComputerUseObservation{};
+        m_deniedTokens.clear();
         m_windows.clear();
         m_deniedCount = 0;
         snapshot = publishLocked();
@@ -278,7 +288,9 @@ CLFComputerUseListResult CLFComputerUseManager::listWindows() {
                     m_reasonCode = out.m_errorCode;
                     m_reasonMessage = out.m_message;
                     m_observationState = CLFComputerUseObservationState::Closed;
+                    m_observation = CLFComputerUseObservation{};
                     m_deniedCount = 0;
+                    m_deniedTokens.clear();
                     m_windows.clear();
                     snapshot = publishLocked();
                 } else {
@@ -359,7 +371,9 @@ CLFComputerUseListResult CLFComputerUseManager::listWindows() {
             }
             m_windows = std::move(fresh);
             m_observationState = CLFComputerUseObservationState::Closed;
+            m_observation = CLFComputerUseObservation{};
             m_deniedCount = 0;
+            m_deniedTokens.clear();
             m_sessionLocked = locked;
             snapshot = publishLocked();
         }
@@ -374,6 +388,214 @@ CLFComputerUseListResult CLFComputerUseManager::listWindows() {
         out.m_errorCode = "CUA_PROTOCOL_ERROR";
         out.m_message = e.what();
         return out;
+    }
+}
+
+void CLFComputerUseManager::setConfirmHandler(CLFComputerUseConfirmHandler handler) {
+    std::lock_guard<std::mutex> lock(m_mu);
+    m_confirm = std::move(handler);
+}
+
+CLFComputerUseObservation CLFComputerUseManager::observation() const {
+    std::lock_guard<std::mutex> lock(m_mu);
+    return m_observation;
+}
+
+void CLFComputerUseManager::onImageGateChanged() {
+    std::unique_lock<std::mutex> lock(m_mu);
+    if (m_observationState == CLFComputerUseObservationState::Closed && m_observation.m_state ==
+            CLFComputerUseObservationState::Closed) {
+        return;
+    }
+    m_observation = CLFComputerUseObservation{};
+    m_observationState = CLFComputerUseObservationState::Closed;
+    const auto snapshot = publishLocked();
+    lock.unlock();
+    deliver(snapshot);
+}
+
+CLFComputerUseToolResult CLFComputerUseManager::screenshot(const std::string& windowToken) {
+    CLFComputerUseToolResult out;
+    const auto fail = [&out](std::string code, std::string message) {
+        out.m_ok = false;
+        out.m_errorCode = std::move(code);
+        out.m_message = std::move(message);
+        out.m_json = {{"cua", true}, {"status", "error"}, {"error_code", out.m_errorCode},
+                      {"error", out.m_message}};
+        return out;
+    };
+    std::lock_guard<std::mutex> confirmLock(m_confirmMu);
+
+    CLFComputerUseConfirmHandler confirm;
+    CLFComputerUseConfirmRequest request;
+    std::uint64_t generation = 0;
+    RawWindow raw;
+    {
+        std::lock_guard<std::mutex> lock(m_mu);
+        if (m_state == CLFComputerUseState::Disabled)
+            return fail("CUA_DISABLED", "computer use is off");
+        if (m_state != CLFComputerUseState::Ready)
+            return fail("CUA_NOT_READY", "computer use is not ready");
+        if (!m_masterEnabled) return fail("CUA_DISABLED", "computer_use.enabled is false");
+        if (!m_modelVisionCapable) return fail("CUA_MODEL_UNSUPPORTED", "current model is not vision capable");
+        if (!m_visionEnabled) return fail("CUA_VISION_OFF", "image input is off; run /vision on first");
+        const auto it = m_windows.find(windowToken);
+        if (it == m_windows.end()) return fail("CUA_WINDOW_INVALID", "unknown or expired window token");
+        if (m_deniedTokens.count(windowToken) != 0)
+            return fail("CUA_ACCESS_DENIED", "confirmation was already denied for this window token");
+        generation = m_generation;
+        raw = it->second;
+        request.m_windowToken = windowToken;
+        request.m_title = raw.m_title;
+        request.m_app = raw.m_app;
+        request.m_pid = raw.m_pid;
+        request.m_action = "screenshot";
+        confirm = m_confirm;
+    }
+
+    const CLFCuaConfirmDecision decision = confirm ? confirm(request) : CLFCuaConfirmDecision::Deny;
+    if (decision != CLFCuaConfirmDecision::Allow) {
+        CLFComputerUseUiSnapshot snapshot;
+        bool changed = false;
+        {
+            std::lock_guard<std::mutex> lock(m_mu);
+            if (m_state == CLFComputerUseState::Ready && m_generation == generation &&
+                m_windows.count(windowToken) != 0) {
+                m_deniedTokens.insert(windowToken);
+                m_deniedCount = m_deniedTokens.size();
+                snapshot = publishLocked();
+                changed = true;
+            }
+        }
+        if (changed) deliver(snapshot);
+        return fail("CUA_ACCESS_DENIED",
+                    decision == CLFCuaConfirmDecision::Timeout ? "confirmation timed out" : "confirmation denied");
+    }
+
+    CLFComputerUseUiSnapshot closedSnapshot;
+    {
+        std::lock_guard<std::mutex> lock(m_mu);
+        if (m_state == CLFComputerUseState::Disabled)
+            return fail("CUA_DISABLED", "computer use was turned off during confirmation");
+        if (m_state != CLFComputerUseState::Ready)
+            return fail("CUA_NOT_READY", "computer use is not ready");
+        if (m_generation != generation)
+            return fail("CUA_NOT_READY", "generation changed during confirmation");
+        if (!m_masterEnabled) return fail("CUA_DISABLED", "computer_use.enabled is false");
+        if (!m_modelVisionCapable) return fail("CUA_MODEL_UNSUPPORTED", "current model is not vision capable");
+        if (!m_visionEnabled) return fail("CUA_VISION_OFF", "image input is off; run /vision on first");
+        const auto it = m_windows.find(windowToken);
+        if (it == m_windows.end()) return fail("CUA_WINDOW_INVALID", "window listing changed during confirmation");
+        raw = it->second;
+        // 允许返回且全部复验仍成立：本次确认只消费在这一次采集尝试上。先 Close 旧观察。
+        m_observation = CLFComputerUseObservation{};
+        m_observationState = CLFComputerUseObservationState::Closed;
+        closedSnapshot = publishLocked();
+    }
+    deliver(closedSnapshot);
+
+    const std::string attemptNonce = randomListingNonce();
+    const std::string fileName = "cua-" + attemptNonce + ".png";
+    CLF::CLFCua::CLFCuaCallResult reply;
+    {
+        std::lock_guard<std::mutex> callLock(m_callMu);
+        try {
+            reply = m_backend ? m_backend->call(
+                                    CLF::CLFCua::CLFCuaMethod::Screenshot,
+                                    nlohmann::json{{"window_id", raw.m_rawId}, {"file_name", fileName}})
+                              : CLF::CLFCua::CLFCuaCallResult{};
+        } catch (...) {
+            reply = CLF::CLFCua::CLFCuaCallResult{};
+            reply.m_faulted = true;
+            reply.m_code = "CUA_HELPER_CRASHED";
+            reply.m_message = "backend screenshot exception";
+        }
+    }
+    if (!reply.m_ok) {
+        const std::string code = reply.m_code.empty() ? "CUA_CAPTURE_FAILED" : reply.m_code;
+        const std::string message = reply.m_message;
+        if (reply.m_faulted) {
+            CLFComputerUseUiSnapshot snapshot;
+            bool changed = false;
+            {
+                std::lock_guard<std::mutex> lock(m_mu);
+                if (m_state == CLFComputerUseState::Ready && m_generation == generation) {
+                    m_state = CLFComputerUseState::Faulted;
+                    m_reasonCode = code;
+                    m_reasonMessage = message;
+                    m_windows.clear();
+                    m_deniedTokens.clear();
+                    m_deniedCount = 0;
+                    m_observation = CLFComputerUseObservation{};
+                    m_observationState = CLFComputerUseObservationState::Closed;
+                    snapshot = publishLocked();
+                    changed = true;
+                }
+            }
+            if (changed) deliver(snapshot);
+        }
+        return fail(code, message);
+    }
+
+    try {
+        const auto& result = reply.m_frame.m_result;
+        if (!result.is_object()) throw std::runtime_error("screenshot result not object");
+        const std::string path = result.value("path", std::string());
+        const std::string mime = result.value("mime", std::string());
+        const std::uint64_t sizeBytes = result.value("size", std::uint64_t{0});
+        const int shotW = result.value("width", 0);
+        const int shotH = result.value("height", 0);
+        const int clientW = result.value("client_width", raw.m_clientWidth);
+        const int clientH = result.value("client_height", raw.m_clientHeight);
+        const int dpi = result.value("dpi", 96);
+        const bool scaled = result.value("scaled", false);
+        if (path.empty() || mime != "image/png" || sizeBytes == 0u || shotW <= 0 || shotH <= 0 ||
+            clientW <= 0 || clientH <= 0 || dpi <= 0)
+            throw std::runtime_error("screenshot result missing/invalid metadata");
+
+        CLFComputerUseObservation observation;
+        CLFComputerUseUiSnapshot snapshot;
+        {
+            std::lock_guard<std::mutex> lock(m_mu);
+            if (m_state != CLFComputerUseState::Ready || m_generation != generation ||
+                m_windows.count(windowToken) == 0) {
+                return fail("CUA_NOT_READY", "state or window listing changed during capture; late capture ignored");
+            }
+            ++m_captureSeq;
+            observation.m_state = CLFComputerUseObservationState::Captured;
+            observation.m_captureSeq = m_captureSeq;
+            observation.m_captureId = "c:" + attemptNonce + ":" + std::to_string(m_captureSeq);
+            observation.m_windowToken = windowToken;
+            observation.m_pngPath = path;
+            observation.m_pngSizeBytes = sizeBytes;
+            observation.m_shotWidth = shotW;
+            observation.m_shotHeight = shotH;
+            observation.m_clientWidth = clientW;
+            observation.m_clientHeight = clientH;
+            observation.m_dpi = dpi;
+            observation.m_scaled = scaled;
+            m_observation = observation;
+            m_observationState = CLFComputerUseObservationState::Captured;
+            snapshot = publishLocked();
+        }
+        deliver(snapshot);
+        out.m_ok = true;
+        out.m_errorCode.clear();
+        out.m_message.clear();
+        out.m_json = {{"cua", true},
+                      {"status", "captured"},
+                      {"capture_id", observation.m_captureId},
+                      {"window_id", windowToken},
+                      {"image", {{"media_type", "image/png"},
+                                 {"width", shotW},
+                                 {"height", shotH},
+                                 {"client_width", clientW},
+                                 {"client_height", clientH},
+                                 {"dpi", dpi},
+                                 {"scaled", scaled}}}};
+        return out;
+    } catch (const std::exception& e) {
+        return fail("CUA_PROTOCOL_ERROR", e.what());
     }
 }
 

@@ -168,6 +168,30 @@ CLF::CLFCua::CLFCuaCallResult scriptedError(std::string code, std::string messag
     return r;
 }
 
+nlohmann::json oneWindowListResult(const std::string& rawId = "0x1001",
+                                   const std::string& title = "Alpha",
+                                   const std::string& app = "alpha.exe",
+                                   std::uint64_t pid = 111, bool locked = false) {
+    return nlohmann::json{
+        {"environment", {{"platform", "windows"},
+                         {"input_routes", nlohmann::json::array({"window_messages"})},
+                         {"session_locked", locked}}},
+        {"windows", nlohmann::json::array({
+            {{"window_id", rawId}, {"pid", pid}, {"title", title}, {"app", app},
+             {"client_width", 800}, {"client_height", 600}, {"minimized", false}}
+        })}};
+}
+
+nlohmann::json screenshotResult(const std::string& path, int width = 800, int height = 600,
+                                bool scaled = false) {
+    return nlohmann::json{{"path", path}, {"mime", "image/png"}, {"size", 1234},
+                          {"source_width", scaled ? 1600 : width},
+                          {"source_height", scaled ? 1200 : height},
+                          {"width", width}, {"height", height},
+                          {"client_width", 800}, {"client_height", 600},
+                          {"dpi", 144}, {"scaled", scaled}};
+}
+
 template <typename Pred>
 bool eventually(Pred pred, unsigned guardMs = 3000) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(guardMs);
@@ -543,6 +567,233 @@ suite qa_CLFComputerUseManager = [] {
             const auto r = m->listWindows();
             expect(!r.m_ok && r.m_errorCode == "CUA_PROTOCOL_ERROR");
             expect(m->state() == CLFComputerUseState::Ready);
+        }
+    };
+
+    "MG-04/07：截图确认允许→先Close旧观察→backend采集→Captured；再截图替换seq；失败也Close旧观察"_test = [] {
+        ManagerFixture m;
+        expect(m->on().m_ok);
+        expect(eventually([&] { return m->state() == CLFComputerUseState::Ready; }));
+        m.backend->enqueueCall(scriptedOk(oneWindowListResult()));
+        const auto listed = m->listWindows();
+        expect(listed.m_ok && listed.m_json["windows"].size() == 1u);
+        const std::string token = listed.m_json["windows"][0]["window_id"].get<std::string>();
+        std::vector<CLFComputerUseConfirmRequest> requests;
+        std::vector<CLFComputerUseObservationState> obsDuringConfirm;
+        m->setConfirmHandler([&](const CLFComputerUseConfirmRequest& request) {
+            requests.push_back(request);
+            obsDuringConfirm.push_back(m->observation().m_state);
+            expect(m->state() == CLFComputerUseState::Ready); // 确认等待不持状态锁
+            return CLFCuaConfirmDecision::Allow;
+        });
+        m.backend->enqueueCall(scriptedOk(screenshotResult("C:/private/shot1.png", 800, 600, true)));
+        const auto first = m->screenshot(token);
+        expect(first.m_ok);
+        expect(first.m_json.value("cua", false) == true);
+        expect(first.m_json.value("status", "") == "captured");
+        expect(first.m_json.value("window_id", "") == token);
+        const std::string capture1 = first.m_json.value("capture_id", "");
+        expect(capture1.rfind("c:", 0) == 0);
+        expect(first.m_json["image"].value("media_type", "") == "image/png");
+        expect(first.m_json["image"].value("width", 0) == 800 && first.m_json["image"].value("height", 0) == 600);
+        expect(first.m_json["image"].value("client_width", 0) == 800);
+        expect(first.m_json["image"].value("client_height", 0) == 600);
+        expect(first.m_json["image"].value("dpi", 0) == 144);
+        expect(first.m_json["image"].value("scaled", false) == true);
+        expect(requests.size() == 1u);
+        if (!requests.empty()) {
+            expect(requests[0].m_windowToken == token);
+            expect(requests[0].m_title == "Alpha" && requests[0].m_app == "alpha.exe");
+            expect(requests[0].m_pid == 111u && requests[0].m_action == "screenshot");
+        }
+        expect(obsDuringConfirm.size() == 1u && obsDuringConfirm[0] == CLFComputerUseObservationState::Closed);
+        expect(m.backend->callCalls() == 2);
+        expect(m.backend->lastMethod() == CLF::CLFCua::CLFCuaMethod::Screenshot);
+        const auto params = m.backend->lastParams();
+        expect(params.value("window_id", "") == "0x1001");
+        const std::string fileName = params.value("file_name", "");
+        expect(fileName.rfind("cua-", 0) == 0 && fileName.size() > 8u);
+        expect(fileName.find("..") == std::string::npos && fileName.find('/') == std::string::npos &&
+               fileName.find('\\') == std::string::npos && fileName.find(':') == std::string::npos);
+        auto obs = m->observation();
+        expect(obs.m_state == CLFComputerUseObservationState::Captured);
+        expect(obs.m_captureSeq == 1u && obs.m_captureId == capture1);
+        expect(obs.m_windowToken == token && obs.m_pngPath == "C:/private/shot1.png");
+        expect(obs.m_pngSizeBytes == 1234u && obs.m_shotWidth == 800 && obs.m_shotHeight == 600);
+        expect(obs.m_clientWidth == 800 && obs.m_clientHeight == 600 && obs.m_dpi == 144 && obs.m_scaled);
+        expect(obs.m_boundResponseId == 0u);
+        expect(m->snapshot().m_observationState == CLFComputerUseObservationState::Captured);
+
+        // 第二次允许的截图：先关闭旧 Captured，再采集；新 captureSeq/captureId/path。
+        m.backend->enqueueCall(scriptedOk(screenshotResult("C:/private/shot2.png", 640, 480, false)));
+        const auto second = m->screenshot(token);
+        expect(second.m_ok && second.m_json.value("status", "") == "captured");
+        expect(requests.size() == 2u);
+        expect(obsDuringConfirm.size() == 2u && obsDuringConfirm[1] == CLFComputerUseObservationState::Captured);
+        const std::string capture2 = second.m_json.value("capture_id", "");
+        expect(capture2 != capture1);
+        const auto obs2 = m->observation();
+        expect(obs2.m_state == CLFComputerUseObservationState::Captured);
+        expect(obs2.m_captureSeq == 2u && obs2.m_captureId == capture2);
+        expect(obs2.m_pngPath == "C:/private/shot2.png" && obs2.m_shotWidth == 640 && obs2.m_shotHeight == 480);
+        expect(!obs2.m_scaled && obs2.m_dpi == 144);
+
+        // 新截图确认允许但采集失败：旧观察已 Close，不能复活旧图；seq 不复用/不回退。
+        m.backend->enqueueCall(scriptedError("CUA_CAPTURE_FAILED", "capture failed"));
+        const auto failed = m->screenshot(token);
+        expect(!failed.m_ok && failed.m_errorCode == "CUA_CAPTURE_FAILED");
+        expect(failed.m_json.value("status", "") == "error");
+        expect(requests.size() == 3u && obsDuringConfirm[2] == CLFComputerUseObservationState::Captured);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+        expect(m->snapshot().m_observationState == CLFComputerUseObservationState::Closed);
+        expect(m->state() == CLFComputerUseState::Ready);
+        // 之后成功的新捕获 seq 单调继续，不回到1/2。
+        m.backend->enqueueCall(scriptedOk(screenshotResult("C:/private/shot3.png")));
+        const auto third = m->screenshot(token);
+        expect(third.m_ok && m->observation().m_captureSeq == 3u);
+    };
+
+    "MG-04：截图拒绝/超时→denied 该 token 后续 ACCESS_DENIED 不重弹；另一窗独立；新列表重置 denied"_test = [] {
+        ManagerFixture m;
+        expect(m->on().m_ok);
+        expect(eventually([&] { return m->state() == CLFComputerUseState::Ready; }));
+        nlohmann::json two = oneWindowListResult("0x1001", "Alpha", "alpha.exe", 111);
+        two["windows"].push_back({{"window_id", "0x2002"}, {"pid", 222}, {"title", "Beta"},
+                                  {"app", "beta.exe"}, {"client_width", 500}, {"client_height", 400},
+                                  {"minimized", false}});
+        m.backend->enqueueCall(scriptedOk(two));
+        const auto listed = m->listWindows();
+        expect(listed.m_ok && listed.m_json["windows"].size() == 2u);
+        const std::string tokenA = listed.m_json["windows"][0]["window_id"].get<std::string>();
+        const std::string tokenB = listed.m_json["windows"][1]["window_id"].get<std::string>();
+        int confirms = 0;
+        std::string lastConfirmToken;
+        CLFCuaConfirmDecision decision = CLFCuaConfirmDecision::Deny;
+        m->setConfirmHandler([&](const CLFComputerUseConfirmRequest& request) {
+            ++confirms;
+            lastConfirmToken = request.m_windowToken;
+            return decision;
+        });
+
+        auto denied = m->screenshot(tokenA);
+        expect(!denied.m_ok && denied.m_errorCode == "CUA_ACCESS_DENIED");
+        expect(confirms == 1 && lastConfirmToken == tokenA);
+        expect(m.backend->callCalls() == 1); // only list; no screenshot backend call
+        expect(m->snapshot().m_deniedCount == 1u);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+        denied = m->screenshot(tokenA);
+        expect(!denied.m_ok && denied.m_errorCode == "CUA_ACCESS_DENIED");
+        expect(confirms == 1); // 不再弹确认
+        expect(m.backend->callCalls() == 1);
+        expect(m->snapshot().m_deniedCount == 1u);
+
+        // B 独立：同一列表另一 token 仍可确认并捕获。
+        decision = CLFCuaConfirmDecision::Allow;
+        m.backend->enqueueCall(scriptedOk(screenshotResult("C:/private/b.png", 500, 400, false)));
+        const auto shotB = m->screenshot(tokenB);
+        expect(shotB.m_ok && shotB.m_json.value("status", "") == "captured");
+        expect(confirms == 2 && lastConfirmToken == tokenB);
+        expect(m->snapshot().m_deniedCount == 1u);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Captured);
+
+        // 新列表清 denied 和旧观察/token。
+        m.backend->enqueueCall(scriptedOk(oneWindowListResult("0x3003", "Gamma", "gamma.exe", 333)));
+        const auto relisted = m->listWindows();
+        expect(relisted.m_ok);
+        expect(m->snapshot().m_deniedCount == 0u);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+        const std::string tokenC = relisted.m_json["windows"][0]["window_id"].get<std::string>();
+        expect(tokenC != tokenA && tokenC != tokenB);
+        decision = CLFCuaConfirmDecision::Timeout;
+        const auto timedOut = m->screenshot(tokenC);
+        expect(!timedOut.m_ok && timedOut.m_errorCode == "CUA_ACCESS_DENIED");
+        expect(timedOut.m_message.find("timed out") != std::string::npos);
+        expect(confirms == 3 && m->snapshot().m_deniedCount == 1u);
+        const auto again = m->screenshot(tokenC);
+        expect(!again.m_ok && again.m_errorCode == "CUA_ACCESS_DENIED");
+        expect(confirms == 3); // 超时也按拒绝记忆，不再弹
+    };
+
+    "MG-12/13：确认期间 off/list轮换/vision关闭→允许后复验拒绝不派发；onImageGateChanged清观察需重拍"_test = [] {
+        {
+            ManagerFixture m;
+            expect(m->on().m_ok);
+            expect(eventually([&] { return m->state() == CLFComputerUseState::Ready; }));
+            m.backend->enqueueCall(scriptedOk(oneWindowListResult()));
+            const std::string token = m->listWindows().m_json["windows"][0]["window_id"].get<std::string>();
+            m.backend->blockShutdown(true);
+            m->setConfirmHandler([&](const CLFComputerUseConfirmRequest&) {
+                expect(m->requestOff().m_ok);
+                return CLFCuaConfirmDecision::Allow;
+            });
+            const auto r = m->screenshot(token);
+            expect(!r.m_ok && r.m_errorCode == "CUA_NOT_READY");
+            expect(m.backend->callCalls() == 1); // no screenshot call
+            expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+            m.backend->blockShutdown(false);
+            m.backend->releaseShutdown();
+            expect(eventually([&] { return m->state() == CLFComputerUseState::Disabled; }));
+        }
+        {
+            ManagerFixture m;
+            expect(m->on().m_ok);
+            expect(eventually([&] { return m->state() == CLFComputerUseState::Ready; }));
+            m.backend->enqueueCall(scriptedOk(oneWindowListResult()));
+            const std::string oldToken = m->listWindows().m_json["windows"][0]["window_id"].get<std::string>();
+            m.backend->enqueueCall(scriptedOk(oneWindowListResult("0x9999", "New", "new.exe", 999)));
+            m->setConfirmHandler([&](const CLFComputerUseConfirmRequest&) {
+                // 确认等待期间另线程等价地可调用 listWindows：不持状态锁/不持 callMu。
+                const auto inner = m->listWindows();
+                expect(inner.m_ok);
+                return CLFCuaConfirmDecision::Allow;
+            });
+            const auto r = m->screenshot(oldToken);
+            expect(!r.m_ok && r.m_errorCode == "CUA_WINDOW_INVALID");
+            expect(m.backend->callCalls() == 2); // initial list + inner list, no screenshot
+            expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+            expect(m->state() == CLFComputerUseState::Ready);
+            expect(m->snapshot().m_deniedCount == 0u);
+        }
+        {
+            ManagerFixture m;
+            expect(m->on().m_ok);
+            expect(eventually([&] { return m->state() == CLFComputerUseState::Ready; }));
+            m.backend->enqueueCall(scriptedOk(oneWindowListResult()));
+            const std::string token = m->listWindows().m_json["windows"][0]["window_id"].get<std::string>();
+            int confirms = 0;
+            m->setConfirmHandler([&](const CLFComputerUseConfirmRequest&) {
+                ++confirms;
+                if (confirms == 1) {
+                    m->setVisionEnabled(false);
+                    m->onImageGateChanged();
+                }
+                return CLFCuaConfirmDecision::Allow;
+            });
+            const auto refused = m->screenshot(token);
+            expect(!refused.m_ok && refused.m_errorCode == "CUA_VISION_OFF");
+            expect(confirms == 1 && m.backend->callCalls() == 1);
+            expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+            // 恢复视觉≠恢复旧观察：必须重新确认+新采集。
+            m->setVisionEnabled(true);
+            m.backend->enqueueCall(scriptedOk(screenshotResult("C:/private/v.png")));
+            const auto restored = m->screenshot(token);
+            expect(restored.m_ok && m->observation().m_state == CLFComputerUseObservationState::Captured);
+            const auto seqBeforeGate = m->observation().m_captureSeq;
+            m->setVisionEnabled(false);
+            m->onImageGateChanged();
+            expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+            expect(m->snapshot().m_observationState == CLFComputerUseObservationState::Closed);
+            const int callsBefore = m.backend->callCalls();
+            const int confirmsBefore = confirms;
+            const auto closed = m->screenshot(token);
+            expect(!closed.m_ok && closed.m_errorCode == "CUA_VISION_OFF");
+            expect(confirms == confirmsBefore && m.backend->callCalls() == callsBefore);
+            m->setVisionEnabled(true);
+            m.backend->enqueueCall(scriptedOk(screenshotResult("C:/private/v2.png")));
+            const auto recaptured = m->screenshot(token);
+            expect(recaptured.m_ok);
+            expect(m->observation().m_captureSeq == seqBeforeGate + 1u); // 门禁变化不重置 seq
+            expect(confirms == confirmsBefore + 1);
         }
     };
 };
