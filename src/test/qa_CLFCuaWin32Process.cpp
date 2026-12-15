@@ -98,6 +98,12 @@ LRESULT CALLBACK cancelableKeyProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_KEYUP) { ++g_cancelKeyUps; return 0; }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
+HANDLE g_cancelWheelEvent = nullptr;
+std::atomic<int> g_cancelWheels{0};
+LRESULT CALLBACK cancelableScrollProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_MOUSEWHEEL) { ++g_cancelWheels; SetEvent(g_cancelWheelEvent); Sleep(100); return 0; }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
 }
 suite qa_CLFCuaWin32Process = [] {
     "真实父侧 start→hello→list_windows→shutdown；仅list管道继承、同目录exe、正常退出"_test = [] {
@@ -897,6 +903,46 @@ suite qa_CLFCuaWin32Process = [] {
             expect(proc.shutdown(err));
         }
         g_cancelKeyEvent = nullptr;
+        PostThreadMessageW(tid.load(), WM_QUIT, 0, 0); pump.join();
+        if (first) CloseHandle(first);
+        UnregisterClassW(cls.c_str(), inst);
+    };
+    "真实scroll单事件在途cancel ack accepted但目标先正常完成→正常终态胜出不误报取消"_test = [] {
+        g_cancelWheels = 0;
+        const auto cls = L"CLFCuaCancelableWheelProbe_" + std::to_wstring(GetCurrentProcessId());
+        HINSTANCE inst = GetModuleHandleW(nullptr);
+        WNDCLASSW wc{}; wc.lpfnWndProc = cancelableScrollProc; wc.hInstance = inst; wc.lpszClassName = cls.c_str();
+        RegisterClassW(&wc);
+        HANDLE first = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        g_cancelWheelEvent = first;
+        std::promise<HWND> ready; std::atomic<DWORD> tid{0};
+        std::thread pump([&]() { tid = GetCurrentThreadId();
+            HWND h = CreateWindowExW(0, cls.c_str(), L"cancelable wheel target", WS_OVERLAPPEDWINDOW,
+                                     60, 60, 260, 160, nullptr, nullptr, inst, nullptr);
+            ShowWindow(h, SW_SHOWNOACTIVATE); UpdateWindow(h); ready.set_value(h);
+            MSG msg{}; while (GetMessageW(&msg, nullptr, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); } });
+        HWND target = ready.get_future().get();
+        wchar_t self[MAX_PATH]{}; GetModuleFileNameW(nullptr, self, MAX_PATH);
+        const std::wstring helper = (std::filesystem::path(self).parent_path() / L"CLFCuaHelper.exe").wstring();
+        CLFCuaWin32HelperProcess proc; std::string err;
+        expect(target != nullptr && first != nullptr && proc.start(helper, err));
+        if (target && first && proc.running()) {
+            expect(proc.handshake(err));
+            wchar_t idbuf[32]{}; std::swprintf(idbuf, 32, L"0x%llX", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(target)));
+            std::string id; for (wchar_t c : std::wstring(idbuf)) id.push_back(static_cast<char>(c));
+            POINT screenPoint{7, 9}; expect(ClientToScreen(target, &screenPoint) != 0);
+            proc.setReadTimeoutMs(3000);
+            CLFCuaFrame r, ack;
+            expect(proc.request(CLFCuaMethod::Scroll, nlohmann::json{{"window_id", id}, {"delta_x", 0}, {"delta_y", 1}, {"screen_x", static_cast<int>(screenPoint.x)}, {"screen_y", static_cast<int>(screenPoint.y)}}, r, err,
+                [&](std::uint64_t) { WaitForSingleObject(first, 2000); }, &ack));
+            expect(ack.m_ok && ack.m_result["accepted"].get<bool>() && ack.m_result["reason"] == "cancel_requested");
+            // 单事件已成功处理后已没有下一检查点：正常终态先到，取消不把它改判失败。
+            expect(r.m_ok && r.m_result["processed"].get<int>() == 1);
+            expect(g_cancelWheels.load() == 1);
+            proc.setReadTimeoutMs(0);
+            expect(proc.shutdown(err));
+        }
+        g_cancelWheelEvent = nullptr;
         PostThreadMessageW(tid.load(), WM_QUIT, 0, 0); pump.join();
         if (first) CloseHandle(first);
         UnregisterClassW(cls.c_str(), inst);
