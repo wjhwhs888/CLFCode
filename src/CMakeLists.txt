@@ -58,6 +58,7 @@ target_include_directories(clf_types PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 add_library(clf_cua STATIC
     CLFComputerUse/CLFCuaProtocol.cpp
     CLFComputerUse/CLFCuaClient.cpp
+    CLFComputerUse/CLFCuaClock.cpp
 )
 target_link_libraries(clf_cua PUBLIC clf_types)
 target_include_directories(clf_cua PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -80,7 +81,7 @@ if(WIN32)
 
     add_executable(CLFCuaHelper CLFCuaHelper/CLFCuaHelperMain.cpp)
     target_link_libraries(CLFCuaHelper PRIVATE clf_cua clf_cua_helper_win32)
-    target_sources(clf_cua PRIVATE CLFComputerUse/CLFCuaWin32Process.cpp)
+    target_sources(clf_cua PRIVATE CLFComputerUse/CLFCuaWin32Process.cpp CLFComputerUse/CLFCuaWin32Transport.cpp)
 endif()
 
 # ============================================================================

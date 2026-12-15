@@ -49,6 +49,7 @@ if(WIN32)
     clf_add_test(qa_CLFCuaWin32Windows clf_cua_helper_win32)
     clf_add_test(qa_CLFCuaHelperProcess clf_cua)
     clf_add_test(qa_CLFCuaWin32Process clf_cua)
+    add_dependencies(qa_CLFCuaClient CLFCuaHelper)
 endif()
 
 # —— clf_capabilities ——
