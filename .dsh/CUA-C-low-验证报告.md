@@ -1,10 +1,17 @@
 # CUA C-low 独立底层自动化验证报告
 
 - 日期：2026-12-15
-- 分支/基线：`feat/cua-low`，自 `c80e965` 汇总（本轮横向滚动与报告随后本地提交；未推送远端）
+- 分支/基线：`feat/cua-low`，最终 C-low 基线 `d97f457`（后续仅本报告门禁结论更新；未推送远端）
 - 依据：已批准 `设计-CUA电脑自动操作.md` v1.1、`测试-CUA电脑自动操作.md` v1.1
 - 范围：仅 C-low 独立底层（`clf_cua`、`clf_cua_helper_core`、`clf_cua_helper_win32`、`CLFCuaHelper.exe`、10 个 `qa_CLFCua*` target）。不含产品 Manager/gate/确认/六工具/TUI/真实模型验收。
-- 结论：**C-low 自动化证据已形成；下列未完成项仍不签整体 PASS，不替代用户最终验收。**
+- 结论：**C-low 独立底层出口门禁（PT-01~08、CL-01~10、HT 核心/helper 底层）已满足自动化通过，可进入 C-high；整体产品验收仍不签 PASS，不替代用户最终验收。**
+
+## 〇、阶段门禁判定
+
+- PT-01~08：全部 PASS（§三）。
+- CL-01~10：全部 PASS/核心限定（§四）；FakeClock 超时/取消/tombstone/grace 全由注入时钟驱动，读线程/监视线程 join 无泄漏无死锁，真实 helper 关键异步路径已集成验证。
+- HT 核心（helper 底层，设计 §九步骤2 "raw 消息坐标/顺序/方向/释放符合合同"）：真实窗口/截图/输入/取消/部分失败释放/清理/隐私/不扰民均已真实验证（§五）。
+- 仍不签整体产品 PASS 的项（不阻断 C-high 开始实现，但阻断最终整体验收签认）：HT-11 的 Manager token/startTime 身份绑定与完整跨进程覆盖矩阵、HT-05 只读 ACL/并发活跃锁细分、HT-12/13 组合穷举、HT-14 Manager 锁屏 provider、HT-16 权限环境、CMP 代表应用记录、正式总报告签认；以及 C-high 的配置/命令/Manager/gate/工具/多模态接入/E2E/LIVE 全部未开始。
 
 ## 一、环境与基线命令
 
