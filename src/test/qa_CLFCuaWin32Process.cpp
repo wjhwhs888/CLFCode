@@ -313,7 +313,9 @@ suite qa_CLFCuaWin32Process = [] {
             expect(r.m_ok && r.m_result["processed"].get<int>() == 2);
             expect(proc.request(CLFCuaMethod::PressKey, nlohmann::json{{"window_id", id}, {"key", "Delete"}}, r, err));
             expect(r.m_ok && r.m_result["processed"].get<int>() == 2);
-            expect(proc.request(CLFCuaMethod::Scroll, nlohmann::json{{"window_id", id}, {"delta_x", 0}, {"delta_y", 2}, {"screen_x", -5}, {"screen_y", 40}}, r, err));
+            POINT rootScreen{7, 9};
+            expect(ClientToScreen(target, &rootScreen) != 0);
+            expect(proc.request(CLFCuaMethod::Scroll, nlohmann::json{{"window_id", id}, {"delta_x", 0}, {"delta_y", 2}, {"screen_x", static_cast<int>(rootScreen.x)}, {"screen_y", static_cast<int>(rootScreen.y)}}, r, err));
             expect(r.m_ok && r.m_result["processed"].get<int>() == 1);
             {
                 std::lock_guard<std::mutex> lock(g_typedMutex);
@@ -368,6 +370,19 @@ suite qa_CLFCuaWin32Process = [] {
                     expect(g_typedRecords[0].msg == WM_LBUTTONDOWN && g_typedRecords[0].wp == MK_LBUTTON);
                     expect(g_typedRecords[0].lp == MAKELPARAM(25, 7));
                     expect(g_typedRecords[1].msg == WM_LBUTTONUP && g_typedRecords[1].lp == MAKELPARAM(25, 7));
+                }
+            }
+            POINT screenPoint{35, 27};
+            expect(ClientToScreen(GetParent(child), &screenPoint) != 0);
+            { std::lock_guard<std::mutex> lock(g_typedMutex); g_typedRecords.clear(); }
+            expect(proc.request(CLFCuaMethod::Scroll, nlohmann::json{{"window_id", id}, {"delta_x", 0}, {"delta_y", 2}, {"screen_x", static_cast<int>(screenPoint.x)}, {"screen_y", static_cast<int>(screenPoint.y)}}, r, err));
+            expect(r.m_ok && r.m_result["processed"].get<int>() == 1);
+            { std::lock_guard<std::mutex> lock(g_typedMutex);
+                expect(g_typedRecords.size() == 1u);
+                if (g_typedRecords.size() == 1u) {
+                    expect(g_typedRecords[0].msg == WM_MOUSEWHEEL);
+                    expect(static_cast<short>(HIWORD(g_typedRecords[0].wp)) == 240);
+                    expect(g_typedRecords[0].lp == MAKELPARAM(screenPoint.x, screenPoint.y));
                 }
             }
             expect(proc.shutdown(err));

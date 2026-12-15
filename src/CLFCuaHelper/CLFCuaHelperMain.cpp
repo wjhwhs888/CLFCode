@@ -128,10 +128,14 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown)
         auto hwnd = readHwnd(p); if (!hwnd) return sendError(id, "CUA_INVALID_PARAMS", "window_id");
         if (!p.contains("delta_x") || !p.contains("delta_y") || !p.contains("screen_x") || !p.contains("screen_y"))
             return sendError(id, "CUA_INVALID_PARAMS", "scroll");
-        const auto plan = planScroll(p["delta_x"].get<int>(), p["delta_y"].get<int>(),
-                                     p["screen_x"].get<int>(), p["screen_y"].get<int>());
+        const int screenX = p["screen_x"].get<int>(), screenY = p["screen_y"].get<int>();
+        POINT rootPoint{screenX, screenY};
+        if (!ScreenToClient(*hwnd, &rootPoint)) return sendError(id, "CUA_INVALID_PARAMS", "screen point");
+        const auto leaf = hitTestDescendant(*hwnd, rootPoint.x, rootPoint.y);
+        if (!leaf) return sendError(id, "CUA_INVALID_PARAMS", "point outside root client");
+        const auto plan = planScroll(p["delta_x"].get<int>(), p["delta_y"].get<int>(), screenX, screenY);
         if (!plan.ok()) return sendError(id, "CUA_INPUT_UNSUPPORTED", "scroll params");
-        const auto out = sendInputMessagesBounded(*hwnd, plan.m_messages);
+        const auto out = sendInputMessagesBounded(reinterpret_cast<HWND>(leaf->m_hwnd), plan.m_messages);
         if (!out.m_ok) return sendError(id, out.m_timedOut ? "CUA_TIMEOUT" : "CUA_INPUT_FAILED");
         return sendOk(id, nlohmann::json{{"status", "ok"}, {"processed", out.m_processed}});
     }
