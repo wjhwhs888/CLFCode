@@ -13,6 +13,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "CLFTypes/CLFImageInput.hpp"
 #include "CLFTypes/CLFTypes.hpp"
 
 namespace CLF::CLFCore {
@@ -32,6 +33,12 @@ struct CLFAssistantResponse {
     bool                     m_hasCacheField   = false;  // 响应是否携带缓存命中字段（区分"零命中"与"无法统计"——第三方 provider 常无此字段）
 };
 
+// v2.4 §4.4/§4.11：请求体与其最终实际保留图片清单必须同源同次产出。
+struct CLFProtocolRequestBuild {
+    std::string m_body;
+    CLFImageDeliveryManifest m_manifest;
+};
+
 class CLFProtocolAdapter {
 public:
     CLFProtocolAdapter() = default;
@@ -39,6 +46,14 @@ public:
     // 构建 /v1/chat/completions 的完整 POST 请求体
     // 直接从 CLFAgentConfig 读取所有 API 参数，新加字段无需改接口
     std::string buildChatRequest(
+        const std::vector<CLFMessage>& messages,
+        const std::vector<CLFTool>&    tools,
+        const CLFAgentConfig&          config
+    ) const;
+
+    // 多模态 v2.4：按最终消息序列化请求体，并返回实际保留/成功编码的图片清单。
+    // buildChatRequest 保留为只要 body 的兼容包装（旧调用点/测试零改动）。
+    CLFProtocolRequestBuild buildChatRequestWithManifest(
         const std::vector<CLFMessage>& messages,
         const std::vector<CLFTool>&    tools,
         const CLFAgentConfig&          config

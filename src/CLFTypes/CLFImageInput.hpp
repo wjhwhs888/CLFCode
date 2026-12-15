@@ -22,6 +22,20 @@
 
 namespace CLF::CLFCore {
 
+// v2.4 §4.11：最终成功请求实际保留的图片清单项。m_captureTag 只来自 ref 的
+// 宿主 transient 字段（普通图片为零）；不持久化/不序列化。
+struct CLFImageDeliveryManifestItem {
+    CLFImageRef m_ref;
+    std::string m_toolCallId;
+    CLFCuaCaptureTag m_captureTag{};
+};
+
+struct CLFImageDeliveryManifest {
+    std::vector<CLFImageDeliveryManifestItem> m_items;
+
+    bool empty() const { return m_items.empty(); }
+};
+
 class CLFImageInput {
 public:
     // 发送预算常量（v2.4 §3.5 / §4.5）。原始准入与 encoded 发送预算是两道门：

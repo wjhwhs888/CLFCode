@@ -1510,6 +1510,59 @@ const boost::ut::suite<"CLFAgentLoop"> tests = [] {
         off->setImageInputEnabled(false);
         expect(!off->isImageInputEnabled());
     };
+
+    "P8/P9 图片错误 → 剥图重试一次；下回合重置后可再带图"_test = [] {
+        CLFTest::CLFTestTempDir dir("clf_agent_img_fallback_");
+        const std::string imgPath = dir.string() + "/pic.png";
+        {
+            std::ofstream f(imgPath, std::ios::binary | std::ios::trunc);
+            const std::string bytes = std::string("\x89PNG\r\n\x1a\n", 8) + "img";
+            f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        }
+        CLFAgentConfig cfg;
+        cfg.m_apiKey = "test-key";
+        cfg.m_modelName = "deepseek-v4-flash";
+        cfg.m_stream = false;
+        cfg.m_securityMode = "auto";
+        cfg.m_imageInput = true;
+        cfg.m_maxToolCallIterations = 6;
+        cfg.m_maxParallelToolCalls = 1;
+        auto mock = std::make_shared<MockHttpClient>();
+        auto loop = std::make_unique<CLFAgentLoop>(cfg, mock);
+        CLFTool imgTool;
+        imgTool.m_name = "read_file";
+        imgTool.m_risk = CLF::CLFCore::CLFToolRisk::Read;
+        imgTool.m_isRead = true;
+        imgTool.m_handler = [imgPath](const std::string&) {
+            nlohmann::json j;
+            j["success"] = true;
+            j["content"] = "[图片: " + imgPath + "]";
+            j["images"] = nlohmann::json::array(
+                {{{"path", imgPath}, {"mime", "image/png"}, {"size", 11}}});
+            return j.dump();
+        };
+        loop->registerTool(imgTool);
+
+        // iter1: tool_calls(read_file) → iter2: 请求带图但 HTTP 400 invalid image
+        // → 剥图重建重试 iter3: 文本占位、无 image_url → stop 成功。
+        mock->pushResponse(toolCallBody("read_file", "call_img"));
+        mock->pushResponse("", "HTTP 400 invalid image payload");
+        mock->pushResponse(stopBody("after strip"));
+        const std::string out1 = loop->runTurn("看图");
+        expect(out1 == std::string("after strip"));
+        expect(mock->syncCallCount() == 3);
+        expect(mock->lastBodies.size() == 3u);
+        expect(mock->lastBodies[1].find("\"image_url\"") != std::string::npos);
+        expect(mock->lastBodies[2].find("\"image_url\"") == std::string::npos);
+        expect(mock->lastBodies[2].find("图片已省略") != std::string::npos);
+
+        // 下一用户回合：m_imageFallbackUsed 重置，原工具图仍在 context，可再次带图。
+        mock->pushResponse(stopBody("second ok"));
+        const std::string out2 = loop->runTurn("继续");
+        expect(out2 == std::string("second ok"));
+        expect(mock->syncCallCount() == 4);
+        expect(mock->lastBodies[3].find("\"image_url\"") != std::string::npos);
+    };
 };
 
 // Boost.UT：测试在静态初始化时注册，cfg 析构时自动运行并输出报告

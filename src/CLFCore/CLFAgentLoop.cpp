@@ -9,6 +9,7 @@
 #include "CLFCore/CLFSkillLoader.hpp"
 #include "CLFCore/CLFStreamAccumulator.hpp"
 #include "CLFTypes/CLFPeriodicTimer.hpp"
+#include "CLFTypes/CLFImageInput.hpp"
 #include "CLFTypes/CLFTextUtil.hpp"
 #include "CLFTypes/CLFEventBus.hpp"   // 事件化重构步骤 2：双轨发射
 #include "CLFTypes/CLFEvents.hpp"
@@ -42,6 +43,13 @@ std::string asciiLower(std::string value) {
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
     }
     return value;
+}
+
+bool isImageFallbackError(const std::string& error) {
+    const std::string lower = asciiLower(error);
+    return lower.find("image") != std::string::npos ||
+           lower.find("unsupported") != std::string::npos ||
+           lower.find("invalid") != std::string::npos;
 }
 
 // （分册 2 块 1：kTurnCapNotice 迁适配器——core 不再拼提示文案）
@@ -276,6 +284,7 @@ bool CLFAgentLoop::prepareTurn(const std::string& userInput) {
         m_eventBus->publish(ev);
     }
     m_lastReasoningSize = 0;  // 重置推理增量追踪
+    m_imageFallbackUsed = false;   // v2.4 §4.4.3：每回合至多一次剥图兜底，sticky 到回合结束
     // S3-1: 自动摘要（先于 addMessage 与任何 API 调用；频控 + 阈值双条件，
     // 设计 §S3-1）——生成（同步 LLM，失败自动规则降级）→ 落盘 summary 行
     // → 重建系统提示（摘要经 Builder 段落注入，system 永不截断）
@@ -321,7 +330,10 @@ bool CLFAgentLoop::prepareTurn(const std::string& userInput) {
 // requestWrapUpBody——无重试语义）——"程序零自动提交"从事实变为可审计结构
 CLFAgentLoop::TurnRequestResult CLFAgentLoop::requestAssistantTurn(int iteration, int& consecutiveErrors,
                                                                    bool& modelDeclaredEnd) {
-    const std::string body = buildRequestBody(m_config);
+    const CLFProtocolRequestBuild request =
+        buildRequestBody(m_config, m_imageFallbackUsed, false);
+    const std::string& body = request.m_body;
+    m_lastRequestHadImages = !request.m_manifest.empty();
     CLFAssistantResponse parsed;
     if (m_config.m_stream) {
         TurnRequestResult r = streamRequest(body, iteration, consecutiveErrors, parsed);
@@ -418,9 +430,39 @@ std::string CLFAgentLoop::runWrapUp(std::string& finalContent,
 
 // C2b：发 API 前窗口截断（system 永不截断，尾部保留）。
 // 流式/同步/触顶 wrapUp 三处请求体构造收敛（wrapUp 传 stream=false 变体）
-std::string CLFAgentLoop::buildRequestBody(const CLFAgentConfig& cfg) const {
-    return m_protocolAdapter.buildChatRequest(
-        m_window.apply(m_context.getMessages()), m_tools, cfg);
+CLFProtocolRequestBuild CLFAgentLoop::buildRequestBody(const CLFAgentConfig& cfg,
+                                                       bool stripImages,
+                                                       bool wrapUp) const {
+    // v2.4 §4.4.4 固定顺序：先图片策略再窗口估算（已移除旧图不误计 1024/图），
+    // 再 encoded 预算，最后同一份副本交给 adapter 产出 body+manifest。
+    std::vector<CLFMessage> msgs = m_context.getMessages();
+    if (stripImages) {
+        CLFImageInput::applyHistoryPolicy(msgs, 0, /*textOnly=*/true);
+    } else {
+        if (wrapUp) {
+            // wrap-up 仅把待交付 CUA 截图占位（普通 read_file 图仍按正常 rounds 规则）。
+            for (auto& msg : msgs) {
+                if (msg.m_images.empty()) continue;
+                std::vector<CLFImageRef> kept;
+                for (auto& ref : msg.m_images) {
+                    if (ref.m_source == "tool:computer_screenshot" ||
+                        ref.m_cuaCaptureTag.m_generation != 0 ||
+                        ref.m_cuaCaptureTag.m_captureSeq != 0) {
+                        msg.m_content += "\n[图片已省略: " + ref.m_path + "]";
+                    } else {
+                        kept.push_back(std::move(ref));
+                    }
+                }
+                msg.m_images = std::move(kept);
+            }
+        }
+        const bool textOnly =
+            !(m_imageInputEnabled.load(std::memory_order_acquire) && isVisionCapableModel());
+        CLFImageInput::applyHistoryPolicy(msgs, cfg.m_imageHistoryRounds, textOnly);
+    }
+    msgs = m_window.apply(msgs);
+    CLFImageInput::applyRequestBudget(msgs);
+    return m_protocolAdapter.buildChatRequestWithManifest(msgs, m_tools, cfg);
 }
 
 // 流式请求：日志 → postJsonStream（回调分发见 handleStreamDelta）→
@@ -618,6 +660,15 @@ CLFAgentLoop::TurnRequestResult CLFAgentLoop::interruptedResult() {
 // 重试计数/可中断等待在 handleHttpError 内）
 CLFAgentLoop::TurnRequestResult CLFAgentLoop::httpErrorResult(const std::string& error,
                                                               int& consecutiveErrors) {
+    // v2.4 §4.4.3：图片相关错误（image/unsupported/invalid）→ 剥图重建重试一次。
+    // 本回合一旦触发即 sticky（m_imageFallbackUsed 保持到 prepareTurn 重置），
+    // 后续 429/5xx 重试也不会把图片加回来；失败则按原普通错误策略处理。
+    if (!m_imageFallbackUsed && m_lastRequestHadImages && isImageFallbackError(error)) {
+        m_imageFallbackUsed = true;
+        CLFLogger::instance().warn("[Image] request rejected, retrying once without images");
+        emitTurnError("\n⚠ 图片请求被拒 — 已剥离图片重试一次\n", false);
+        return {TurnRequestResult::Action::Retry, {}, {}};
+    }
     switch (handleHttpError(error, consecutiveErrors)) {
     case HttpErrorAction::ReturnError:
         return {TurnRequestResult::Action::ReturnError, error, {}};
@@ -642,7 +693,9 @@ bool CLFAgentLoop::requestWrapUpBody(std::string& finalContent) {
         // 同步传输与流式请求体的协议不匹配）
         CLFAgentConfig wrapUpConfig = m_config;
         wrapUpConfig.m_stream = false;
-        const std::string body = buildRequestBody(wrapUpConfig);
+        const CLFProtocolRequestBuild request =
+            buildRequestBody(wrapUpConfig, false, /*wrapUp=*/true);
+        const std::string& body = request.m_body;
         CLF::CLFNetwork::CLFHttpResponse response =
             m_httpClient->postJson("/v1/chat/completions", body);
         thinking.stop();

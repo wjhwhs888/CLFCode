@@ -283,7 +283,9 @@ private:
 
     // —— 二级函数（Section 内部拆分）——
     // 请求体构造收敛（流式/同步用 m_config；wrapUp 传 stream=false 变体）
-    std::string buildRequestBody(const CLFAgentConfig& cfg) const;
+    CLFProtocolRequestBuild buildRequestBody(const CLFAgentConfig& cfg,
+                                             bool stripImages = false,
+                                             bool wrapUp = false) const;
     // 流式请求：日志 + postJsonStream + 回调分发 + 错误/中断早退
     TurnRequestResult streamRequest(const std::string& body, int iteration,
                                     int& consecutiveErrors,
@@ -316,6 +318,8 @@ private:
 
     CLFAgentConfig                    m_config;
     std::atomic<bool>                 m_imageInputEnabled{false};  // 会话 /vision 开关（默认=config.m_imageInput）
+    bool                              m_imageFallbackUsed = false;  // 本回合图片相关错误已剥图兜底（sticky）
+    bool                              m_lastRequestHadImages = false; // 最近请求的 manifest 是否含图片
     CLFTimerLabels                    m_labels;
     CLFContext                        m_context;
     CLFContextWindow                  m_window;    // C2b: 窗口截断策略（发 API 前 apply）

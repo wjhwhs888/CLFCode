@@ -3,6 +3,7 @@
 // 输出格式零变化（尤其 localNow 的 fmt 由调用点传原格式串）
 
 #include "CLFTypes/CLFTextUtil.hpp"
+#include "CLFTypes/CLFImageInput.hpp"
 
 #include <nlohmann/json.hpp>   // formatToolResult（分册 4 上提）
 
@@ -364,7 +365,9 @@ int CLFTextUtil::estimateTokensForMessage(const CLFMessage& msg) {
         ascii += static_cast<int>(tc.m_id.size());
         ascii += static_cast<int>(tc.m_name.size());
     }
-    return (ascii / 4) + (nonAscii * 3 / 2);
+    // 多模态 v2.4 §4.5：每张图按 kImageTokenEstimate(1024) 保守计入窗口估算。
+    return (ascii / 4) + (nonAscii * 3 / 2) +
+           static_cast<int>(msg.m_images.size()) * CLFImageInput::kImageTokenEstimate;
 }
 
 

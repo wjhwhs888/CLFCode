@@ -28,6 +28,20 @@ bool isUsageStreamSupported(const std::string& baseUrl) {
         && host.compare(host.size() - suffixLen, suffixLen, kSuffix) == 0;
 }
 
+json textBlock(const std::string& text) {
+    json block;
+    block["type"] = "text";
+    block["text"] = text;
+    return block;
+}
+
+json imageUrlBlock(const std::string& dataUrl) {
+    json block;
+    block["type"] = "image_url";
+    block["image_url"]["url"] = dataUrl;
+    return block;
+}
+
 } // anonymous namespace
 
 // ============================================================================
@@ -35,6 +49,14 @@ bool isUsageStreamSupported(const std::string& baseUrl) {
 // ============================================================================
 
 std::string CLFProtocolAdapter::buildChatRequest(
+    const std::vector<CLFMessage>& messages,
+    const std::vector<CLFTool>&    tools,
+    const CLFAgentConfig&          config
+) const {
+    return buildChatRequestWithManifest(messages, tools, config).m_body;
+}
+
+CLFProtocolRequestBuild CLFProtocolAdapter::buildChatRequestWithManifest(
     const std::vector<CLFMessage>& messages,
     const std::vector<CLFTool>&    tools,
     const CLFAgentConfig&          config
@@ -66,12 +88,89 @@ std::string CLFProtocolAdapter::buildChatRequest(
         body["stop"] = config.m_stop;
     }
 
-    // messages 数组
+    // messages 数组（v2.4 §4.4：user 直带图片；连续 tool 段末聚合一条 user 图片消息）
+    CLFProtocolRequestBuild build;
     json msgs = json::array();
-    for (const auto& msg : messages) {
+    std::size_t i = 0;
+    while (i < messages.size()) {
+        const auto& msg = messages[i];
+        if (msg.m_role == "tool") {
+            std::vector<const CLFMessage*> segmentWithImages;
+            while (i < messages.size() && messages[i].m_role == "tool") {
+                msgs.push_back(serializeMessage(messages[i]));
+                if (!messages[i].m_images.empty()) segmentWithImages.push_back(&messages[i]);
+                ++i;
+            }
+            if (segmentWithImages.empty()) continue;
+
+            json blocks = json::array();
+            json imageBlocks = json::array();
+            json failureBlocks = json::array();
+            std::vector<std::string> sentPaths;
+            for (const CLFMessage* toolMsg : segmentWithImages) {
+                for (const auto& ref : toolMsg->m_images) {
+                    std::string dataUrl;
+                    std::string error;
+                    if (CLFImageInput::loadAsDataUrl(ref, dataUrl, error)) {
+                        sentPaths.push_back(ref.m_path);
+                        imageBlocks.push_back(imageUrlBlock(dataUrl));
+                        CLFImageDeliveryManifestItem item;
+                        item.m_ref = ref;
+                        item.m_toolCallId = toolMsg->m_toolCallId;
+                        item.m_captureTag = ref.m_cuaCaptureTag;
+                        build.m_manifest.m_items.push_back(std::move(item));
+                    } else {
+                        failureBlocks.push_back(textBlock(
+                            "[图片不可用: " + ref.m_path + " (" + error + ")]"));
+                    }
+                }
+            }
+            if (!sentPaths.empty()) {
+                std::string heading = "Attached image(s) from tool results:";
+                for (const auto& path : sentPaths) heading += "\n- " + path;
+                blocks.push_back(textBlock(heading));
+                for (auto& block : imageBlocks) blocks.push_back(std::move(block));
+            }
+            for (auto& block : failureBlocks) blocks.push_back(std::move(block));
+            if (!blocks.empty()) {
+                json aggregate;
+                aggregate["role"] = "user";
+                aggregate["content"] = std::move(blocks);
+                msgs.push_back(std::move(aggregate));
+            }
+            continue;
+        }
+
+        if (msg.m_role == "user" && !msg.m_images.empty()) {
+            json blocks = json::array();
+            blocks.push_back(textBlock(msg.m_content));
+            for (const auto& ref : msg.m_images) {
+                std::string dataUrl;
+                std::string error;
+                if (CLFImageInput::loadAsDataUrl(ref, dataUrl, error)) {
+                    blocks.push_back(imageUrlBlock(dataUrl));
+                    CLFImageDeliveryManifestItem item;
+                    item.m_ref = ref;
+                    item.m_toolCallId = msg.m_toolCallId;
+                    item.m_captureTag = ref.m_cuaCaptureTag;
+                    build.m_manifest.m_items.push_back(std::move(item));
+                } else {
+                    blocks.push_back(textBlock(
+                        "[图片不可用: " + ref.m_path + " (" + error + ")]"));
+                }
+            }
+            json userMessage;
+            userMessage["role"] = "user";
+            userMessage["content"] = std::move(blocks);
+            msgs.push_back(std::move(userMessage));
+            ++i;
+            continue;
+        }
+
         msgs.push_back(serializeMessage(msg));
+        ++i;
     }
-    body["messages"] = msgs;
+    body["messages"] = std::move(msgs);
 
     // tools 数组（仅在注册了工具时携带）
     if (!tools.empty()) {
@@ -85,7 +184,8 @@ std::string CLFProtocolAdapter::buildChatRequest(
 
     // error_handler_t::replace: 非法 UTF-8 字节 → �, 不抛异常
     // 兜底保护: Windows 命令输出(GBK)/二进制文件内容不会导致整个请求崩溃
-    return body.dump(-1, ' ', false, json::error_handler_t::replace);
+    build.m_body = body.dump(-1, ' ', false, json::error_handler_t::replace);
+    return build;
 }
 
 CLFAssistantResponse CLFProtocolAdapter::parseAssistantResponse(

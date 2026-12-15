@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "CLFTypes/CLFImageInput.hpp"
+#include "CLFTypes/CLFTextUtil.hpp"
 
 using namespace boost::ut;
 using CLF::CLFCore::CLFImageInput;
@@ -269,6 +270,28 @@ suite qa_CLFImageInput = [] {
         expect(nine[0].m_content == std::string("ok"));
         expect(nine[1].m_images.empty());
         expect(nine[1].m_content == std::string("n\n[图片已省略: 9m.png]"));
+    };
+
+    "W1 estimateTokensForMessage：每张图 +kImageTokenEstimate(1024)"_test = [] {
+        CLFMessage textOnly;
+        textOnly.m_role = "user";
+        textOnly.m_content = "hello";
+        const int base = CLF::CLFCore::CLFTextUtil::estimateTokensForMessage(textOnly);
+        CLFMessage one = textOnly;
+        one.m_images.push_back(makeRef("a.png", 3));
+        expect(CLF::CLFCore::CLFTextUtil::estimateTokensForMessage(one) ==
+               base + CLFImageInput::kImageTokenEstimate);
+        CLFMessage two = one;
+        two.m_images.push_back(makeRef("b.png", 3));
+        expect(CLF::CLFCore::CLFTextUtil::estimateTokensForMessage(two) ==
+               base + 2 * CLFImageInput::kImageTokenEstimate);
+        CLFMessage toolMsg;
+        toolMsg.m_role = "tool";
+        toolMsg.m_content = "tool body";
+        const int toolBase = CLF::CLFCore::CLFTextUtil::estimateTokensForMessage(toolMsg);
+        toolMsg.m_images.push_back(makeRef("t.png", 3));
+        expect(CLF::CLFCore::CLFTextUtil::estimateTokensForMessage(toolMsg) ==
+               toolBase + CLFImageInput::kImageTokenEstimate);
     };
 };
 
