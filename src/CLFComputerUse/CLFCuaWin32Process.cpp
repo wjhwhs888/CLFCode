@@ -127,6 +127,9 @@ bool CLFCuaWin32HelperProcess::request(CLFCuaMethod method, const nlohmann::json
     return true;
 }
 bool CLFCuaWin32HelperProcess::handshake(std::string& error) {
+    if (!m_process) { error = "not started"; return false; }
+    if (m_faulted) { error = "faulted"; return false; }
+    if (!m_helperVersion.empty()) { error = "already ready"; return false; }
     const unsigned old = m_readTimeoutMs;
     m_readTimeoutMs = 3000;
     CLFCuaFrame r;

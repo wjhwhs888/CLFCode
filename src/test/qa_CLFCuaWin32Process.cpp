@@ -3,12 +3,19 @@
 #include <boost/ut.hpp>
 #include <filesystem>
 #include <future>
+#include <mutex>
 #include <thread>
 #include <string>
 #include "CLFComputerUse/CLFCuaWin32Process.hpp"
 using namespace boost::ut;
 using namespace CLF::CLFCua;
 namespace {
+std::mutex g_typedMutex;
+std::wstring g_typed;
+LRESULT CALLBACK typingProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_CHAR) { std::lock_guard<std::mutex> lock(g_typedMutex); g_typed.push_back(static_cast<wchar_t>(wp)); return 0; }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
 LRESULT CALLBACK slowCharProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_CHAR) { Sleep(80); return 0; }
     return DefWindowProcW(hwnd, msg, wp, lp);
@@ -31,6 +38,7 @@ suite qa_CLFCuaWin32Process = [] {
         }
         expect(proc.handshake(err));
         expect(proc.ready() && !proc.faulted());
+        expect(!proc.handshake(err) && err == "already ready" && proc.ready() && !proc.faulted());
         expect(proc.helperVersion() == "cua-helper-0.1-c-low");
         expect(!proc.sessionLocked());
         CLFCuaFrame r;
@@ -269,6 +277,35 @@ suite qa_CLFCuaWin32Process = [] {
         expect(!proc.start(std::wstring(temp) + L"CLFCuaHelper-does-not-exist.exe", err));
         expect(!proc.running() && proc.generation() == 0u && !proc.ready());
         expect(err.find("CreateProcessW") == 0u);
+    };
+    "真实父Client→helper type_text→独立泵窗口 WM_CHAR：中文/ASCII逐码元实际到达"_test = [] {
+        { std::lock_guard<std::mutex> lock(g_typedMutex); g_typed.clear(); }
+        const auto cls = L"CLFCuaTypedProbe_" + std::to_wstring(GetCurrentProcessId());
+        HINSTANCE inst = GetModuleHandleW(nullptr);
+        WNDCLASSW wc{}; wc.lpfnWndProc = typingProc; wc.hInstance = inst; wc.lpszClassName = cls.c_str();
+        RegisterClassW(&wc);
+        std::promise<HWND> ready; std::atomic<DWORD> tid{0};
+        std::thread pump([&]() { tid = GetCurrentThreadId();
+            HWND h = CreateWindowExW(0, cls.c_str(), L"typing target", WS_OVERLAPPEDWINDOW,
+                                     60, 60, 260, 160, nullptr, nullptr, inst, nullptr);
+            ShowWindow(h, SW_SHOWNOACTIVATE); UpdateWindow(h); ready.set_value(h);
+            MSG msg{}; while (GetMessageW(&msg, nullptr, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); } });
+        HWND target = ready.get_future().get();
+        wchar_t self[MAX_PATH]{}; GetModuleFileNameW(nullptr, self, MAX_PATH);
+        const std::wstring helper = (std::filesystem::path(self).parent_path() / L"CLFCuaHelper.exe").wstring();
+        CLFCuaWin32HelperProcess proc; std::string err;
+        expect(target != nullptr && proc.start(helper, err));
+        if (target && proc.running()) {
+            expect(proc.handshake(err));
+            wchar_t idbuf[32]{}; std::swprintf(idbuf, 32, L"0x%llX", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(target)));
+            std::string id; for (wchar_t c : std::wstring(idbuf)) id.push_back(static_cast<char>(c));
+            CLFCuaFrame r;
+            expect(proc.request(CLFCuaMethod::TypeText, nlohmann::json{{"window_id", id}, {"text", "Hi你"}}, r, err));
+            expect(r.m_ok && r.m_result["sent_utf16_units"].get<int>() == 3);
+            { std::lock_guard<std::mutex> lock(g_typedMutex); expect(g_typed == L"Hi\u4F60"); }
+            expect(proc.shutdown(err));
+        }
+        PostThreadMessageW(tid.load(), WM_QUIT, 0, 0); pump.join(); UnregisterClassW(cls.c_str(), inst);
     };
 };
 int main() {}
