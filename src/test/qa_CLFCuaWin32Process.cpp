@@ -70,6 +70,7 @@ suite qa_CLFCuaWin32Process = [] {
         expect(r.m_ok && r.m_id == 2u); expect(r.m_result.contains("windows"));
         expect(proc.shutdown(err));
         expect(!proc.running());
+        expect(!proc.faulted() && !proc.ready());
     };
     "Job KILL_ON_JOB_CLOSE：真实helper存活时析构父对象→外部进程句柄观察到终止且Job关闭"_test = [] {
         wchar_t self[MAX_PATH]{}; GetModuleFileNameW(nullptr, self, MAX_PATH);

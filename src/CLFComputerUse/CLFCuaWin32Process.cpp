@@ -146,7 +146,15 @@ bool CLFCuaWin32HelperProcess::shutdown(std::string& error) {
     CLFCuaFrame r;
     if (!request(CLFCuaMethod::Shutdown, nlohmann::json::object(), r, error)) return false;
     if (!r.m_ok) { error = "shutdown error"; return false; }
-    WaitForSingleObject(m_process, 2000); closeHandle(m_input); closeHandle(m_output); closeHandle(m_process); closeHandle(m_job); return true;
+    if (WaitForSingleObject(m_process, 2000) != WAIT_OBJECT_0) {
+        // 正常 ack 后仍不退出：有界等待耗尽则 Job 强杀并标记 Fault，不能谎报正常关闭。
+        terminate();
+        m_faulted = true;
+        error = "shutdown timeout";
+        return false;
+    }
+    closeHandle(m_input); closeHandle(m_output); closeHandle(m_process); closeHandle(m_job);
+    return true;
 }
 bool CLFCuaWin32HelperProcess::cancelAfterTimeout(std::uint64_t targetId, CLFCuaLateRecovery& outcome,
                                                    std::string& error, unsigned graceMs) {
