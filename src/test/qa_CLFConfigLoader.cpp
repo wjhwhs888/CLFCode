@@ -10,6 +10,7 @@
 #include <string>
 
 #include "CLFCore/CLFConfigLoader.hpp"
+#include "CLFCore/CLFLogger.hpp"
 
 using namespace boost::ut;
 namespace fs = std::filesystem;
@@ -33,7 +34,7 @@ std::string writeConfigFile(const std::string& content) {
 } // anonymous namespace
 
 const boost::ut::suite<"CLFConfigLoader"> tests = [] {
-    "L1 全字段加载：29 字段逐一断言"_test = [] {
+    "L1 全字段加载：30 字段逐一断言"_test = [] {
         const std::string path = writeConfigFile(R"({
             "connection": { "base_url": "https://api.example.com", "api_key": "sk-test" },
             "chat_completions": {
@@ -66,6 +67,7 @@ const boost::ut::suite<"CLFConfigLoader"> tests = [] {
                 "vision_models": ["deepseek-flash", "custom-vl"],
                 "image_history_rounds": 5
             },
+            "computer_use": { "enabled": true },
             "logging": { "level": "debug", "file": "qa.log", "console": true }
         })");
         CLFAgentConfig cfg;
@@ -111,6 +113,8 @@ const boost::ut::suite<"CLFConfigLoader"> tests = [] {
         expect(cfg.m_visionModels[0] == std::string("deepseek-flash"));
         expect(cfg.m_visionModels[1] == std::string("custom-vl"));
         expect(cfg.m_imageHistoryRounds == 5);
+        // CUA computer_use.enabled（默认 false，仅显式 true 解锁）
+        expect(cfg.m_computerUseEnabled);
         // logging
         expect(cfg.m_logLevel == std::string("debug"));
         expect(cfg.m_logFile == std::string("qa.log"));
@@ -187,6 +191,86 @@ const boost::ut::suite<"CLFConfigLoader"> tests = [] {
         expect(cfg.m_visionModels.empty());
         expect(cfg.m_imageHistoryRounds == 3);
         fs::remove(fs::u8path(path));
+    };
+
+    "CFG-01/02：computer_use 默认 false；缺 section/缺 enabled 保持 false；仅显式 true 解锁"_test = [] {
+        CLFAgentConfig defaults;
+        expect(!defaults.m_computerUseEnabled);
+        for (const std::string content : {
+                 std::string("{}"),
+                 std::string(R"({"agent": {"max_tokens": 1234}})"),
+                 std::string(R"({"computer_use": {}})")}) {
+            CLFAgentConfig cfg;
+            const std::string path = writeConfigFile(content);
+            expect(CLFConfigLoader::loadFromFile(path, cfg));
+            expect(!cfg.m_computerUseEnabled);
+            fs::remove(fs::u8path(path));
+        }
+        CLFAgentConfig cfg;
+        const std::string path = writeConfigFile(R"({"computer_use": {"enabled": true}})");
+        expect(CLFConfigLoader::loadFromFile(path, cfg));
+        expect(cfg.m_computerUseEnabled);
+        fs::remove(fs::u8path(path));
+    };
+
+    "CFG-03：enabled 非法类型/非对象 section 保持 false 并各 warn 一次；合法/缺失不 warn"_test = [] {
+        auto readAll = [](const fs::path& p) {
+            std::ifstream in(p, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        };
+        auto countOccurrences = [](const std::string& text, const std::string& needle) {
+            std::size_t count = 0;
+            for (std::size_t pos = text.find(needle); pos != std::string::npos;
+                 pos = text.find(needle, pos + needle.size())) ++count;
+            return count;
+        };
+        const auto stamp = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+        int index = 0;
+        for (const char* raw : {"\"true\"", "1", "null", "[]", "{}"}) {
+            const fs::path log = fs::temp_directory_path() /
+                ("clf_qa_cfg_warn_" + stamp + "_" + std::to_string(index++) + ".log");
+            std::error_code ec;
+            fs::remove(log, ec);
+            CLF::CLFCore::CLFLogger::instance().init(CLF::CLFCore::CLFLogLevel::Warn, log.string(), false);
+            const std::string path = writeConfigFile(std::string(R"({"computer_use":{"enabled":)") + raw + "}}");
+            CLFAgentConfig cfg;
+            cfg.m_computerUseEnabled = true; // 即使调用前被污染，非法值也必须写回 false 默认
+            expect(CLFConfigLoader::loadFromFile(path, cfg));
+            expect(!cfg.m_computerUseEnabled);
+            const std::string logText = readAll(log);
+            expect(countOccurrences(logText, "computer_use.enabled must be boolean") == 1u);
+            fs::remove(fs::u8path(path));
+            fs::remove(log, ec);
+        }
+        {
+            const fs::path log = fs::temp_directory_path() / ("clf_qa_cfg_warn_" + stamp + "_section.log");
+            std::error_code ec;
+            fs::remove(log, ec);
+            CLF::CLFCore::CLFLogger::instance().init(CLF::CLFCore::CLFLogLevel::Warn, log.string(), false);
+            const std::string path = writeConfigFile(R"({"computer_use": "enabled"})");
+            CLFAgentConfig cfg;
+            expect(CLFConfigLoader::loadFromFile(path, cfg));
+            expect(!cfg.m_computerUseEnabled);
+            const std::string logText = readAll(log);
+            expect(countOccurrences(logText, "computer_use must be an object") == 1u);
+            fs::remove(fs::u8path(path));
+            fs::remove(log, ec);
+        }
+        {
+            const fs::path log = fs::temp_directory_path() / ("clf_qa_cfg_nowarn_" + stamp + ".log");
+            std::error_code ec;
+            fs::remove(log, ec);
+            CLF::CLFCore::CLFLogger::instance().init(CLF::CLFCore::CLFLogLevel::Warn, log.string(), false);
+            const std::string missing = writeConfigFile(R"({"agent": {}})");
+            CLFAgentConfig cfg;
+            expect(CLFConfigLoader::loadFromFile(missing, cfg));
+            const std::string valid = writeConfigFile(R"({"computer_use": {"enabled": false}})");
+            expect(CLFConfigLoader::loadFromFile(valid, cfg));
+            expect(!fs::exists(log) || readAll(log).empty());
+            fs::remove(fs::u8path(missing));
+            fs::remove(fs::u8path(valid));
+            fs::remove(log, ec);
+        }
     };
 };
 

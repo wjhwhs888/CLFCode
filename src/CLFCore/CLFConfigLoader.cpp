@@ -84,11 +84,27 @@ constexpr ConfigField kConfigFields[] = {
     {"agent", "image_input",              ConfigFieldType::Bool, nullptr, nullptr, nullptr, &CLFAgentConfig::m_imageInput},
     {"agent", "vision_models",            ConfigFieldType::StringListReplace, nullptr, nullptr, nullptr, nullptr, &CLFAgentConfig::m_visionModels},
     {"agent", "image_history_rounds",     ConfigFieldType::Int, nullptr, &CLFAgentConfig::m_imageHistoryRounds},
+    // —— CUA 电脑自动操作（设计 v1.1 §八）——
+    {"computer_use", "enabled",           ConfigFieldType::Bool, nullptr, nullptr, nullptr, &CLFAgentConfig::m_computerUseEnabled},
     // —— logging（日志配置）——
     {"logging", "level",   ConfigFieldType::String, &CLFAgentConfig::m_logLevel},
     {"logging", "file",    ConfigFieldType::String, &CLFAgentConfig::m_logFile},
     {"logging", "console", ConfigFieldType::Bool, nullptr, nullptr, nullptr, &CLFAgentConfig::m_logConsole},
 };
+
+void warnInvalidComputerUseConfig(const json& cfg, CLFAgentConfig& outConfig) {
+    auto section = cfg.find("computer_use");
+    if (section == cfg.end()) return;
+    if (!section->is_object()) {
+        outConfig.m_computerUseEnabled = false;
+        CLFLogger::instance().warn("ConfigLoader: computer_use must be an object; using disabled");
+        return;
+    }
+    auto enabled = section->find("enabled");
+    if (enabled == section->end() || enabled->is_boolean()) return;
+    outConfig.m_computerUseEnabled = false;
+    CLFLogger::instance().warn("ConfigLoader: computer_use.enabled must be boolean; using false");
+}
 
 // 表驱动应用：单循环替代 30+ if(contains)；类型过滤语义与原内联逐条保真
 void applyConfigFields(const json& cfg, CLFAgentConfig& outConfig) {
@@ -203,6 +219,7 @@ bool CLFConfigLoader::loadFromFile(const std::string& configPath, CLFAgentConfig
     try {
         json cfg = json::parse(file);
         applyConfigFields(cfg, outConfig);   // C6：表驱动应用（含 v2.4 多模态三键）
+        warnInvalidComputerUseConfig(cfg, outConfig);
         return true;
     } catch (const json::exception& e) {
         CLFLogger::instance().error(std::string("ConfigLoader JSON parse error: ") + e.what());

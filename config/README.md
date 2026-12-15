@@ -83,6 +83,14 @@ CLFCode 自身的运行行为参数，**不传给 API**。
 
 ---
 
+## 三·CUA — computer_use 参数
+
+| 字段 | 类型 | 默认值 | 说明 |
+|------|------|--------|------|
+| `enabled` | bool | `false` | 仅解锁 CUA 能力，不会自动开启会话；仍须交互会话内显式 `/computer on` 并逐次确认。`false`/缺失/类型非法均保持关闭；非法已存在值会 warn 一次 |
+
+---
+
 ## 四、logging — 日志参数
 
 | 字段 | 类型 | 默认值 | 说明 |
@@ -139,6 +147,9 @@ CLFCode 自身的运行行为参数，**不传给 API**。
         "image_input": false,
         "vision_models": ["deepseek-flash"],
         "image_history_rounds": 3
+    },
+    "computer_use": {
+        "enabled": false
     },
     "logging": {
         "level": "info",

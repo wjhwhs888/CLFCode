@@ -133,6 +133,23 @@ const boost::ut::suite<"CLFSecurityPolicy"> tests = [] {
             expect(policy.isDangerousCommand("rm -rf /"));
         }
     };
+
+    "EX-02：ComputerUse risk=3 在四模式旧策略均 fail-closed（allowed=false, needConfirm=false）；旧值行为不变"_test = [] {
+        expect(static_cast<int>(CLFToolRisk::ComputerUse) == 3);
+        expect(static_cast<int>(CLFToolRisk::Read) == 0);
+        expect(static_cast<int>(CLFToolRisk::Write) == 1);
+        expect(static_cast<int>(CLFToolRisk::Command) == 2);
+        for (auto mode : CLFSecurityPolicy::kAllModes) {
+            expect(!allowed(mode, CLFToolRisk::ComputerUse));
+            expect(!needConfirm(mode, CLFToolRisk::ComputerUse));
+        }
+        expect(allowed(CLFSecurityMode::Auto, CLFToolRisk::Read));
+        expect(allowed(CLFSecurityMode::Auto, CLFToolRisk::Write));
+        expect(allowed(CLFSecurityMode::Auto, CLFToolRisk::Command));
+        expect(!allowed(CLFSecurityMode::Analyze, CLFToolRisk::Command));
+        expect(allowed(CLFSecurityMode::Manual, CLFToolRisk::Write) &&
+               needConfirm(CLFSecurityMode::Manual, CLFToolRisk::Write));
+    };
 };
 
 // Boost.UT：测试在静态初始化时注册，cfg 析构时自动运行并输出报告
