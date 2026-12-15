@@ -78,11 +78,23 @@
 - **修复后真实 API 复验**：全新沙箱副本，同一提示，历史无关。exit0；模型答复写入 `doc/cua_live_probe.md`；独立确认**目标沙箱** `doc\\cua_live_probe.md` 存在、37 字节、转义内容 `# CUA LIVE Probe<LF>REAL-MODEL-WRITE-OK<LF>`；启动器仓库无 probe 文件。运行前后文件快照差异：仅 `ADDED doc\\cua_live_probe.md` 及测试运行自身日志 `CHANGED doc\\log\\clf_agent.log(.old)`；无其他已有文件变更。沙箱整目录随后删除，原始 testCLFCode 未改。
 - 结论：**真实模型创建项目文件 LIVE 修复后通过**；发现并修复第二个真实缺陷（--project-root workspace cwd）。
 
-## 7. 结论与未完成
+## 7. 真实 FTXUI 终端人工确认条 / F12 手工 smoke（用户实机完成，通过）
+
+- 环境：真实 Windows Terminal/Windows PowerShell 交互运行 Debug `CLFCode.exe --config <临时本地配置副本> --project-root testCLFCode`；**未设置** `CLF_CUA_LIVE_AUTOTEST`（`Test-Path Env:...` 为 False），使用临时 Notepad 目标 `CLF_CUA_MANUAL_TARGET.txt`（PID 14324）。证据为 `.dsh/plans/test/screen/图1.png`…`图14.png` 及 `图6-1/6-2`，均由用户手工操作/截图。
+- `/computer on`：图1 先显示初始 `disabled (generation 0) / closed / denied 0`，开启后 `ready (generation 1) / closed / denied 0`。
+- 正向 screenshot 确认：图2 显示真实确认条“● 电脑自动操作确认（仅本次）/ 动作: 截取该窗口客户区截图 / 窗口 CLF_CUA_MANUAL_TARGET.txt - Notepad / Notepad.exe PID 14324 / 确认·返回”；无 token/raw HWND/path/正文。按 Enter 后图3 `captured（已捕获，等待模型实际收到图）`，真实视觉模型读出正文 `manual ftxui smoke target`、26 字符、CRLF/UTF-8；无第二次确认。
+- screenshot pending F12：图4 为第二次 screenshot 确认条；按 F12 后图5 返回 `✗ CUA_CANCELLED`，模型引用 `status:"cancelled", error_code:"CUA_CANCELLED", dispatched:false, uncertain:false, error:"confirmation cancelled by user"`（不是 ACCESS_DENIED），模型停止未重试；同图 `/computer status` 为 `ready (generation 1) / 观察: closed / denied 0`。图7-9 是另一次 screenshot pending F12 重复，同样 CANCELLED/denied0（图7 为截图确认条，图8 CANCELLED，图9 status）。
+- 同 token 未拉黑：图6-1 用先前返回的同一 token 重新出现确认条；图6-2 按 Enter 后 `captured` 并再次正确读图，未 ACCESS_DENIED/CANCELLED。期间有一次由助手手抄 token 错一字符（图6）返回 `CUA_WINDOW_INVALID`，属于输入错误对照，不是产品失败；用从图5放大核对后的正确 token 重试即通过。
+- type_text 确认条隐私：图10 显示动作 `向该窗口输入文本`、窗口/应用/PID 正确，**画面不含正文 `MANUAL-F12-TEST`**、无 token/路径。该次用户先截图后等待超过 60s，最终图11 返回 `CUA_ACCESS_DENIED / error:"confirmation denied"`，图12 `/computer status` 为 `denied 1`，token 被拉黑——这是 Confirmation 非 Allow/超时的普通拒绝路径，不是 F12 Cancel；提供 Deny 对照：Cancel denied0 vs 非 Allow denied1、ACCESS_DENIED。之后调用 `computer_list_windows` 刷新 token/清 denied。
+- type_text pending F12 成功：图13 新一轮 list→新 token→screenshot `captured`→`computer_type_text(window=...,text MANUAL-F12-TEST)` 得到 `✗ CUA_CANCELLED`；模型引用 `status:"cancelled", error_code:"CUA_CANCELLED", error:"confirmation cancelled by user", dispatched:false, uncertain:false`，明确未输入 `MANUAL-F12-TEST`、无 sent_utf16_units、未重试。图14 `/computer status` 为 `ready (generation 1) / closed / denied 0`。**真实 type_text pending F12 Cancel 通过。**
+- 结论：真实 FTXUI 确认条正向 Allow、screenshot pending F12 Cancel、type_text pending F12 Cancel、Cancel 不拉黑/同 token 重试、非 Allow denied+1 对照均实机通过；确认条不含正文/token/路径。人工 smoke 不替代自动化测试，两者共同构成证据。
+
+## 8. 结论与未完成
 
 - 真实 API 连通性/模型基线通过（早期基线的工作区归属已按 §6 更正，仅证明 API/模型可用）。
 - 真实模型驱动真实本地窗口：list_windows、screenshot（视觉读取）、click（真实 caret/焦点变化）、type_text（外部校验文件确认）、press_key Enter（外部文件确认真实换行）、**computer_scroll 向下/向上（独立 firstVisibleLine 0→21→3）** 已 LIVE 通过。
 - 真实模型创建沙箱项目文件独立 SHA-256 快照/diff 验证通过（修复 `--project-root` cwd 后）。
 - LIVE 发现并修复了两个真实缺陷：①键盘消息投递顶层/缺 WM_CHAR；②`--project-root` 未切换 cwd 导致相对路径工具误写启动目录。两项均由真实 API 再验证。
-- **仍未做**：真实 FTXUI 终端人工确认条/F12 手工 smoke（当前代理无可控交互 TTY/终端画面，不应伪称实机验证）；未让真实模型直接修改用户原始 testCLFCode（在一次性完整副本验证，保护原项目）；整体产品验收未签 PASS。
+- 真实 FTXUI 终端人工确认条/F12 手工 smoke 已由用户实机完成并通过（§7，图1–14 在 `.dsh/plans/test/screen/` 本地留存，未纳入代码提交；截图含 opaque token/临时本地路径但无 API key/输入正文）。
+- **仍未做/边界**：未让真实模型直接修改用户原始 testCLFCode（在一次性完整副本验证，保护原项目）；未重新做“按返回选择普通拒绝”的单独手工截图（超过60s非 Allow 已提供 ACCESS_DENIED denied1 对照）；整体产品验收是否签署需用户按报告决定，本报告不代签整体 PASS。
 - 日志与校验文件位于 `%TEMP%\clf_cua_live_*` 与 `clf_cua_classic_text_*.txt`（临时）；本报告为脱敏摘要。临时配置副本已删除（检查剩余0）。

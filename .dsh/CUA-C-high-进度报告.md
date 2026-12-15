@@ -42,13 +42,13 @@
 ### 执行器/Attempt（已纳入输入与截图）
 - 四类输入与 screenshot 均已拆为 prepare 期确认/立即 Close + `PreparedCall::m_cuaAttempt` + run 期 execute/cancel；screenshot Attempt run成功安装 Captured 并经 Executor 可信工具名抽取带tag图片，仍可供下一请求 manifest→Armed。
 - 自动化覆盖输入/截图执行前取消零 dispatch、execute 幂等；输入在途 cancel 返回 helper partial CANCELLED；**screenshot 在途 cancel 专项并发测试已补**：cancel 待定 uncertain/null，backend.cancelActive恰1次，helper CANCELLED(error)终态保留且不安装假 Captured，execute/cancel幂等，Manager仍Ready/denied0。
-- F12 已接入 InputHandler/AgentLoop 活动 Attempt：无确认时取消当前 Attempt，在途转发 backend.cancelActive；输入与 screenshot pending 确认时 Manager `inputConfirmationPending`→REPL根据Cancel标记返回 `CLFCuaConfirmDecision::Cancel`，Manager 关闭观察、**不拉黑 token**、not-ready `CUA_CANCELLED/cancelled`。未做真实 FTXUI 手工 F12 smoke/事件级自动化。
+- F12 已接入 InputHandler/AgentLoop 活动 Attempt：无确认时取消当前 Attempt，在途转发 backend.cancelActive；输入与 screenshot pending 确认时 Manager `inputConfirmationPending`→REPL根据Cancel标记返回 `CLFCuaConfirmDecision::Cancel`，Manager 关闭观察、**不拉黑 token**、not-ready `CUA_CANCELLED/cancelled`。**真实 FTXUI 终端人工 F12 smoke 已由用户实机完成并通过**（screenshot/type_text pending F12→CANCELLED denied0；同 token 重试成功；非Allow→ACCESS_DENIED denied1；图1–14）；InputHandler 事件级自动测试仍未补。
 - REPL 60s 超时现已经 `CLFEventBus::publishRequestAndWaitResult` 区分 TimedOut→Manager Timeout（用户拒绝仍 Deny）；未做真实等待60s的终端 smoke。
 - 并发/取消后 partial 结果已由 Manager 映射并测试；UI 实时状态事件/徽标仍只最小命令与最终 ToolFinished 文案。
 
 ### TUI/实机
-- 未在真实 FTXUI 终端手工选择确认条做 smoke；现有证据为提示纯函数测试、REPL 编译接线、命令行为测试。
-- `/computer` 的实际启动→Ready→截图确认条→Armed→动作确认→关闭全链路在自动化测试（含 mock HTTP/真实 helper）覆盖；另已用显式 `CLF_CUA_LIVE_AUTOTEST=1` QA-only one-shot 开关完成真实 API/视觉模型 LIVE（自动 Allow，非人工确认条）。人工 FTXUI 选择确认条仍未做。
+- 真实 FTXUI 终端人工确认条/F12 smoke 已通过（`.dsh/CUA-LIVE-验证报告.md §7`，`.dsh/plans/test/screen/图1–14` 本地截图）：正向 screenshot Allow/真实视觉读取；screenshot pending F12 Cancel；type_text pending 确认条无正文明文且 F12 Cancel `CANCELLED dispatched false`；status denied0；同token重试 captured；非Allow/超时→ACCESS_DENIED denied1。自动化侧的 InputHandler 事件级F12单测仍未补（人工实机证据已存在）。
+- `/computer` 的真实启动→Ready→人工确认条→Armed→动作确认→关闭全链路已由上述人工 smoke + QA-only `CLF_CUA_LIVE_AUTOTEST=1` 真实 API/视觉模型 LIVE 证据覆盖。
 - 状态事件/状态徽标/实时刷新仅最小命令与最终 ToolFinished 文案，未完成完整视觉与状态恢复。
 
 ### 整体验收
@@ -59,4 +59,4 @@
 ## 4. 接手建议
 
 1. 先读 `.dsh/PROGRESS.md` 最新 Round 记录及本报告。
-2. 仅余真实 TTY 下的 TUI F12/确认条人工 smoke；随后决定是否签整体 PASS。
+2. 真实 TTY 下的 TUI F12/确认条人工 smoke 已完成；用户可审阅 `.dsh/CUA-LIVE-验证报告.md` 与截图后决定是否签整体验收 PASS（本报告不代签）。
