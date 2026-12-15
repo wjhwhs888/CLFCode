@@ -78,6 +78,56 @@ suite qa_CLFCuaInputPlan = [] {
         const auto over = planTypeText(std::string(2049, 'x'));
         expect(over.m_error == CLFInputPlanError::TextTooLong && over.m_messages.empty());
     };
+    "press_key：仅白名单单键，两个事件 down→up，无 modifiers；扩展键 bit24；非法/组合名拒绝"_test = [] {
+        const auto enter = planPressKey("Enter");
+        expect(enter.ok() && enter.m_messages.size() == 2u);
+        expect(enter.m_messages[0].m_message == CLFWinMessage::KeyDown);
+        expect(enter.m_messages[0].m_wParam == 0x0Du);
+        expect(enter.m_messages[0].m_lParam == 1);
+        expect(enter.m_messages[1].m_message == CLFWinMessage::KeyUp);
+        expect(enter.m_messages[1].m_wParam == 0x0Du);
+        expect((enter.m_messages[1].m_lParam & (1ll << 30)) != 0);
+        expect((enter.m_messages[0].m_lParam & (1ll << 24)) == 0);
+        const auto del = planPressKey("Delete");
+        expect(del.ok() && del.m_messages[0].m_wParam == 0x2Eu);
+        expect((del.m_messages[0].m_lParam & (1ll << 24)) != 0);
+        expect((del.m_messages[1].m_lParam & (1ll << 24)) != 0);
+        expect(planPressKey("ArrowLeft").m_messages[0].m_wParam == 0x25u);
+        expect(planPressKey("F1").m_messages[0].m_wParam == 0x70u);
+        expect(planPressKey("F12").m_messages[0].m_wParam == 0x7Bu);
+        expect(planPressKey("A").m_messages[0].m_wParam == 'A');
+        expect(planPressKey("9").m_messages[0].m_wParam == '9');
+        expect(planPressKey("PageDown").m_messages[0].m_wParam == 0x22u);
+        for (const char* bad : {"F0", "F13", "f1", "Ctrl+A", "Enter ", "", "Arrow"}) {
+            const auto r = planPressKey(bad);
+            expect(r.m_error == CLFInputPlanError::InvalidKey && r.m_messages.empty());
+        }
+    };
+    "scroll：恰一轴；zDelta 方向/倍率、负屏幕坐标打包、零/双轴/溢出/越界拒绝且零消息"_test = [] {
+        const auto vy = planScroll(0, 3, 100, 200);
+        expect(vy.ok() && vy.m_messages.size() == 1u);
+        expect(vy.m_messages[0].m_message == CLFWinMessage::MouseWheel);
+        expect(vy.m_messages[0].m_wParam == (360u << 16));
+        expect(vy.m_messages[0].m_lParam == static_cast<std::intptr_t>(0x00C80064));
+        const auto neg = planScroll(0, -2, -5, -6);
+        expect(neg.ok());
+        const auto wPacked = static_cast<std::uint16_t>(neg.m_messages[0].m_wParam >> 16);
+        expect(static_cast<std::int16_t>(wPacked) == -240);
+        const auto lp = static_cast<std::uintptr_t>(neg.m_messages[0].m_lParam);
+        expect(static_cast<std::uint16_t>(lp & 0xFFFF) == static_cast<std::uint16_t>(-5));
+        expect(static_cast<std::uint16_t>((lp >> 16) & 0xFFFF) == static_cast<std::uint16_t>(-6));
+        const auto hxPos = planScroll(1, 0, 0, 0);
+        expect(hxPos.ok() && hxPos.m_messages[0].m_message == CLFWinMessage::MouseHorizontalWheel);
+        expect(static_cast<std::int16_t>(static_cast<std::uint16_t>(hxPos.m_messages[0].m_wParam >> 16)) == -120);
+        const auto hxNeg = planScroll(-1, 0, 0, 0);
+        expect(static_cast<std::int16_t>(static_cast<std::uint16_t>(hxNeg.m_messages[0].m_wParam >> 16)) == 120);
+        for (const auto& r : {planScroll(0, 0, 0, 0), planScroll(1, 1, 0, 0)}) {
+            expect(!r.ok() && r.m_messages.empty());
+        }
+        expect(planScroll(0, 3, 0, 0).ok());
+        expect(planScroll(0, 274, 0, 0).m_error == CLFInputPlanError::ScrollDeltaOutOfRange);
+        expect(planScroll(0, 1, 40000, 0).m_error == CLFInputPlanError::CoordinateOutOfRange);
+    };
 };
 
 int main() {}

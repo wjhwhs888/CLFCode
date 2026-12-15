@@ -88,4 +88,63 @@ CLFCuaInputPlan planTypeText(std::string_view utf8) {
     return plan;
 }
 
+CLFCuaInputPlan planPressKey(std::string_view keyName) {
+    unsigned int vk = 0;
+    bool extended = false;
+    auto isBetween = [&](char lo, char hi) {
+        return keyName.size() == 1 && keyName[0] >= lo && keyName[0] <= hi;
+    };
+    if (isBetween('A', 'Z')) vk = static_cast<unsigned int>(keyName[0]);
+    else if (isBetween('0', '9')) vk = static_cast<unsigned int>(keyName[0]);
+    else if (keyName == "Enter") vk = 0x0D;
+    else if (keyName == "Escape") vk = 0x1B;
+    else if (keyName == "Tab") vk = 0x09;
+    else if (keyName == "Backspace") vk = 0x08;
+    else if (keyName == "Space") vk = 0x20;
+    else if (keyName == "ArrowLeft") { vk = 0x25; extended = true; }
+    else if (keyName == "ArrowUp") { vk = 0x26; extended = true; }
+    else if (keyName == "ArrowRight") { vk = 0x27; extended = true; }
+    else if (keyName == "ArrowDown") { vk = 0x28; extended = true; }
+    else if (keyName == "Home") { vk = 0x24; extended = true; }
+    else if (keyName == "End") { vk = 0x23; extended = true; }
+    else if (keyName == "PageUp") { vk = 0x21; extended = true; }
+    else if (keyName == "PageDown") { vk = 0x22; extended = true; }
+    else if (keyName == "Insert") { vk = 0x2D; extended = true; }
+    else if (keyName == "Delete") { vk = 0x2E; extended = true; }
+    else if (keyName.size() >= 2 && keyName.size() <= 3 && keyName[0] == 'F') {
+        int n = 0;
+        for (std::size_t i = 1; i < keyName.size(); ++i) {
+            if (keyName[i] < '0' || keyName[i] > '9') { n = 0; break; }
+            n = n * 10 + (keyName[i] - '0');
+        }
+        if (n >= 1 && n <= 12) vk = static_cast<unsigned int>(0x70 + n - 1);
+    }
+    if (vk == 0) return failure(CLFInputPlanError::InvalidKey);
+    const std::intptr_t ext = extended ? (static_cast<std::intptr_t>(1) << 24) : 0;
+    // KEYUP 设置 previous-state(bit30) 与 transition(bit31)；repeat count=1。
+    const std::intptr_t downLp = 1 | ext;
+    const std::intptr_t upLp = 1 | ext | (static_cast<std::intptr_t>(1) << 30) |
+                               (static_cast<std::intptr_t>(1) << 31);
+    CLFCuaInputPlan plan;
+    plan.m_messages.push_back({CLFWinMessage::KeyDown, static_cast<std::uintptr_t>(vk), downLp});
+    plan.m_messages.push_back({CLFWinMessage::KeyUp, static_cast<std::uintptr_t>(vk), upLp});
+    return plan;
+}
+
+CLFCuaInputPlan planScroll(int deltaX, int deltaY, int screenX, int screenY) {
+    if (deltaX == 0 && deltaY == 0) return failure(CLFInputPlanError::ScrollNoDelta);
+    if (deltaX != 0 && deltaY != 0) return failure(CLFInputPlanError::ScrollBothAxes);
+    if (screenX < -32768 || screenX > 32767 || screenY < -32768 || screenY > 32767)
+        return failure(CLFInputPlanError::CoordinateOutOfRange);
+    const long long z = deltaY != 0 ? 120LL * deltaY : -120LL * deltaX;
+    if (z < -32768 || z > 32767) return failure(CLFInputPlanError::ScrollDeltaOutOfRange);
+    const std::uintptr_t packedDelta =
+        static_cast<std::uintptr_t>(static_cast<std::uint16_t>(static_cast<std::int16_t>(z)));
+    CLFCuaInputPlan plan;
+    plan.m_messages.push_back({deltaY != 0 ? CLFWinMessage::MouseWheel : CLFWinMessage::MouseHorizontalWheel,
+                               packedDelta << 16,
+                               makeLParam(screenX, screenY)});
+    return plan;
+}
+
 } // namespace CLF::CLFCua
