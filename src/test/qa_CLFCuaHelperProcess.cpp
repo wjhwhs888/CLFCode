@@ -8,6 +8,7 @@
 #include <cstring>
 #include <atomic>
 #include <future>
+#include <mutex>
 #include <thread>
 #include <string>
 #include <vector>
@@ -46,8 +47,18 @@ CLFDecodeResult recvResp(HANDLE out) {
     return decodeFrame(std::string_view(b.data(), b.size()));
 }
 HANDLE g_busyEntered = nullptr;
+std::mutex g_rawCharsMutex;
+std::wstring g_rawChars;
 LRESULT CALLBACK busyCharWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_CHAR) { SetEvent(g_busyEntered); Sleep(80); return 0; }
+    if (msg == WM_CHAR) {
+        {
+            std::lock_guard<std::mutex> lock(g_rawCharsMutex);
+            g_rawChars.push_back(static_cast<wchar_t>(wp));
+        }
+        SetEvent(g_busyEntered);
+        Sleep(80);
+        return 0;
+    }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 }
@@ -97,7 +108,13 @@ suite qa_CLFCuaHelperProcess = [] {
         expect(target != nullptr && g_busyEntered);
         wchar_t idbuf[32]{}; std::swprintf(idbuf, 32, L"0x%llX", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(target)));
         std::string wid; for (wchar_t c : std::wstring(idbuf)) wid.push_back(static_cast<char>(c));
-        expect(sendReq(inW, 10, CLFCuaMethod::TypeText, nlohmann::json{{"window_id", wid}, {"text", "ABCDEFGHIJ"}}));
+        const std::wstring sentinelText = L"S3cr3t-秘密-Z9"; // 12 UTF-16 code units；含中文哨兵
+        const std::string sentinelUtf8 = "S3cr3t-秘密-Z9";
+        {
+            std::lock_guard<std::mutex> lock(g_rawCharsMutex);
+            g_rawChars.clear();
+        }
+        expect(sendReq(inW, 10, CLFCuaMethod::TypeText, nlohmann::json{{"window_id", wid}, {"text", sentinelUtf8}}));
         expect(WaitForSingleObject(g_busyEntered, 2000) == WAIT_OBJECT_0);
         expect(sendReq(inW, 11, CLFCuaMethod::ListWindows, nlohmann::json::object()));
         const auto busy = recvResp(outR);
@@ -108,7 +125,27 @@ suite qa_CLFCuaHelperProcess = [] {
         const auto typed = recvResp(outR);
         expect(typed.m_status == CLFDecodeStatus::Ok && typed.m_frame.m_id == 10u && typed.m_frame.m_ok);
         if (typed.m_status == CLFDecodeStatus::Ok && typed.m_frame.m_ok)
-            expect(typed.m_frame.m_result.value("sent_utf16_units", -1) == 10);
+            expect(typed.m_frame.m_result.value("sent_utf16_units", -1) == 12);
+        // HT-08：目标实际收到完整 UTF-16 哨兵；响应 JSON 不回显正文；stderr 独立文件最终为空。
+        {
+            std::lock_guard<std::mutex> lock(g_rawCharsMutex);
+            expect(g_rawChars == sentinelText);
+        }
+        expect(typed.m_frame.m_result.dump().find(sentinelUtf8) == std::string::npos);
+        expect(typed.m_frame.m_result.dump().find("S3cr3t") == std::string::npos);
+
+        // 非法控制字符：前置拒绝、零新增 WM_CHAR、错误 message 不回显正文哨兵。
+        const std::string rejectedSentinel = "TopS3cret\n不能回显";
+        expect(sendReq(inW, 13, CLFCuaMethod::TypeText, nlohmann::json{{"window_id", wid}, {"text", rejectedSentinel}}));
+        const auto badType = recvResp(outR);
+        expect(badType.m_status == CLFDecodeStatus::Ok && badType.m_frame.m_id == 13u);
+        expect(!badType.m_frame.m_ok && badType.m_frame.m_error.m_code == "CUA_INPUT_UNSUPPORTED");
+        expect(badType.m_frame.m_error.m_message.find("TopS3cret") == std::string::npos);
+        expect(badType.m_frame.m_error.m_message.find("不能回显") == std::string::npos);
+        {
+            std::lock_guard<std::mutex> lock(g_rawCharsMutex);
+            expect(g_rawChars == sentinelText);
+        }
         PostThreadMessageW(tid, WM_QUIT, 0, 0); pump.join();
         CloseHandle(g_busyEntered); g_busyEntered = nullptr;
         expect(sendReq(inW, 2, CLFCuaMethod::ListWindows, nlohmann::json::object()));
