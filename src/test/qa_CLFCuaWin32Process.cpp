@@ -327,6 +327,9 @@ suite qa_CLFCuaWin32Process = [] {
                 CLFCuaFrame rejected;
                 expect(!proc.request(CLFCuaMethod::ListWindows, nlohmann::json::object(), rejected, err));
                 expect(err == "faulted");
+                std::string queuedErr;
+                expect(!proc.sendQueuedRequest(CLFCuaMethod::ListWindows, nlohmann::json::object(), queuedErr));
+                expect(queuedErr == "faulted");
             }
             // 不自动重启；显式重新 start 才是新 generation，重置进程层状态并能重新握手。
             expect(proc.start(helper, err));
