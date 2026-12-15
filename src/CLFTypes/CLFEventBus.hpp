@@ -51,6 +51,9 @@ enum class ChannelPolicy {
     Coalescing, // 增量帧：满时丢队内最旧、保留最新；容量默认 256
 };
 
+// ConfirmRequested 等待结果：与旧 bool API 不同，可区分用户拒绝与等待超时。
+enum class CLFRequestWaitResult { Accepted, Rejected, TimedOut };
+
 // 订阅句柄（退订用；析构不自动退订——生命周期由订阅方管理）
 class CLFEventBus;
 struct CLFSubscription {
@@ -88,6 +91,8 @@ public:
     // 用户拍板 60s——挂机场景不无限卡任务）
     bool publishRequestAndWait(CLFAgentEvent request,
                                std::chrono::milliseconds timeout);
+    CLFRequestWaitResult publishRequestAndWaitResult(CLFAgentEvent request,
+                                                     std::chrono::milliseconds timeout);
 
     // 退订（幂等）：置该订阅停止、分发线程退出；队列保留可 drain
     void unsubscribe(int subId);

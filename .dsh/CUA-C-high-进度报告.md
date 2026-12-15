@@ -20,7 +20,7 @@
 | 隐私摘要 | 所有 `computer_` 工具 keyParam 仅 action+合法 token，绝不回退原文/正文 | `bba1a24` |
 | AgentLoop/main 接线 | main 按配置装配真实 backend/manager/observer/六工具；`/vision` setter、`/model` 切换自动同步 Manager gate 并关闭观察；`setComputerUseManager` 注入 Executor | `a6174f8` |
 | TUI 命令 | `/computer [on|off|status]` 注册与行为；`/help` 同源；`/vision off/on`、模型切换清 Captured/Armed；非法参数不改状态 | `a6174f8` `48766f7` |
-| 交互确认 | REPL 复用 ConfirmRequested 事件/终端确认条；安全提示渲染（动作类别/脱敏标题/应用/PID；无正文/按键/token/ESC） | `b5925b4` |
+| 交互确认 | REPL 复用 ConfirmRequested 事件/终端确认条；安全提示渲染（动作类别/脱敏标题/应用/PID；无正文/按键/token/ESC）；等待结果三态 Accepted/Rejected/TimedOut，REPL 分别映射 Allow/Deny/Timeout | `b5925b4` 及本轮 |
 | 自动化闭环 | mock HTTP 驱动真实 AgentLoop：模型 screenshot→Executor/Manager captured→请求体真实携图→manifest 自动 Armed→模型 click→最终答复；另有真实 helper+真实窗口端到端 | `50a480a` `3e5bf2a` |
 
 ## 2. 最新实测
@@ -41,7 +41,7 @@
 ### 执行器/Attempt（重点）
 - 当前 CUA 工具在 Executor `run` 调 handler 后由 Manager 同步确认并执行；**尚未拆成** prepare 期预授权/确认、`PreparedCall::m_cuaAttempt`、run 期 Attempt 执行/取消的统一协议。
 - F12 取消当前进行中的 CUA 确认/Attempt 未实现；ESC/Ctrl+C 仍走原 AgentLoop 中断路径。
-- Manager 的 `CLFCuaConfirmDecision::Timeout` 枚举有测试，但 REPL 60s 超时 false 当前统一映射 Deny，尚未区分 Timeout。
+- REPL 60s 超时现已经 `CLFEventBus::publishRequestAndWaitResult` 区分 TimedOut→Manager Timeout（用户拒绝仍 Deny）；未做真实等待60s的终端 smoke。
 - 并发 Attempt/取消后 partial 结果与 UI 实时状态事件的完整集成未做。
 
 ### TUI/实机
@@ -57,5 +57,5 @@
 ## 4. 接手建议
 
 1. 先读 `.dsh/PROGRESS.md` 最新 Round 记录及本报告。
-2. 首先重构 Attempt：Manager 提供 prepare authorize/confirm→Attempt handle；Executor PreparedCall 持 Attempt；run 执行并可 cancel；同步整理 REPL 超时枚举与 F12。
+2. 首先重构 Attempt：Manager 提供 prepare authorize/confirm→Attempt handle；Executor PreparedCall 持 Attempt；run 执行并可 cancel；并补 F12。
 3. 再做真实 FTXUI 手工 smoke 与真实 API LIVE，记录证据并决定是否签整体 PASS。

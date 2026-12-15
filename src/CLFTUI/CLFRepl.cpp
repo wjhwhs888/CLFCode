@@ -151,9 +151,15 @@ CLFRepl::CLFRepl(CLF::CLFCore::CLFAgentLoop& agent, const std::string& historyDi
             req.m_type = CLF::CLFTypes::CLFEventType::ConfirmRequested;
             req.m_requestId = "cua-confirm-" + std::to_string(++s_cuaConfirmSeq);
             req.m_prompt = CLF::CLFCore::formatComputerUseConfirmPrompt(request);
-            const bool accepted = bus->publishRequestAndWait(req, std::chrono::seconds(60));
-            return accepted ? CLF::CLFCore::CLFCuaConfirmDecision::Allow
-                            : CLF::CLFCore::CLFCuaConfirmDecision::Deny;
+            switch (bus->publishRequestAndWaitResult(req, std::chrono::seconds(60))) {
+            case CLF::CLFTypes::CLFRequestWaitResult::Accepted:
+                return CLF::CLFCore::CLFCuaConfirmDecision::Allow;
+            case CLF::CLFTypes::CLFRequestWaitResult::TimedOut:
+                return CLF::CLFCore::CLFCuaConfirmDecision::Timeout;
+            case CLF::CLFTypes::CLFRequestWaitResult::Rejected:
+            default:
+                return CLF::CLFCore::CLFCuaConfirmDecision::Deny;
+            }
         });
     }
     // A5：Tips 行（默认 5s 轮播 / 300s 静默阈值；数据源 config/tips.txt +

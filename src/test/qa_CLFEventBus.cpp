@@ -179,6 +179,37 @@ const boost::ut::suite<"CLFEventBus"> tests = [] {
         expect(ok);   // 收到 accepted=true
     };
 
+    "B8b publishRequestAndWaitResult 区分 Accepted / Rejected / TimedOut；旧bool API拒/超时仍false"_test = [] {
+        const auto ask = [](bool accepted) {
+            CLFEventBus bus(false);
+            std::thread responder([&] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                CLFAgentEvent reply;
+                reply.m_type = CLFEventType::ConfirmResponse;
+                reply.m_requestId = "req-cua-result";
+                reply.m_accepted = accepted;
+                bus.publish(reply);
+            });
+            CLFAgentEvent req;
+            req.m_type = CLFEventType::ConfirmRequested;
+            req.m_requestId = "req-cua-result";
+            req.m_prompt = "CUA确认";
+            const auto result = bus.publishRequestAndWaitResult(req, std::chrono::milliseconds(1000));
+            responder.join();
+            return result;
+        };
+        expect(ask(true) == CLF::CLFTypes::CLFRequestWaitResult::Accepted);
+        expect(ask(false) == CLF::CLFTypes::CLFRequestWaitResult::Rejected);
+        CLFEventBus bus(false);
+        CLFAgentEvent req;
+        req.m_type = CLFEventType::ConfirmRequested;
+        req.m_requestId = "req-cua-timeout";
+        req.m_prompt = "CUA确认";
+        expect(bus.publishRequestAndWaitResult(req, std::chrono::milliseconds(60)) ==
+               CLF::CLFTypes::CLFRequestWaitResult::TimedOut);
+        expect(!bus.publishRequestAndWait(req, std::chrono::milliseconds(30)));
+    };
+
     "B9 超时默认拒绝：无应答 → false（60s 语义的测试缩时版）"_test = [] {
         CLFEventBus bus(false);
         CLFAgentEvent req;

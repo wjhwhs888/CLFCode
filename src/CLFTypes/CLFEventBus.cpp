@@ -145,8 +145,8 @@ void CLFEventBus::publish(CLFAgentEvent ev) {
     }
 }
 
-bool CLFEventBus::publishRequestAndWait(CLFAgentEvent request,
-                                        std::chrono::milliseconds timeout) {
+CLFRequestWaitResult CLFEventBus::publishRequestAndWaitResult(CLFAgentEvent request,
+                                                               std::chrono::milliseconds timeout) {
     std::mutex replyMutex;
     std::condition_variable replyCv;
     bool replied = false;
@@ -161,15 +161,23 @@ bool CLFEventBus::publishRequestAndWait(CLFAgentEvent request,
         slot.acceptedPtr = &accepted;
     }
     publish(std::move(request));
+    bool gotReply = false;
     {
         std::unique_lock<std::mutex> rlk(replyMutex);
-        replyCv.wait_for(rlk, timeout, [&] { return replied; });
+        gotReply = replyCv.wait_for(rlk, timeout, [&] { return replied; });
     }
     {
         std::lock_guard<std::mutex> lk(m_mutex);
         m_pending.erase(request.m_requestId);
     }
-    return accepted;  // 超时未答复 → false（默认拒绝语义）
+    if (!gotReply) return CLFRequestWaitResult::TimedOut;
+    return accepted ? CLFRequestWaitResult::Accepted : CLFRequestWaitResult::Rejected;
+}
+
+bool CLFEventBus::publishRequestAndWait(CLFAgentEvent request,
+                                        std::chrono::milliseconds timeout) {
+    // 旧语义保真：只有明确 accepted=true 才 true；reject/timeout 均 false。
+    return publishRequestAndWaitResult(std::move(request), timeout) == CLFRequestWaitResult::Accepted;
 }
 
 void CLFEventBus::unsubscribe(int subId) {
