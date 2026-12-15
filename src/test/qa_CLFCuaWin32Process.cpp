@@ -74,6 +74,15 @@ LRESULT CALLBACK slowKeyDownProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_KEYUP) { ++g_slowKeyUps; return 0; }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
+HANDLE g_firstCancelChar = nullptr;
+std::atomic<int> g_cancelChars{0};
+LRESULT CALLBACK cancelableTypeProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_CHAR) {
+        if (++g_cancelChars == 1) { SetEvent(g_firstCancelChar); Sleep(100); }
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
 }
 suite qa_CLFCuaWin32Process = [] {
     "真实父侧 start→hello→list_windows→shutdown；仅list管道继承、同目录exe、正常退出"_test = [] {
@@ -756,6 +765,46 @@ suite qa_CLFCuaWin32Process = [] {
         }
         PostThreadMessageW(tid.load(), WM_QUIT, 0, 0); pump.join(); UnregisterClassW(cls.c_str(), inst);
         expect(g_slowKeyDowns.load() == 1 && g_slowKeyUps.load() == 0);
+    };
+    "真实在途取消的type_text：首字符处理后cancel accepted:true→CUA_CANCELLED/partial/sent_units=1，只到达A"_test = [] {
+        g_cancelChars = 0;
+        const auto cls = L"CLFCuaCancelableTypeProbe_" + std::to_wstring(GetCurrentProcessId());
+        HINSTANCE inst = GetModuleHandleW(nullptr);
+        WNDCLASSW wc{}; wc.lpfnWndProc = cancelableTypeProc; wc.hInstance = inst; wc.lpszClassName = cls.c_str();
+        RegisterClassW(&wc);
+        HANDLE first = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        g_firstCancelChar = first;
+        std::promise<HWND> ready; std::atomic<DWORD> tid{0};
+        std::thread pump([&]() { tid = GetCurrentThreadId();
+            HWND h = CreateWindowExW(0, cls.c_str(), L"cancelable type target", WS_OVERLAPPEDWINDOW,
+                                     60, 60, 260, 160, nullptr, nullptr, inst, nullptr);
+            ShowWindow(h, SW_SHOWNOACTIVATE); UpdateWindow(h); ready.set_value(h);
+            MSG msg{}; while (GetMessageW(&msg, nullptr, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); } });
+        HWND target = ready.get_future().get();
+        wchar_t self[MAX_PATH]{}; GetModuleFileNameW(nullptr, self, MAX_PATH);
+        const std::wstring helper = (std::filesystem::path(self).parent_path() / L"CLFCuaHelper.exe").wstring();
+        CLFCuaWin32HelperProcess proc; std::string err;
+        expect(target != nullptr && first != nullptr && proc.start(helper, err));
+        if (target && first && proc.running()) {
+            expect(proc.handshake(err));
+            wchar_t idbuf[32]{}; std::swprintf(idbuf, 32, L"0x%llX", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(target)));
+            std::string id; for (wchar_t c : std::wstring(idbuf)) id.push_back(static_cast<char>(c));
+            proc.setReadTimeoutMs(3000);
+            CLFCuaFrame r, ack;
+            expect(proc.request(CLFCuaMethod::TypeText, nlohmann::json{{"window_id", id}, {"text", "ABCDE"}}, r, err,
+                [&](std::uint64_t) { WaitForSingleObject(first, 2000); }, &ack));
+            expect(ack.m_ok && ack.m_result["accepted"].get<bool>() && ack.m_result["reason"] == "cancel_requested");
+            expect(!r.m_ok && r.m_error.m_code == "CUA_CANCELLED");
+            expect(r.m_error.m_dispatched && r.m_error.m_uncertain && r.m_error.m_message.empty());
+            expect(r.m_error.m_sentUtf16Units.has_value() && *r.m_error.m_sentUtf16Units == 1);
+            expect(g_cancelChars.load() == 1);
+            proc.setReadTimeoutMs(0);
+            expect(proc.shutdown(err));
+        }
+        g_firstCancelChar = nullptr;
+        PostThreadMessageW(tid.load(), WM_QUIT, 0, 0); pump.join();
+        if (first) CloseHandle(first);
+        UnregisterClassW(cls.c_str(), inst);
     };
 };
 int main() {}

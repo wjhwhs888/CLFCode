@@ -9,6 +9,7 @@
 #endif
 #include <windows.h>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 #include "CLFComputerUse/CLFCuaProtocol.hpp"
@@ -30,7 +31,10 @@ public:
     CLFCuaWin32HelperProcess(const CLFCuaWin32HelperProcess&) = delete;
     CLFCuaWin32HelperProcess& operator=(const CLFCuaWin32HelperProcess&) = delete;
     bool start(const std::wstring& helperPath, std::string& error);
-    bool request(CLFCuaMethod method, const nlohmann::json& params, CLFCuaFrame& response, std::string& error);
+    // afterWrite(请求id) 在请求帧已写出、开始读响应前被调用；可用于等外部事件后由本方法
+    // 立即发一条 cancel 控制帧。给出后必须同时收齐目标终态与 cancelAck 才返回。
+    bool request(CLFCuaMethod method, const nlohmann::json& params, CLFCuaFrame& response, std::string& error,
+                 const std::function<void(std::uint64_t)>& afterWrite = {}, CLFCuaFrame* cancelAck = nullptr);
     // 启动唯一握手：hello + validateHelloResult，默认 3s 墙钟上限；保存 helperVersion/sessionLocked。
     bool handshake(std::string& error);
     std::string helperVersion() const { return m_helperVersion; }

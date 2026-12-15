@@ -98,7 +98,8 @@ bool CLFCuaWin32HelperProcess::readFrame(CLFCuaFrame& frame, std::string& error)
     if (d.m_status != CLFDecodeStatus::Ok || !d.m_frame.m_isResponse) { error = d.m_error.empty() ? "bad response" : d.m_error; return false; }
     frame = d.m_frame; return true;
 }
-bool CLFCuaWin32HelperProcess::request(CLFCuaMethod method, const nlohmann::json& params, CLFCuaFrame& response, std::string& error) {
+bool CLFCuaWin32HelperProcess::request(CLFCuaMethod method, const nlohmann::json& params, CLFCuaFrame& response, std::string& error,
+                                       const std::function<void(std::uint64_t)>& afterWrite, CLFCuaFrame* cancelAck) {
     if (m_faulted) { error = "faulted"; return false; }
     if (!m_process) { error = "not started"; return false; }
     if (method == CLFCuaMethod::Hello && !m_helperVersion.empty()) { error = "already ready"; return false; }
@@ -109,12 +110,33 @@ bool CLFCuaWin32HelperProcess::request(CLFCuaMethod method, const nlohmann::json
     std::vector<std::uint8_t> out;
     if (!encodeRequest(id, method, params, out, error)) return false;
     if (!writeFrame(out, error)) return false;
-    if (!readFrame(response, error)) {
-        if (error == "timeout") m_pending.markTimedOut(id);
-        return false;
+    std::uint64_t cancelId = 0;
+    if (afterWrite) {
+        afterWrite(id);
+        cancelId = m_pending.allocateId();
+        m_lastId = cancelId;
+        if (!m_pending.openCancel(cancelId, id)) { error = "cancel pending open failed"; return false; }
+        std::vector<std::uint8_t> cancelOut;
+        if (!encodeRequest(cancelId, CLFCuaMethod::Cancel, nlohmann::json{{"target_id", id}}, cancelOut, error) ||
+            !writeFrame(cancelOut, error)) return false;
     }
-    if (response.m_id != id) { error = "id mismatch"; return false; }
-    if (m_pending.terminalResponse(id) != CLFCuaDelivery::Delivered) { error = "pending terminal state"; return false; }
+    bool targetDone = false, cancelDone = cancelId == 0;
+    while (!targetDone || !cancelDone) {
+        CLFCuaFrame r;
+        if (!readFrame(r, error)) {
+            if (error == "timeout" && !targetDone) m_pending.markTimedOut(id);
+            return false;
+        }
+        if (r.m_id == id && !targetDone) {
+            if (m_pending.terminalResponse(id) != CLFCuaDelivery::Delivered) { error = "pending terminal state"; return false; }
+            response = r;
+            targetDone = true;
+        } else if (cancelId != 0 && r.m_id == cancelId && !cancelDone) {
+            if (m_pending.terminalResponse(cancelId) != CLFCuaDelivery::CancelAck) { error = "cancel ack state"; return false; }
+            if (cancelAck) *cancelAck = r;
+            cancelDone = true;
+        } else { error = "unexpected response id"; return false; }
+    }
     if (method == CLFCuaMethod::Hello) {
         if (!response.m_ok) { m_faulted = true; return true; }  // 调用方/handshake检查 !ok
         std::string helloError;
