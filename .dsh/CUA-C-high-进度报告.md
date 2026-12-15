@@ -27,7 +27,7 @@
 ## 2. 最新实测
 
 - Debug 全量构建 exit 0。
-- `ctest --test-dir build -C Debug --output-on-failure -j6`：**60/60 passed，11.75s**（screenshot 在途取消收尾切片实测）。
+- `ctest --test-dir build -C Debug --output-on-failure -j6`：**60/60 passed，11.87s**（LIVE 键盘路由修复后实测）。
 - `.\bin\Debug\CLFCode.exe --version`：`v0.10.1`，exit 0。
 - `qa_CLFComputerUseManager`：**33 tests / 1036 asserts**；含真实 helper 端到端、mock AgentLoop 链与输入/截图 Attempt、执行前/在途取消并发/F12 Cancel 测试，连续5次独立运行全过。
 - `qa_CLFComputerUseTools`：**7 tests / 194 asserts**。
@@ -48,16 +48,15 @@
 
 ### TUI/实机
 - 未在真实 FTXUI 终端手工选择确认条做 smoke；现有证据为提示纯函数测试、REPL 编译接线、命令行为测试。
-- `/computer` 的实际启动→Ready→截图确认条→Armed→动作确认→关闭全链路只在自动化测试（含 mock HTTP/真实 helper）覆盖，未做人工 LIVE。
+- `/computer` 的实际启动→Ready→截图确认条→Armed→动作确认→关闭全链路在自动化测试（含 mock HTTP/真实 helper）覆盖；另已用显式 `CLF_CUA_LIVE_AUTOTEST=1` QA-only one-shot 开关完成真实 API/视觉模型 LIVE（自动 Allow，非人工确认条）。人工 FTXUI 选择确认条仍未做。
 - 状态事件/状态徽标/实时刷新仅最小命令与最终 ToolFinished 文案，未完成完整视觉与状态恢复。
 
 ### 整体验收
-- 真实 DeepSeek API + 真实视觉模型 LIVE 未运行（自动化用脚本 HTTP 与伪 PNG 头；真实 helper 截图另有实际窗口 PNG 用例）。
+- **真实 DeepSeek API + 真实视觉模型 LIVE 已部分运行并通过**：读 testCLFCode README 的真实基线成功；真实模型经六工具对 WinForms TextBox 实际 list/screenshot/视觉读取/click/type_text/press_key Enter 均验证生效（独立 TextBox 校验文件确认文本）。LIVE 发现键盘消息误发顶层/缺 WM_CHAR，修复后真实 API 再验证通过。详情见 `.dsh/CUA-LIVE-验证报告.md`。尚未做真实模型 `computer_scroll` LIVE、F12/确认条人工终端 smoke、真实模型改 testCLFCode 文件任务；未签整体验收。
 - E2E 代表应用、完整 HT 身份/ACL/并发锁细分、正式总验收报告与签署未完成。
 - `config/README.md`/模板已加 `computer_use.enabled`，但完整用户文档/排障/取消键说明仍待补。
 
 ## 4. 接手建议
 
 1. 先读 `.dsh/PROGRESS.md` 最新 Round 记录及本报告。
-2. 补 TUI F12/确认条实机 smoke 与 screenshot 在途取消专项测试；随后进行真实 API LIVE 与整体验收。
-3. 再做真实 FTXUI 手工 smoke 与真实 API LIVE，记录证据并决定是否签整体 PASS。
+2. 补 TUI F12/确认条人工终端 smoke、真实模型 scroll LIVE；随后决定是否签整体 PASS。

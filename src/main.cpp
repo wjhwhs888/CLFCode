@@ -1,10 +1,13 @@
 #include <filesystem>
+#include <chrono>
+#include <cstdlib>
 #include <exception>
 #include <fstream>
 #include <iostream>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <utility>
 
 #ifdef _WIN32
@@ -166,6 +169,32 @@ int main(int argc, char* argv[]) {
     }
 
     if (nonInteractive) {
+        // QA-only LIVE 自动化：仅显式设置 CLF_CUA_LIVE_AUTOTEST 且配置解锁时，
+        // 为 one-shot 测试自动开启会话并确认 CUA 动作。交互模式与未设置环境时绝不启用。
+        if (cuaManager && std::getenv("CLF_CUA_LIVE_AUTOTEST") != nullptr) {
+            cuaManager->setConfirmHandler([](const CLF::CLFCore::CLFComputerUseConfirmRequest& request) {
+                std::cerr << "[CUA-LIVE-QA] auto-approved action=" << request.m_action << std::endl;
+                return CLF::CLFCore::CLFCuaConfirmDecision::Allow;
+            });
+            const auto turnedOn = cuaManager->on();
+            if (!turnedOn.m_ok) {
+                std::cerr << "[CUA-LIVE-QA] on failed: " << turnedOn.m_errorCode << std::endl;
+                return 2;
+            }
+            for (int i = 0; i < 200; ++i) {
+                const auto state = cuaManager->state();
+                if (state == CLF::CLFCore::CLFComputerUseState::Ready) break;
+                if (state == CLF::CLFCore::CLFComputerUseState::Faulted ||
+                    state == CLF::CLFCore::CLFComputerUseState::Disabled) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            if (cuaManager->state() != CLF::CLFCore::CLFComputerUseState::Ready) {
+                const auto snap = cuaManager->snapshot();
+                std::cerr << "[CUA-LIVE-QA] not ready: " << snap.m_reasonCode << std::endl;
+                return 2;
+            }
+            std::cerr << "[CUA-LIVE-QA] ready helper=" << cuaManager->helperVersion() << std::endl;
+        }
         agent.setSecurityMode(args.allowWrite
             ? CLF::CLFCore::CLFSecurityMode::Auto
             : CLF::CLFCore::CLFSecurityMode::Analyze);

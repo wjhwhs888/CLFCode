@@ -128,6 +128,22 @@ suite qa_CLFCuaInputPlan = [] {
         expect(planScroll(0, 274, 0, 0).m_error == CLFInputPlanError::ScrollDeltaOutOfRange);
         expect(planScroll(0, 1, 40000, 0).m_error == CLFInputPlanError::CoordinateOutOfRange);
     };
+
+    "pressKeyCharUnit：EDIT无系统消息循环时的字符fallback映射；物理plan仍down/up两事件"_test = [] {
+        expect(pressKeyCharUnit("A").has_value() && *pressKeyCharUnit("A") == 'a');
+        expect(*pressKeyCharUnit("Z") == 'z');
+        expect(*pressKeyCharUnit("9") == '9');
+        expect(*pressKeyCharUnit("Space") == ' ');
+        expect(*pressKeyCharUnit("Enter") == '\r');
+        expect(*pressKeyCharUnit("Backspace") == '\b');
+        expect(*pressKeyCharUnit("Tab") == '\t');
+        for (const char* none : {"Delete", "Escape", "ArrowLeft", "Home", "F12", "", "EnterX"})
+            expect(!pressKeyCharUnit(none).has_value());
+        // 纯 plan 保持 C-low 钉子：Enter/字母仍恰 down→up，不在此层偷偷插入。
+        const auto enter = planPressKey("Enter");
+        expect(enter.ok() && enter.m_messages.size() == 2u);
+        expect(planPressKey("A").m_messages.size() == 2u);
+    };
 };
 
 int main() {}

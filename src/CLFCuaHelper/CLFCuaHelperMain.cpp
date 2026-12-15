@@ -91,6 +91,23 @@ bool sendInputFailure(std::uint64_t id, const CLFCuaSendOutcome& outcome, bool u
     return encodeResponseError(id, e, out, err) && writeAll(out);
 }
 
+// TypeText/PressKey 的 window_id 是顶层窗口；WM_CHAR/WM_KEYDOWN 必须投给该窗口线程
+// 当前持有焦点的后代控件（例如记事本/WinForms 的 EDIT）。仅接受 root 自身或其子窗口，
+// 拒绝同线程其他无关窗口；无可用焦点时回退 root（兼容直接收键的测试窗口）。
+HWND keyboardMessageTarget(HWND root) {
+    if (root == nullptr || !IsWindow(root)) return root;
+    DWORD pid = 0;
+    const DWORD threadId = GetWindowThreadProcessId(root, &pid);
+    if (threadId == 0) return root;
+    GUITHREADINFO info{};
+    info.cbSize = sizeof(info);
+    if (!GetGUIThreadInfo(threadId, &info)) return root;
+    const HWND focus = info.hwndFocus;
+    if (focus == nullptr || !IsWindow(focus)) return root;
+    if (focus == root || IsChild(root, focus)) return focus;
+    return root;
+}
+
 bool boolTrue(const nlohmann::json& p, const char* key) {
     auto it = p.find(key); return it != p.end() && it->is_boolean() && it->get<bool>();
 }
@@ -251,7 +268,8 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown,
             return sendError(id, "CUA_INVALID_PARAMS", "text");
         const auto plan = planTypeText(p["text"].get<std::string>());
         if (!plan.ok()) return sendError(id, "CUA_INPUT_UNSUPPORTED", "text must be BMP printable");
-        const auto out = sendInputMessagesBounded(*hwnd, plan.m_messages, kEventTimeoutMs, cancel);
+        const HWND target = keyboardMessageTarget(*hwnd);
+        const auto out = sendInputMessagesBounded(target, plan.m_messages, kEventTimeoutMs, cancel);
         if (!out.m_ok) return sendInputFailure(id, out, true);
         return sendOk(id, nlohmann::json{{"status", "ok"}, {"sent_utf16_units", out.m_processed}});
     }
@@ -261,14 +279,21 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown,
         auto hwnd = readHwnd(p); if (!hwnd) return sendError(id, "CUA_INVALID_PARAMS", "window_id");
         if (!p.contains("key") || !p["key"].is_string())
             return sendError(id, "CUA_INVALID_PARAMS", "key");
-        const auto plan = planPressKey(p["key"].get<std::string>());
+        const std::string keyName = p["key"].get<std::string>();
+        const auto plan = planPressKey(keyName);
         if (!plan.ok()) return sendError(id, "CUA_INPUT_UNSUPPORTED", "single whitelisted key only");
-        const auto out = sendInputMessagesBounded(*hwnd, plan.m_messages, kEventTimeoutMs, cancel);
+        const HWND target = keyboardMessageTarget(*hwnd);
+        auto messages = plan.m_messages;
+        // WM_KEYDOWN alone does not translate into text in EDIT/RichEdit without the
+        // system message loop for this target. Add the character between down/up.
+        if (const auto ch = pressKeyCharUnit(keyName); ch && messages.size() >= 2)
+            messages.insert(messages.begin() + 1, {CLFWinMessage::Char, *ch, 0});
+        const auto out = sendInputMessagesBounded(target, messages, kEventTimeoutMs, cancel);
         if (!out.m_ok) {
             // down 已成功而 up 失败/超时：在单事件上限内再尝试一次最终 KeyUp 释放。
-            if (out.m_processed > 0 && !plan.m_messages.empty() &&
-                plan.m_messages.back().m_message == CLFWinMessage::KeyUp) {
-                (void)sendInputMessagesBounded(*hwnd, {plan.m_messages.back()}, kEventTimeoutMs);
+            if (out.m_processed > 0 && !messages.empty() &&
+                messages.back().m_message == CLFWinMessage::KeyUp) {
+                (void)sendInputMessagesBounded(target, {messages.back()}, kEventTimeoutMs);
             }
             return sendInputFailure(id, out);
         }

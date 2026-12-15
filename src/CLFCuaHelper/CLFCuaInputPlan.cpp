@@ -147,4 +147,20 @@ CLFCuaInputPlan planScroll(int deltaX, int deltaY, int screenX, int screenY) {
     return plan;
 }
 
+std::optional<std::uint16_t> pressKeyCharUnit(std::string_view keyName) {
+    if (keyName.size() == 1) {
+        const char c = keyName[0];
+        if (c >= 'A' && c <= 'Z')
+            return static_cast<std::uint16_t>(c - 'A' + 'a');
+        if (c >= '0' && c <= '9')
+            return static_cast<std::uint16_t>(c);
+        return std::nullopt;
+    }
+    if (keyName == "Space") return static_cast<std::uint16_t>(' ');
+    if (keyName == "Enter") return static_cast<std::uint16_t>('\r');
+    if (keyName == "Backspace") return static_cast<std::uint16_t>('\b');
+    if (keyName == "Tab") return static_cast<std::uint16_t>('\t');
+    return std::nullopt;
+}
+
 } // namespace CLF::CLFCua

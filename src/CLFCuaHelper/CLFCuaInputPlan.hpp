@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -56,6 +57,11 @@ CLFCuaInputPlan planTypeText(std::string_view utf8);
 // 只接受名称精确匹配的字母 A-Z、数字0-9、Enter/Escape/Tab/Backspace/Space、
 // ArrowLeft/ArrowRight/ArrowUp/ArrowDown、Home/End/PageUp/PageDown/Insert/Delete、F1-F12。
 CLFCuaInputPlan planPressKey(std::string_view keyName);
+
+// 真实 EDIT/RichEdit 对纯 WM_KEYDOWN 的 Enter/字母不产生字符；真实投递层在 down/up
+// 之间为这些键补一个 WM_CHAR（小写字母反映无 Shift；数字/Space/Enter/Backspace/Tab）。
+// 纯 planPressKey 保持 down→up 两事件钉子不变；方向键/功能键/Delete 等无此 fallback。
+std::optional<std::uint16_t> pressKeyCharUnit(std::string_view canonicalKeyName);
 
 // scroll 恰好一个非零整数轴。垂直：zDelta=+120*deltaY；水平：zDelta=-120*deltaX。
 // wParam 高字为其 16-bit 有符号 zDelta；lParam 为 MAKELPARAM(screenX,screenY)。
