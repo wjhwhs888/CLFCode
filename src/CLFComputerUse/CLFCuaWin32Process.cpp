@@ -101,6 +101,8 @@ bool CLFCuaWin32HelperProcess::readFrame(CLFCuaFrame& frame, std::string& error)
 bool CLFCuaWin32HelperProcess::request(CLFCuaMethod method, const nlohmann::json& params, CLFCuaFrame& response, std::string& error) {
     if (m_faulted) { error = "faulted"; return false; }
     if (!m_process) { error = "not started"; return false; }
+    if (method == CLFCuaMethod::Hello && !m_helperVersion.empty()) { error = "already ready"; return false; }
+    if (method != CLFCuaMethod::Hello && m_helperVersion.empty()) { error = "not ready"; return false; }
     const auto id = m_pending.allocateId();
     m_lastId = id;
     if (!m_pending.openOrdinary(id)) { error = "pending open failed"; return false; }
@@ -113,6 +115,15 @@ bool CLFCuaWin32HelperProcess::request(CLFCuaMethod method, const nlohmann::json
     }
     if (response.m_id != id) { error = "id mismatch"; return false; }
     if (m_pending.terminalResponse(id) != CLFCuaDelivery::Delivered) { error = "pending terminal state"; return false; }
+    if (method == CLFCuaMethod::Hello) {
+        if (!response.m_ok) { m_faulted = true; return true; }  // 调用方/handshake检查 !ok
+        std::string helloError;
+        if (!validateHelloResult(response.m_result, helloError)) {
+            m_faulted = true; error = helloError; return false;
+        }
+        m_helperVersion = response.m_result["helperVersion"].get<std::string>();
+        m_sessionLocked = response.m_result["session_locked"].get<bool>();
+    }
     return true;
 }
 bool CLFCuaWin32HelperProcess::handshake(std::string& error) {
@@ -124,8 +135,7 @@ bool CLFCuaWin32HelperProcess::handshake(std::string& error) {
     if (!got) { m_faulted = true; return false; }
     if (!r.m_ok) { error = "hello error " + r.m_error.m_code; m_faulted = true; return false; }
     if (!validateHelloResult(r.m_result, error)) { m_faulted = true; return false; }
-    m_helperVersion = r.m_result["helperVersion"].get<std::string>();
-    m_sessionLocked = r.m_result["session_locked"].get<bool>();
+    if (m_helperVersion.empty()) { error = "hello metadata missing"; m_faulted = true; return false; }
     return true;
 }
 bool CLFCuaWin32HelperProcess::shutdown(std::string& error) {

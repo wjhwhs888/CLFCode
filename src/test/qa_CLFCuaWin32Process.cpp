@@ -24,6 +24,11 @@ suite qa_CLFCuaWin32Process = [] {
         if (!proc.running()) return;
         expect(proc.generation() == 1u);
         expect(!proc.faulted() && !proc.ready());
+        {
+            CLFCuaFrame early;
+            expect(!proc.request(CLFCuaMethod::ListWindows, nlohmann::json::object(), early, err));
+            expect(err == "not ready");
+        }
         expect(proc.handshake(err));
         expect(proc.ready() && !proc.faulted());
         expect(proc.helperVersion() == "cua-helper-0.1-c-low");
