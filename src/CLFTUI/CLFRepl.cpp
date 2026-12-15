@@ -22,6 +22,7 @@
 #include "CLFTUI/CLFScrollView.hpp"
 #include "CLFTUI/CLFTerminal.hpp"
 #include "CLFCore/CLFAgentLoop.hpp"
+#include "CLFCore/CLFComputerUsePrompt.hpp"
 #include "CLFCore/CLFConfigLoader.hpp"
 #include "CLFCore/CLFLogger.hpp"
 #include "CLFCore/CLFSecurityPolicy.hpp"
@@ -141,6 +142,20 @@ CLFRepl::CLFRepl(CLF::CLFCore::CLFAgentLoop& agent, const std::string& historyDi
         req.m_prompt = prompt;
         return bus->publishRequestAndWait(req, std::chrono::seconds(60));
     });
+    // C-high：CUA 逐次动作确认复用同一 ConfirmRequested/终端确认条（跨线程安全）。
+    // 提示经安全渲染：只含动作类别/脱敏标题/应用/PID，绝不含输入正文、按键或 opaque token。
+    if (auto* cuaManager = m_agent.getComputerUseManager()) {
+        static std::atomic<uint64_t> s_cuaConfirmSeq{0};
+        cuaManager->setConfirmHandler([bus = m_eventBus.get()](const CLFComputerUseConfirmRequest& request) {
+            CLF::CLFTypes::CLFAgentEvent req;
+            req.m_type = CLF::CLFTypes::CLFEventType::ConfirmRequested;
+            req.m_requestId = "cua-confirm-" + std::to_string(++s_cuaConfirmSeq);
+            req.m_prompt = CLF::CLFCore::formatComputerUseConfirmPrompt(request);
+            const bool accepted = bus->publishRequestAndWait(req, std::chrono::seconds(60));
+            return accepted ? CLF::CLFCore::CLFCuaConfirmDecision::Allow
+                            : CLF::CLFCore::CLFCuaConfirmDecision::Deny;
+        });
+    }
     // A5：Tips 行（默认 5s 轮播 / 300s 静默阈值；数据源 config/tips.txt +
     // 内置兜底）。分册 2 块 1（设计 4.2）：活动数据源切事件计数
     m_tipsBar = std::make_unique<CLFTipsBar>(m_output, 5, 300, "", true,

@@ -135,6 +135,7 @@ add_library(clf_core STATIC
     CLFCore/CLFArgParser.cpp
     CLFCore/CLFComputerUseClientBackend.cpp
     CLFCore/CLFComputerUseManager.cpp
+    CLFCore/CLFComputerUsePrompt.cpp
     CLFCore/CLFConfigLoader.cpp
     CLFCore/CLFContext.cpp
     CLFCore/CLFFileServiceProxy.cpp

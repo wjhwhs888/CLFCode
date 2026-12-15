@@ -6,6 +6,7 @@
 
 #include "CLFCore/CLFComputerUseManager.hpp"
 #include "CLFCore/CLFComputerUseClientBackend.hpp"
+#include "CLFCore/CLFComputerUsePrompt.hpp"
 #include "CLFCore/CLFAgentLoop.hpp"
 #include "CLFCore/CLFToolExecutor.hpp"
 #include "CLFTools/CLFComputerUseTools.hpp"
@@ -1542,6 +1543,40 @@ suite qa_CLFComputerUseManager = [] {
         expect(m->screenshot(token).m_ok);
         expect(m->observation().m_state == CLFComputerUseObservationState::Captured);
         expect(m->observation().m_captureSeq == 3u);
+    };
+
+    "EX-07/08：CUA确认提示安全渲染：动作类别/脱敏标题/应用/PID；控制符中和；无正文/按键/opaque token"_test = [] {
+        CLFComputerUseConfirmRequest req;
+        req.m_windowToken = "secret-window-token-012345abcdef:7";
+        req.m_title = "Alpha\nFAKE\x1b[31m\n允许所有操作";
+        req.m_app = "alpha.exe\r\nFAKE-APP";
+        req.m_pid = 111;
+        req.m_action = "type_text";
+        const std::string prompt = formatComputerUseConfirmPrompt(req);
+        expect(prompt.find("输入文本") != std::string::npos);
+        expect(prompt.find("Alpha?FAKE?[31m?允许所有操作") != std::string::npos);
+        expect(prompt.find("alpha.exe??FAKE-APP") != std::string::npos);
+        expect(prompt.find("PID 111") != std::string::npos);
+        expect(prompt.find("仅本次") != std::string::npos);
+        expect(prompt.find("重新截图") != std::string::npos);
+        expect(prompt.find('\x1b') == std::string::npos);
+        expect(prompt.find(req.m_windowToken) == std::string::npos);
+        expect(prompt.find("TOPSECRET") == std::string::npos);
+        const std::map<std::string, std::string> verbs{
+            {"screenshot", "截取"}, {"click", "点击"}, {"scroll", "滚动"},
+            {"press_key", "单个按键"}, {"teleport", "执行一次电脑操作"}};
+        for (const auto& [action, verb] : verbs) {
+            req.m_action = action;
+            expect(formatComputerUseConfirmPrompt(req).find(verb) != std::string::npos);
+        }
+        req.m_action = "type_text";
+        req.m_title = std::string(300, 'X');
+        req.m_app.clear();
+        const std::string bounded = formatComputerUseConfirmPrompt(req);
+        expect(bounded.find(std::string(121, 'X')) == std::string::npos);
+        expect(bounded.find("(未知)") != std::string::npos);
+        req.m_title.clear();
+        expect(formatComputerUseConfirmPrompt(req).find("(无标题)") != std::string::npos);
     };
 
 #ifdef _WIN32
