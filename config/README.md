@@ -89,6 +89,14 @@ CLFCode 自身的运行行为参数，**不传给 API**。
 |------|------|--------|------|
 | `enabled` | bool | `false` | 仅解锁 CUA 能力，不会自动开启会话；仍须交互会话内显式 `/computer on` 并逐次确认。`false`/缺失/类型非法均保持关闭；非法已存在值会 warn 一次 |
 
+使用步骤：
+
+1. 确认使用支持视觉的模型并开启图片输入（`agent.image_input: true`，或会话内 `/vision on`）。
+2. 在交互会话执行 `/computer on`；`/computer status` 查看状态/观察/拒绝计数，`/computer off` 关闭。非交互 one-shot 无确认条，默认拒绝 CUA 动作。
+3. 模型用 `computer_list_windows` 找到目标窗口，再调用 `computer_screenshot`。每次截图和点击/滚动/输入文本/按键都由你逐次确认；允许一次动作后须重新截图，`dispatched_unverified` 只表示已派发、不代表成功。
+4. 确认条显示时：Enter/→ 确认；Esc/返回拒绝并中断 Agent（拒绝或 60 秒超时→`CUA_ACCESS_DENIED`，该窗口 token 被拉黑直到重新列出窗口）；**F12** 取消当前待确认动作或已开始的输入尝试→`CUA_CANCELLED`，不增加 denied、不拉黑 token。
+5. 仅适合可接收窗口消息的常规 Windows 窗口；不支持组合键/修饰键、IME、emoji，不保证 WinUI/UWP、提权窗口或安全桌面。屏幕内容可能含敏感信息，确认前核对窗口，勿输入密码、验证码或密钥。
+
 ---
 
 ## 四、logging — 日志参数

@@ -212,7 +212,25 @@ suite<"CLFCommandDispatcher"> cmdSuite = [] {
         expect(s.output.joined().find("computer_use.enabled=true") != std::string::npos);
         s.output.contents.clear();
         expect(s.dispatcher->handle("/help"));
-        expect(s.output.joined().find("/computer") != std::string::npos);
+        const std::string help = s.output.joined();
+        expect(help.find("/computer") != std::string::npos);
+        expect(help.find("● 电脑自动操作（CUA）") != std::string::npos);
+        expect(help.find("computer_use.enabled=true") != std::string::npos);
+        expect(help.find("/computer on") != std::string::npos &&
+               help.find("/computer off") != std::string::npos &&
+               help.find("/computer status") != std::string::npos);
+        expect(help.find("computer_list_windows") != std::string::npos &&
+               help.find("computer_screenshot") != std::string::npos &&
+               help.find("computer_click") != std::string::npos &&
+               help.find("computer_scroll") != std::string::npos &&
+               help.find("computer_type_text") != std::string::npos &&
+               help.find("computer_press_key") != std::string::npos);
+        expect(help.find("dispatched_unverified") != std::string::npos);
+        expect(help.find("F12") != std::string::npos &&
+               help.find("CUA_CANCELLED") != std::string::npos &&
+               help.find("不增加 denied、不拉黑 token") != std::string::npos);
+        expect(help.find("CUA_ACCESS_DENIED") != std::string::npos);
+        expect(help.find("密码、验证码或密钥") != std::string::npos);
 
         CLF::CLFCore::CLFComputerUseManager manager(std::shared_ptr<CLF::CLFCore::ICLFCuaBackend>{});
         s.agent->setComputerUseManager(&manager);
