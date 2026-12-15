@@ -1,0 +1,35 @@
+// CLFCuaWin32Process.hpp — CUA 父侧真实 helper 进程/匿名管道/Job（设计 §6.1；C-low 切片）
+// 仅同目录 helper、固定空参数、只继承 listed pipes、Job KILL_ON_JOB_CLOSE。
+// 当前同步 request/response；读线程/FakeClock 超时/cancel/tombstone 仍未接入。
+
+#pragma once
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <cstdint>
+#include <string>
+#include <vector>
+#include "CLFComputerUse/CLFCuaProtocol.hpp"
+
+namespace CLF::CLFCua {
+class CLFCuaWin32HelperProcess {
+public:
+    CLFCuaWin32HelperProcess() = default;
+    ~CLFCuaWin32HelperProcess();
+    CLFCuaWin32HelperProcess(const CLFCuaWin32HelperProcess&) = delete;
+    CLFCuaWin32HelperProcess& operator=(const CLFCuaWin32HelperProcess&) = delete;
+    bool start(const std::wstring& helperPath, std::string& error);
+    bool request(CLFCuaMethod method, const nlohmann::json& params, CLFCuaFrame& response, std::string& error);
+    bool shutdown(std::string& error);
+    bool running() const { return m_process != nullptr; }
+    std::uint64_t lastId() const { return m_lastId; }
+private:
+    bool writeFrame(const std::vector<std::uint8_t>& bytes, std::string& error);
+    bool readFrame(CLFCuaFrame& frame, std::string& error);
+    HANDLE m_job = nullptr, m_process = nullptr, m_input = nullptr, m_output = nullptr;
+    std::uint64_t m_lastId = 0;
+};
+} // namespace CLF::CLFCua
+#endif

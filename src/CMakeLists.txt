@@ -80,6 +80,7 @@ if(WIN32)
 
     add_executable(CLFCuaHelper CLFCuaHelper/CLFCuaHelperMain.cpp)
     target_link_libraries(CLFCuaHelper PRIVATE clf_cua clf_cua_helper_win32)
+    target_sources(clf_cua PRIVATE CLFComputerUse/CLFCuaWin32Process.cpp)
 endif()
 
 # ============================================================================

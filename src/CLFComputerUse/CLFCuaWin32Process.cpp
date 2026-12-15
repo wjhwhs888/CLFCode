@@ -1,0 +1,94 @@
+// CLFCuaWin32Process.cpp — 真实 CreateProcessW + PROC_THREAD_ATTRIBUTE_HANDLE_LIST + Job
+#include "CLFComputerUse/CLFCuaWin32Process.hpp"
+#ifdef _WIN32
+#include <cstring>
+namespace CLF::CLFCua {
+namespace {
+void closeHandle(HANDLE& h) { if (h) { CloseHandle(h); h = nullptr; } }
+}
+CLFCuaWin32HelperProcess::~CLFCuaWin32HelperProcess() {
+    closeHandle(m_input); closeHandle(m_output);
+    if (m_process) {
+        if (m_job) TerminateJobObject(m_job, 0);
+        else TerminateProcess(m_process, 0);
+        WaitForSingleObject(m_process, 1000);
+        closeHandle(m_process);
+    }
+    closeHandle(m_job);
+}
+bool CLFCuaWin32HelperProcess::start(const std::wstring& helperPath, std::string& error) {
+    if (m_process) { error = "already started"; return false; }
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    HANDLE inR = nullptr, inW = nullptr, outR = nullptr, outW = nullptr, nul = nullptr;
+    auto fail = [&]() { closeHandle(inR); closeHandle(inW); closeHandle(outR); closeHandle(outW); closeHandle(nul); error = "start failed"; return false; };
+    if (!CreatePipe(&inR, &inW, &sa, 0) || !CreatePipe(&outR, &outW, &sa, 0)) return fail();
+    SetHandleInformation(inW, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(outR, HANDLE_FLAG_INHERIT, 0);
+    nul = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (nul == INVALID_HANDLE_VALUE) { nul = nullptr; return fail(); }
+    SIZE_T attrSize = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
+    std::vector<std::uint8_t> attrStorage(attrSize);
+    auto attr = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrStorage.data());
+    if (!InitializeProcThreadAttributeList(attr, 1, 0, &attrSize)) return fail();
+    HANDLE inherited[] = {inR, outW, nul};
+    if (!UpdateProcThreadAttribute(attr, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof(inherited), nullptr, nullptr)) {
+        DeleteProcThreadAttributeList(attr); return fail();
+    }
+    STARTUPINFOEXW si{}; si.StartupInfo.cb = sizeof(si);
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = inR; si.StartupInfo.hStdOutput = outW; si.StartupInfo.hStdError = nul;
+    si.lpAttributeList = attr;
+    std::wstring cmd = helperPath;
+    PROCESS_INFORMATION pi{};
+    const BOOL ok = CreateProcessW(helperPath.c_str(), cmd.data(), nullptr, nullptr, TRUE,
+        EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &si.StartupInfo, &pi);
+    const DWORD createErr = GetLastError();
+    DeleteProcThreadAttributeList(attr);
+    closeHandle(inR); closeHandle(outW); closeHandle(nul);
+    if (!ok) { closeHandle(inW); closeHandle(outR); error = "CreateProcessW " + std::to_string(createErr); return false; }
+    m_job = CreateJobObjectW(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    const bool jobOk = m_job && SetInformationJobObject(m_job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) &&
+                       AssignProcessToJobObject(m_job, pi.hProcess);
+    if (!jobOk) { TerminateProcess(pi.hProcess, 0); WaitForSingleObject(pi.hProcess, 1000); CloseHandle(pi.hThread); CloseHandle(pi.hProcess); closeHandle(m_job); closeHandle(inW); closeHandle(outR); error = "job assign failed"; return false; }
+    ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
+    m_process = pi.hProcess; m_input = inW; m_output = outR; m_lastId = 0; return true;
+}
+bool CLFCuaWin32HelperProcess::writeFrame(const std::vector<std::uint8_t>& bytes, std::string& error) {
+    std::size_t off = 0;
+    while (off < bytes.size()) { DWORD written = 0; if (!WriteFile(m_input, bytes.data() + off, static_cast<DWORD>(bytes.size() - off), &written, nullptr) || !written) { error = "WriteFile failed"; return false; } off += written; }
+    return true;
+}
+bool CLFCuaWin32HelperProcess::readFrame(CLFCuaFrame& frame, std::string& error) {
+    std::uint32_t len = 0; DWORD got = 0;
+    auto readExact = [&](void* dst, DWORD n) { DWORD off = 0; auto* p = static_cast<char*>(dst); while (off < n) { DWORD r = 0; if (!ReadFile(m_output, p + off, n - off, &r, nullptr) || !r) return false; off += r; } return true; };
+    if (!readExact(&len, 4)) { error = "EOF reading header"; return false; }
+    if (len == 0 || len > kMaxResponseBytes) { error = "bad length"; return false; }
+    std::vector<char> b(4 + len); std::memcpy(b.data(), &len, 4);
+    if (!readExact(b.data() + 4, len)) { error = "EOF reading body"; return false; }
+    const auto d = decodeFrame(std::string_view(b.data(), b.size()));
+    if (d.m_status != CLFDecodeStatus::Ok || !d.m_frame.m_isResponse) { error = d.m_error.empty() ? "bad response" : d.m_error; return false; }
+    frame = d.m_frame; return true;
+}
+bool CLFCuaWin32HelperProcess::request(CLFCuaMethod method, const nlohmann::json& params, CLFCuaFrame& response, std::string& error) {
+    if (!m_process) { error = "not started"; return false; }
+    const auto id = ++m_lastId;
+    std::vector<std::uint8_t> out;
+    if (!encodeRequest(id, method, params, out, error)) return false;
+    if (!writeFrame(out, error)) return false;
+    if (!readFrame(response, error)) return false;
+    if (response.m_id != id) { error = "id mismatch"; return false; }
+    return true;
+}
+bool CLFCuaWin32HelperProcess::shutdown(std::string& error) {
+    if (!m_process) return true;
+    CLFCuaFrame r;
+    if (!request(CLFCuaMethod::Shutdown, nlohmann::json::object(), r, error)) return false;
+    if (!r.m_ok) { error = "shutdown error"; return false; }
+    WaitForSingleObject(m_process, 2000); closeHandle(m_input); closeHandle(m_output); closeHandle(m_process); closeHandle(m_job); return true;
+}
+} // namespace CLF::CLFCua
+#endif
