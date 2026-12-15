@@ -114,5 +114,34 @@ bool CLFCuaWin32HelperProcess::shutdown(std::string& error) {
     if (!r.m_ok) { error = "shutdown error"; return false; }
     WaitForSingleObject(m_process, 2000); closeHandle(m_input); closeHandle(m_output); closeHandle(m_process); closeHandle(m_job); return true;
 }
+bool CLFCuaWin32HelperProcess::cancelAfterTimeout(std::uint64_t targetId, CLFCuaLateRecovery& outcome,
+                                                   std::string& error, unsigned graceMs) {
+    outcome = {};
+    if (!m_process) { error = "not started"; return false; }
+    const auto cancelId = ++m_lastId;
+    std::vector<std::uint8_t> out;
+    if (!encodeRequest(cancelId, CLFCuaMethod::Cancel, nlohmann::json{{"target_id", targetId}}, out, error)) return false;
+    if (!writeFrame(out, error)) return false;
+    const unsigned oldTimeout = m_readTimeoutMs;
+    m_readTimeoutMs = graceMs;
+    bool ok = true;
+    while (!(outcome.m_targetTerminalReceived && outcome.m_cancelAckReceived)) {
+        CLFCuaFrame r;
+        if (!readFrame(r, error)) { ok = false; break; }
+        if (r.m_id == targetId) {
+            outcome.m_targetTerminalReceived = true;
+            outcome.m_targetOk = r.m_ok;   // tombstone：只记录供诊断，不交给调用方当成功
+            outcome.m_targetErrorCode = r.m_ok ? "" : r.m_error.m_code;
+        } else if (r.m_id == cancelId) {
+            outcome.m_cancelAckReceived = true;
+            if (r.m_ok) {
+                outcome.m_cancelAccepted = r.m_result.value("accepted", false);
+                outcome.m_cancelReason = r.m_result.value("reason", "");
+            } else outcome.m_cancelReason = r.m_error.m_code;
+        } else { error = "unexpected late response id"; ok = false; break; }
+    }
+    m_readTimeoutMs = oldTimeout;
+    return ok;
+}
 } // namespace CLF::CLFCua
 #endif

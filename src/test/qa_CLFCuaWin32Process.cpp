@@ -148,6 +148,16 @@ suite qa_CLFCuaWin32Process = [] {
             expect(!proc.request(CLFCuaMethod::TypeText, nlohmann::json{{"window_id", id}, {"text", "x"}}, r, err));
             expect(err == "timeout");
             expect(GetTickCount64() - t0 < 2000);
+            CLFCuaLateRecovery late;
+            const std::uint64_t timedOutId = proc.lastId();
+            expect(proc.cancelAfterTimeout(timedOutId, late, err, 2000));
+            expect(late.m_targetTerminalReceived);
+            expect(!late.m_targetOk);
+            expect(late.m_targetErrorCode == "CUA_TIMEOUT");
+            expect(late.m_cancelAckReceived);
+            expect(!late.m_cancelAccepted);
+            expect(late.m_cancelReason == "already_settled");
+            expect(proc.lastId() == timedOutId + 1u);
             proc.terminate();
         }
         if (done) { SetEvent(done); hung.join(); CloseHandle(done); }

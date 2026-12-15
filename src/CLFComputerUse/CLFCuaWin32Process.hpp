@@ -14,6 +14,14 @@
 #include "CLFComputerUse/CLFCuaProtocol.hpp"
 
 namespace CLF::CLFCua {
+struct CLFCuaLateRecovery {
+    bool m_targetTerminalReceived = false;
+    bool m_targetOk = false;
+    std::string m_targetErrorCode;
+    bool m_cancelAckReceived = false;
+    bool m_cancelAccepted = false;
+    std::string m_cancelReason;
+};
 class CLFCuaWin32HelperProcess {
 public:
     CLFCuaWin32HelperProcess() = default;
@@ -25,6 +33,10 @@ public:
     bool shutdown(std::string& error);
     void terminate();   // TerminateJobObject（或进程兜底）并等待/释放；幂等
     void setReadTimeoutMs(unsigned timeoutMs) { m_readTimeoutMs = timeoutMs; } // 0=阻塞；真实墙钟轮询，不是FakeClock
+    // 父已本地超时后：发 cancel(新id,target_id)，在 graceMs 内读迟到目标终态与独立 cancel ack。
+    // 迟到成功只记录在 outcome.m_targetOk，不返回成功/不重派；两者都收到才 true。
+    bool cancelAfterTimeout(std::uint64_t targetId, CLFCuaLateRecovery& outcome,
+                            std::string& error, unsigned graceMs = 2000);
     bool running() const { return m_process != nullptr; }
     std::uint32_t processId() const { return m_process ? GetProcessId(m_process) : 0; }
     std::uint64_t lastId() const { return m_lastId; }
