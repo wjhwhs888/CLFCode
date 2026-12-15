@@ -12,6 +12,30 @@
 using namespace boost::ut;
 using namespace CLF::CLFCua;
 
+namespace {
+bool createJunction(const std::filesystem::path& link, const std::filesystem::path& target) {
+    std::wstring command = L"cmd.exe /c mklink /J \"" + link.wstring() + L"\" \"" +
+                           target.wstring() + L"\" >NUL 2>&1";
+    std::vector<wchar_t> mutableCommand(command.begin(), command.end());
+    mutableCommand.push_back(L'\0');
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, mutableCommand.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                        nullptr, nullptr, &si, &pi))
+        return false;
+    const DWORD wait = WaitForSingleObject(pi.hProcess, 5000);
+    DWORD exitCode = 0;
+    GetExitCodeProcess(pi.hProcess, &exitCode);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (wait != WAIT_OBJECT_0 || exitCode != 0) return false;
+    const DWORD attrs = GetFileAttributesW(link.c_str());
+    return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) &&
+           (attrs & FILE_ATTRIBUTE_REPARSE_POINT);
+}
+}
+
 suite qa_CLFCuaTempStorage = [] {
     "安全叶子/生成 nonce/默认根：拒绝路径分隔.. 冒号通配控制字符与超长"_test = [] {
         expect(CLFCuaTempStorage::isSafeLeafName(L"shot.png"));
@@ -132,6 +156,61 @@ suite qa_CLFCuaTempStorage = [] {
         expect(fs::exists(unmarked / L"precious.txt"));
         expect(fs::exists(tampered / L"precious.txt"));
         expect(CLFCuaTempStorage::cleanupDirectory(aliveDir, &err));
+        fs::remove_all(testRoot, ec);
+    };
+
+    "HT-05 reparse：直接junction/中间junction的baseRoot被逐级拒绝，不越界创建/写入"_test = [] {
+        namespace fs = std::filesystem;
+        const fs::path testRoot = fs::temp_directory_path() /
+            (L"clf_cua_reparse_qa_" + std::to_wstring(GetCurrentProcessId()));
+        std::error_code ec;
+        fs::remove_all(testRoot, ec);
+        const fs::path target = testRoot / L"target";
+        fs::create_directories(target);
+        const fs::path link = testRoot / L"link";
+        const fs::path alias = testRoot / L"alias";
+        expect(createJunction(link, target));
+        expect(createJunction(alias, target));
+
+        const std::wstring nonce = L"abcdef0123456789abcdef0123456789";
+        std::wstring dir;
+        DWORD err = 0;
+        // baseRoot 自身是 junction。
+        expect(!CLFCuaTempStorage::createPrivateDir(link.wstring(), GetCurrentProcessId(), nonce, dir, &err));
+        expect(err == ERROR_CANT_ACCESS_FILE);
+        expect(!fs::exists(target / (std::to_wstring(GetCurrentProcessId()) + L"-" + nonce)));
+        std::wstring path;
+        const std::vector<std::uint8_t> data{1, 2, 3, 4};
+        expect(!CLFCuaTempStorage::writeNewFile(link.wstring(), L"escape.png", data, path, &err));
+        expect(!fs::exists(target / L"escape.png"));
+        expect(!CLFCuaTempStorage::cleanupDirectory(link.wstring(), &err));
+        std::size_t removed = 99;
+        expect(!CLFCuaTempStorage::cleanupOrphans(link.wstring(), GetCurrentProcessId(), removed, &err));
+        expect(removed == 0u);
+
+        // baseRoot 的中间组件是 junction：alias\cua 看起来不存在，但创建前逐级检查必须拒绝。
+        const fs::path aliasedBase = alias / L"cua";
+        expect(!CLFCuaTempStorage::createPrivateDir(aliasedBase.wstring(), GetCurrentProcessId(), nonce, dir, &err));
+        expect(err == ERROR_CANT_ACCESS_FILE);
+        expect(!fs::exists(target / L"cua"));
+        expect(!CLFCuaTempStorage::writeNewFile(aliasedBase.wstring(), L"escape2.png", data, path, &err));
+        expect(!fs::exists(target / L"cua"));
+        expect(!CLFCuaTempStorage::cleanupOrphans(aliasedBase.wstring(), GetCurrentProcessId(), removed, &err));
+        expect(removed == 0u);
+
+        // 同目录树下正常非重解析路径仍可创建并清理（不误拒）。
+        const fs::path normalBase = testRoot / L"normal" / L"cua";
+        expect(CLFCuaTempStorage::createPrivateDir(normalBase.wstring(), GetCurrentProcessId(),
+                                                   nonce, dir, &err));
+        expect(CLFCuaTempStorage::writeNewFile(dir, L"ok.png", data, path, &err));
+        expect(CLFCuaTempStorage::cleanupDirectory(dir, &err));
+        expect(!fs::exists(dir));
+
+        // 只移除 junction 链接本身；target 仍在、未被越界写入。
+        expect(RemoveDirectoryW(link.c_str()) != 0);
+        expect(RemoveDirectoryW(alias.c_str()) != 0);
+        expect(fs::is_directory(target));
+        expect(fs::is_empty(target));
         fs::remove_all(testRoot, ec);
     };
 };

@@ -21,6 +21,31 @@ std::string narrowAscii(const std::wstring& value) {
     for (wchar_t c : value) out.push_back(static_cast<char>(c));
     return out;
 }
+
+// 逐级验证绝对盘符路径：每一级都必须是真实目录且非重解析点（不跟随 junction/symlink）。
+// requireExisting=false 用于创建前：遇到第一个不存在的尾部组件即停（更深的必然不存在）。
+bool pathIsSafeDirectory(const std::wstring& path, bool requireExisting) {
+    if (path.empty()) return false;
+    std::vector<wchar_t> buffer(32768);
+    const DWORD length = GetFullPathNameW(path.c_str(), static_cast<DWORD>(buffer.size()),
+                                          buffer.data(), nullptr);
+    if (length == 0 || length >= buffer.size()) return false;
+    std::wstring full(buffer.data(), length);
+    while (full.size() > 3 && (full.back() == L'\\' || full.back() == L'/')) full.pop_back();
+    if (full.size() < 3 || full[1] != L':' || full[2] != L'\\') return false;
+    std::size_t start = 3;
+    for (;;) {
+        const std::size_t next = full.find(L'\\', start);
+        const std::wstring prefix = next == std::wstring::npos ? full : full.substr(0, next);
+        const DWORD attrs = GetFileAttributesW(prefix.c_str());
+        if (attrs == INVALID_FILE_ATTRIBUTES) return !requireExisting;
+        if (!(attrs & FILE_ATTRIBUTE_DIRECTORY) || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+        if (next == std::wstring::npos) break;
+        start = next + 1;
+        if (start >= full.size()) break;
+    }
+    return true;
+}
 }
 
 bool CLFCuaTempStorage::isSafeLeafName(std::wstring_view name) {
@@ -60,9 +85,17 @@ bool CLFCuaTempStorage::createPrivateDir(const std::wstring& baseRoot, std::uint
         setError(lastError, ERROR_INVALID_PARAMETER);
         return false;
     }
+    if (!pathIsSafeDirectory(baseRoot, false)) {
+        setError(lastError, ERROR_CANT_ACCESS_FILE);
+        return false;
+    }
     std::error_code ec;
     std::filesystem::create_directories(baseRoot, ec);
     if (ec) { setError(lastError, static_cast<DWORD>(ec.value())); return false; }
+    if (!pathIsSafeDirectory(baseRoot, true)) {
+        setError(lastError, ERROR_CANT_ACCESS_FILE);
+        return false;
+    }
     const std::wstring dir = baseRoot + L"\\" + std::to_wstring(pid) + L"-" + nonce;
     if (!CreateDirectoryW(dir.c_str(), nullptr)) {
         setError(lastError, GetLastError());
@@ -98,10 +131,8 @@ bool CLFCuaTempStorage::writeNewFile(const std::wstring& privateDir, const std::
         setError(lastError, ERROR_INVALID_PARAMETER);
         return false;
     }
-    const DWORD dirAttrs = GetFileAttributesW(privateDir.c_str());
-    if (dirAttrs == INVALID_FILE_ATTRIBUTES || !(dirAttrs & FILE_ATTRIBUTE_DIRECTORY) ||
-        (dirAttrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
-        setError(lastError, dirAttrs == INVALID_FILE_ATTRIBUTES ? GetLastError() : ERROR_CANT_ACCESS_FILE);
+    if (!pathIsSafeDirectory(privateDir, true)) {
+        setError(lastError, ERROR_CANT_ACCESS_FILE);
         return false;
     }
     const std::wstring finalPath = privateDir + L"\\" + leafName;
@@ -145,10 +176,8 @@ bool CLFCuaTempStorage::cleanupDirectory(const std::wstring& privateDir, DWORD* 
         setError(lastError, ERROR_INVALID_PARAMETER);
         return false;
     }
-    const DWORD attrs = GetFileAttributesW(privateDir.c_str());
-    if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY) ||
-        (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
-        setError(lastError, attrs == INVALID_FILE_ATTRIBUTES ? GetLastError() : ERROR_CANT_ACCESS_FILE);
+    if (!pathIsSafeDirectory(privateDir, true)) {
+        setError(lastError, ERROR_CANT_ACCESS_FILE);
         return false;
     }
     WIN32_FIND_DATAW data{};
@@ -183,10 +212,8 @@ bool CLFCuaTempStorage::cleanupOrphans(const std::wstring& baseRoot, std::uint32
         setError(lastError, ERROR_INVALID_PARAMETER);
         return false;
     }
-    const DWORD rootAttrs = GetFileAttributesW(baseRoot.c_str());
-    if (rootAttrs == INVALID_FILE_ATTRIBUTES || !(rootAttrs & FILE_ATTRIBUTE_DIRECTORY) ||
-        (rootAttrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
-        setError(lastError, rootAttrs == INVALID_FILE_ATTRIBUTES ? GetLastError() : ERROR_CANT_ACCESS_FILE);
+    if (!pathIsSafeDirectory(baseRoot, true)) {
+        setError(lastError, ERROR_CANT_ACCESS_FILE);
         return false;
     }
     WIN32_FIND_DATAW data{};

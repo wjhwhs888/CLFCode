@@ -23,12 +23,12 @@
 | qa_CLFCuaInputPlan | 6 | 86 | click/scroll/type/press 纯消息计划与严格边界 |
 | qa_CLFCuaWin32Input | 4 | 40 | 真实 SendMessageTimeoutW 顺序/参数/取消旗标中途停发 |
 | qa_CLFCuaWin32Capture | 6 | 86 | 真实 PrintWindow PNG/黑屏保留/cloaked/最小化/阶梯重编码 |
-| qa_CLFCuaTempStorage | 3 | 86 | 私有目录/nonce/CREATE_NEW/owner marker/孤儿 GC |
+| qa_CLFCuaTempStorage | 4 | 111 | 私有目录/nonce/CREATE_NEW/owner marker/孤儿 GC/逐级 reparse 拒绝 |
 | qa_CLFCuaWin32Windows | 8 | 96 | 真实枚举/过滤/cloaked/截断/100上限/格式/叶命中 |
 | qa_CLFCuaHelperProcess | 1 | 42 | 真实 helper 匿名管道/异步 BUSY/隐私哨兵/stderr/临时目录清理 |
 | qa_CLFCuaWin32Process | 23 | 293 | 真实父进程/Job/截图落盘/真实输入及取消/partial/释放重试/水平滚轮/HT-10不扰动 |
 | qa_CLFCuaClient | 30 | 660 | 独立读线程/条件队列/FakeClock/FakeTransport/真实客户端集成 |
-| **合计** | **93** | **1536** | 旧 target 均保持通过 |
+| **合计** | **94** | **1561** | 旧 target 均保持通过 |
 
 另：`qa_CLFCuaClient` 自身连续独立重跑数十次通过；`qa_CLFCuaWin32Windows`、`qa_CLFCuaWin32Capture`、`qa_CLFCuaHelperProcess`、`qa_CLFCuaWin32Process` 各自多次重跑通过。
 
@@ -68,7 +68,7 @@
 | HT-02 | PASS(核心) | 真实可见窗入列；隐藏/零客户区/真实 DWM cloaked(Set13/Get14)/5类系统外壳类过滤；标题230→200码点(代理对不拆)；105窗→100条且Z序保留最新；返回 environment 与 window_id/pid/title/app/client_width/client_height/minimized；无裸 HWND/base64。 |
 | HT-03 | PASS(核心) | 真实客户区正确颜色/尺寸；系统GDI+可解码；纯黑RGBA(255,0,0,0)照常成功；无效/最小化/真实cloaked明确失败不返假图；1920/4MiB阶梯重编码真实高熵窗。 |
 | HT-04 | PASS | 纯函数缩放/4MiB恰界/候选档去重/floor坐标边界，真实大窗与高熵窗元数据一致。 |
-| HT-05 | PASS(核心) | safe leaf 拒绝 `..`/分隔符/冒号/通配/控制/超长；BCrypt nonce 32hex；私有 `<pid>-<nonce>` 目录必须不存在且非重解析；owner marker；writeNewFile CREATE_NEW 不覆盖/分块/失败删半成品；cleanupDirectory 不递归/不跟重解析；cleanupOrphans 仅 marker 精确+原PID已退出；真实 helper 退出后无本PID残留；启动 GC 清被强杀前代目录。未逐项构造 ACL/全路径逐级 junction 攻击矩阵（残余，整体 HT 验收继续补）。 |
+| HT-05 | PASS(核心) | safe leaf 拒绝 `..`/分隔符/冒号/通配/控制/超长；BCrypt nonce 32hex；私有 `<pid>-<nonce>` 目录必须不存在且非重解析；owner marker；writeNewFile CREATE_NEW 不覆盖/分块/失败删半成品；cleanupDirectory 不递归/不跟重解析；cleanupOrphans 仅 marker 精确+原PID已退出；真实 helper 退出后无本PID残留；启动 GC 清被强杀前代目录。新增真实 junction 攻击：baseRoot 自身为 junction，或 baseRoot 的中间组件为 junction（alias\\cua 尾部不存在），`createPrivateDir`/`writeNewFile`/`cleanupDirectory`/`cleanupOrphans` 均逐级验证拒绝（ERROR_CANT_ACCESS_FILE/失败 removedCount0），不在 target 创建 `<pid>-<nonce>`/escape 文件；同目录树正常非重解析 baseRoot 仍可创建/写入/清理。`pathIsSafeDirectory` 以 GetFullPathNameW 逐级 GetFileAttributes 检查每级真实目录且无 FILE_ATTRIBUTE_REPARSE_POINT：创建前允许缺失尾部，创建后要求全存在。未逐项构造只读 ACL/并发活跃锁矩阵（残余，整体 HT 验收继续补）。 |
 | HT-06 | PASS(核心) | 真实 left 单/双、right、middle 原始消息顺序/wParam/lParam/叶偏移/叶实际收到；纯计划边界/拒绝。 |
 | HT-07 | PASS(核心) | 纯函数 x/y ±、zDelta方向倍率、屏幕坐标/越界拒绝；真实 helper 垂直 wheel zDelta=240 与水平 WM_MOUSEHWHEEL x正→zDelta=-120、lParam屏幕点均被夹具收到。 |
 | HT-08 | PASS(核心) | 纯计划 ASCII/中文/空格标点/2048上限/2049/空/控制/孤立代理/emoji/坏UTF8；真实 helper type_text 中文+ASCII逐码元到达；真实哨兵 S3cr3t-秘密-Z9 实际目标严格一致/sent_units=12；错误不回显正文、stderr 0；独立 stderr 不混 stdout。 |
@@ -92,7 +92,7 @@
 ## 七、仍不签整体 PASS 的剩余项（下一步）
 
 - HT-11 身份/错窗口/其他进程顶层覆盖矩阵（含 Manager token/startTime 归 C-high）。
-- HT-05 更完整 ACL/逐级 reparse 攻击/并发活跃锁矩阵；HT-12/13 组合穷举与更多目标慢响应阶段。
+- HT-05 更完整 ACL/并发活跃锁矩阵；HT-12/13 组合穷举与更多目标慢响应阶段。
 - HT-14 会话锁定 provider（Manager/C-high）；HT-16 权限环境/风险接受。
 - CMP 代表应用兼容性记录（自建 Win32 夹具已全过；系统文本/Chromium/WPF 等按环境记录）。
 - 正式总测试报告回填/签认；C-high 共享接线尚未开始。
