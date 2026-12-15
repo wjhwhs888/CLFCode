@@ -143,5 +143,11 @@ bool CLFCuaWin32HelperProcess::cancelAfterTimeout(std::uint64_t targetId, CLFCua
     m_readTimeoutMs = oldTimeout;
     return ok;
 }
+bool CLFCuaWin32HelperProcess::cancelOrTerminateAfterTimeout(std::uint64_t targetId, CLFCuaLateRecovery& outcome,
+                                                              std::string& error, unsigned graceMs) {
+    if (cancelAfterTimeout(targetId, outcome, error, graceMs)) return true;
+    terminate();   // grace/读错误用尽：Job 强杀，进程层 Fault；上层状态机仍须自行置 Faulted
+    return false;
+}
 } // namespace CLF::CLFCua
 #endif

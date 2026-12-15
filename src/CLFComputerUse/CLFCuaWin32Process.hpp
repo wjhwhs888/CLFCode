@@ -37,6 +37,9 @@ public:
     // 迟到成功只记录在 outcome.m_targetOk，不返回成功/不重派；两者都收到才 true。
     bool cancelAfterTimeout(std::uint64_t targetId, CLFCuaLateRecovery& outcome,
                             std::string& error, unsigned graceMs = 2000);
+    // 超时恢复：grace内未收回目标终态+cancel ack 则立即 terminate Job（Fault 的进程层），返回 false。
+    bool cancelOrTerminateAfterTimeout(std::uint64_t targetId, CLFCuaLateRecovery& outcome,
+                                       std::string& error, unsigned graceMs = 2000);
     bool running() const { return m_process != nullptr; }
     std::uint32_t processId() const { return m_process ? GetProcessId(m_process) : 0; }
     std::uint64_t lastId() const { return m_lastId; }
