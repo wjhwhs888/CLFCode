@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <atomic>
 #include <filesystem>
+#include <initializer_list>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -103,6 +105,39 @@ std::string safeStatus(CLFCuaCaptureStatus s) {
     }
 }
 
+bool hasOnlyKeys(const nlohmann::json& p, std::initializer_list<const char*> allowed) {
+    for (auto it = p.begin(); it != p.end(); ++it) {
+        bool found = false;
+        for (const char* key : allowed) {
+            if (it.key() == key) { found = true; break; }
+        }
+        if (!found) return false;
+    }
+    return true;
+}
+
+bool readIntValue(const nlohmann::json& value, int& out) {
+    if (value.is_number_unsigned()) {
+        const auto v = value.get<std::uint64_t>();
+        if (v > static_cast<std::uint64_t>((std::numeric_limits<int>::max)())) return false;
+        out = static_cast<int>(v);
+        return true;
+    }
+    if (value.is_number_integer()) {
+        const auto v = value.get<std::int64_t>();
+        if (v < static_cast<std::int64_t>((std::numeric_limits<int>::min)()) ||
+            v > static_cast<std::int64_t>((std::numeric_limits<int>::max)())) return false;
+        out = static_cast<int>(v);
+        return true;
+    }
+    return false;
+}
+
+bool readIntField(const nlohmann::json& p, const char* key, int& out) {
+    auto it = p.find(key);
+    return it != p.end() && readIntValue(*it, out);
+}
+
 // 返回 false 表示 stdout 写失败或 shutdown 应退出；outExit 表示正常 exit 标志。
 bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown,
               const std::atomic_bool* cancel = nullptr) {
@@ -124,6 +159,7 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown,
         return sendOk(id, result);
     }
     case CLFCuaMethod::ListWindows: {
+        if (!p.empty()) return sendError(id, "CUA_INVALID_PARAMS", "list_windows params must be empty");
         nlohmann::json wins = nlohmann::json::array();
         for (const auto& w : listTopLevelWindows()) {
             wins.push_back({{"window_id", utf8(formatWindowId(w.m_hwnd))}, {"pid", w.m_pid},
@@ -132,23 +168,34 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown,
         return sendOk(id, nlohmann::json{{"windows", std::move(wins)}});
     }
     case CLFCuaMethod::Shutdown:
+        if (!p.empty()) return sendError(id, "CUA_INVALID_PARAMS", "shutdown params must be empty");
         if (!sendOk(id, nlohmann::json{{"status", "bye"}})) return false;
         shutdown = true;
         return true;
     case CLFCuaMethod::Cancel:
-        // 同步单线程：读到 cancel 时此前普通请求已经终态；不伪装可中断在途请求。
+        // cancel 帧由主循环在途处理；此分支仅供直接 dispatch 的已结算语义。
         return sendOk(id, nlohmann::json{{"accepted", false}, {"reason", "already_settled"}});
     case CLFCuaMethod::Click: {
+        if (!hasOnlyKeys(p, {"window_id", "x", "y", "button", "count"}))
+            return sendError(id, "CUA_INPUT_UNSUPPORTED", "unexpected field");
         auto hwnd = readHwnd(p); if (!hwnd) return sendError(id, "CUA_INVALID_PARAMS", "window_id");
-        std::string button = p.value("button", "left"); int count = p.value("count", 1);
-        if (!p.contains("x") || !p.contains("y") || !p["x"].is_number_integer() || !p["y"].is_number_integer())
+        int x = 0, y = 0;
+        if (!readIntField(p, "x", x) || !readIntField(p, "y", y))
             return sendError(id, "CUA_INVALID_PARAMS", "x/y");
+        std::string button = "left";
+        if (p.contains("button")) {
+            if (!p["button"].is_string()) return sendError(id, "CUA_INVALID_PARAMS", "button");
+            button = p["button"].get<std::string>();
+        }
+        int count = 1;
+        if (p.contains("count") && !readIntField(p, "count", count))
+            return sendError(id, "CUA_INVALID_PARAMS", "count");
         CLFMouseButton b = button == "right" ? CLFMouseButton::Right : button == "middle" ?
             CLFMouseButton::Middle : button == "left" ? CLFMouseButton::Left : CLFMouseButton::Left;
         if (button != "left" && button != "right" && button != "middle")
             return sendError(id, "CUA_INPUT_UNSUPPORTED", "button");
         // 截图/坐标基于已确认 root 客户区；命中 root 后代时用叶窗口客户坐标投递。
-        const auto leaf = hitTestDescendant(*hwnd, p["x"].get<int>(), p["y"].get<int>());
+        const auto leaf = hitTestDescendant(*hwnd, x, y);
         if (!leaf) return sendError(id, "CUA_INVALID_PARAMS", "point outside root client");
         const auto plan = planClick(b, count, leaf->m_x, leaf->m_y);
         if (!plan.ok()) return sendError(id, "CUA_INPUT_UNSUPPORTED", "click params");
@@ -168,21 +215,26 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown,
         return sendOk(id, nlohmann::json{{"status", "ok"}, {"processed", out.m_processed}});
     }
     case CLFCuaMethod::Scroll: {
+        if (!hasOnlyKeys(p, {"window_id", "delta_x", "delta_y", "screen_x", "screen_y"}))
+            return sendError(id, "CUA_INPUT_UNSUPPORTED", "unexpected field");
         auto hwnd = readHwnd(p); if (!hwnd) return sendError(id, "CUA_INVALID_PARAMS", "window_id");
-        if (!p.contains("delta_x") || !p.contains("delta_y") || !p.contains("screen_x") || !p.contains("screen_y"))
+        int deltaX = 0, deltaY = 0, screenX = 0, screenY = 0;
+        if (!readIntField(p, "delta_x", deltaX) || !readIntField(p, "delta_y", deltaY) ||
+            !readIntField(p, "screen_x", screenX) || !readIntField(p, "screen_y", screenY))
             return sendError(id, "CUA_INVALID_PARAMS", "scroll");
-        const int screenX = p["screen_x"].get<int>(), screenY = p["screen_y"].get<int>();
         POINT rootPoint{screenX, screenY};
         if (!ScreenToClient(*hwnd, &rootPoint)) return sendError(id, "CUA_INVALID_PARAMS", "screen point");
         const auto leaf = hitTestDescendant(*hwnd, rootPoint.x, rootPoint.y);
         if (!leaf) return sendError(id, "CUA_INVALID_PARAMS", "point outside root client");
-        const auto plan = planScroll(p["delta_x"].get<int>(), p["delta_y"].get<int>(), screenX, screenY);
+        const auto plan = planScroll(deltaX, deltaY, screenX, screenY);
         if (!plan.ok()) return sendError(id, "CUA_INPUT_UNSUPPORTED", "scroll params");
         const auto out = sendInputMessagesBounded(reinterpret_cast<HWND>(leaf->m_hwnd), plan.m_messages, kEventTimeoutMs, cancel);
         if (!out.m_ok) return sendInputFailure(id, out);
         return sendOk(id, nlohmann::json{{"status", "ok"}, {"processed", out.m_processed}});
     }
     case CLFCuaMethod::TypeText: {
+        if (!hasOnlyKeys(p, {"window_id", "text"}))
+            return sendError(id, "CUA_INPUT_UNSUPPORTED", "unexpected field");
         auto hwnd = readHwnd(p); if (!hwnd) return sendError(id, "CUA_INVALID_PARAMS", "window_id");
         if (!p.contains("text") || !p["text"].is_string())
             return sendError(id, "CUA_INVALID_PARAMS", "text");
@@ -193,6 +245,8 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown,
         return sendOk(id, nlohmann::json{{"status", "ok"}, {"sent_utf16_units", out.m_processed}});
     }
     case CLFCuaMethod::PressKey: {
+        if (!hasOnlyKeys(p, {"window_id", "key"}))
+            return sendError(id, "CUA_INPUT_UNSUPPORTED", "unexpected field");
         auto hwnd = readHwnd(p); if (!hwnd) return sendError(id, "CUA_INVALID_PARAMS", "window_id");
         if (!p.contains("key") || !p["key"].is_string())
             return sendError(id, "CUA_INVALID_PARAMS", "key");
@@ -210,15 +264,17 @@ bool dispatch(const CLFCuaFrame& f, const std::wstring& tempDir, bool& shutdown,
         return sendOk(id, nlohmann::json{{"status", "ok"}, {"processed", out.m_processed}});
     }
     case CLFCuaMethod::Screenshot: {
+        if (!hasOnlyKeys(p, {"window_id", "file_name"}))
+            return sendError(id, "CUA_INVALID_PARAMS", "unexpected field");
         auto hwnd = readHwnd(p); if (!hwnd) return sendError(id, "CUA_INVALID_PARAMS", "window_id");
         if (!p.contains("file_name") || !p["file_name"].is_string())
             return sendError(id, "CUA_INVALID_PARAMS", "file_name");
-        const auto shot = captureClientPngBounded(*hwnd);
-        if (!shot.ok()) return sendError(id, safeStatus(shot.m_status).c_str());
         const auto name = p["file_name"].get<std::string>();
         const std::wstring leaf(name.begin(), name.end());
         if (!CLFCuaTempStorage::isSafeLeafName(leaf))
             return sendError(id, "CUA_INVALID_PARAMS", "unsafe file_name");
+        const auto shot = captureClientPngBounded(*hwnd);
+        if (!shot.ok()) return sendError(id, safeStatus(shot.m_status).c_str());
         std::wstring path;
         if (tempDir.empty() || !CLFCuaTempStorage::writeNewFile(tempDir, leaf, shot.m_png, path))
             return sendError(id, "CUA_CAPTURE_FAILED", "temp write");

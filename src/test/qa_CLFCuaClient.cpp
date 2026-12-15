@@ -279,6 +279,9 @@ bool eventually(Pred pred, unsigned guardMs = 3000) {
 // WM_CHAR 每次 Sleep(100ms)（< 单事件 250ms 上限），首字符 SetEvent 便于确定性注入取消/强杀。
 HANDLE g_realSlowCharEvent = nullptr;
 std::atomic<int> g_realSlowCharCount{0};
+std::atomic<int> g_realMouseDownCount{0};
+std::atomic<int> g_realKeyDownCount{0};
+std::atomic<int> g_realWheelCount{0};
 std::atomic<int> g_realWindowSerial{0};
 
 LRESULT CALLBACK realSlowCharProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -286,6 +289,18 @@ LRESULT CALLBACK realSlowCharProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         const int n = ++g_realSlowCharCount;
         if (n == 1 && g_realSlowCharEvent) SetEvent(g_realSlowCharEvent);
         Sleep(100);
+        return 0;
+    }
+    if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN) {
+        ++g_realMouseDownCount;
+        return 0;
+    }
+    if (msg == WM_KEYDOWN) {
+        ++g_realKeyDownCount;
+        return 0;
+    }
+    if (msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL) {
+        ++g_realWheelCount;
         return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
@@ -340,6 +355,57 @@ int compareObjectHandles(HANDLE a, HANDLE b) {
     if (!fn) return -1;
     return fn(a, b) ? 1 : 0;
 }
+
+#if defined(_WIN64)
+struct SystemHandleEntry {
+    void* Object;
+    std::uintptr_t UniqueProcessId;
+    std::uintptr_t HandleValue;
+    std::uint32_t GrantedAccess;
+    std::uint16_t CreatorBackTraceIndex;
+    std::uint16_t ObjectTypeIndex;
+    std::uint32_t HandleAttributes;
+    std::uint32_t Reserved;
+};
+static_assert(sizeof(SystemHandleEntry) == 40, "x64 SYSTEM_HANDLE_TABLE_ENTRY_INFO_EX layout");
+struct SystemHandleHeader {
+    std::uintptr_t NumberOfHandles;
+    std::uintptr_t Reserved;
+};
+
+// 仅取句柄数值（Object 指针在无权 SeDebugPrivilege 时可能被清零，不能用于比较）。
+bool collectProcessHandleValues(DWORD pid, std::vector<std::uintptr_t>& values) {
+    using QuerySystemInformation = LONG(NTAPI*)(ULONG, void*, ULONG, ULONG*);
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    const auto query = ntdll ? reinterpret_cast<QuerySystemInformation>(
+                                   GetProcAddress(ntdll, "NtQuerySystemInformation"))
+                             : nullptr;
+    if (!query) return false;
+    constexpr LONG kInfoLengthMismatch = static_cast<LONG>(0xC0000004u);
+    std::size_t size = 1u << 20;
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        std::vector<unsigned char> buffer(size);
+        ULONG returned = 0;
+        const LONG status = query(64, buffer.data(), static_cast<ULONG>(buffer.size()), &returned);
+        if (status == kInfoLengthMismatch) {
+            size = returned > buffer.size() ? static_cast<std::size_t>(returned) + 65536u : size * 2u;
+            continue;
+        }
+        if (status < 0) return false;
+        const auto* header = reinterpret_cast<const SystemHandleHeader*>(buffer.data());
+        const std::size_t count = static_cast<std::size_t>(header->NumberOfHandles);
+        if (count > (buffer.size() - sizeof(SystemHandleHeader)) / sizeof(SystemHandleEntry)) return false;
+        const auto* entries = reinterpret_cast<const SystemHandleEntry*>(buffer.data() + sizeof(SystemHandleHeader));
+        values.clear();
+        for (std::size_t i = 0; i < count; ++i) {
+            if (entries[i].UniqueProcessId == static_cast<std::uintptr_t>(pid))
+                values.push_back(entries[i].HandleValue);
+        }
+        return true;
+    }
+    return false;
+}
+#endif
 
 // user32!GetDpiAwarenessContextForProcess + AreDpiAwarenessContextsEqual
 // 返回 1=Per-Monitor V2，0=其他 awareness，-1=API 不可用/查询失败。
@@ -1422,6 +1488,94 @@ suite qa_CLFCuaClient = [] {
         expect(real.generation() == 1u);
     };
 
+    "PT-04/HT-09（_WIN32）：真实 helper 严格 schema——modifiers/额外字段/错类型零投递不崩、后续正常"_test = [] {
+        g_realSlowCharEvent = nullptr;
+        g_realSlowCharCount.store(0);
+        g_realMouseDownCount.store(0);
+        g_realKeyDownCount.store(0);
+        g_realWheelCount.store(0);
+        RealPumpWindow win(RealPumpWindow::uniqueClass(L"Schema"), realSlowCharProc);
+        expect(win.m_hwnd != nullptr);
+        if (win.m_hwnd) {
+            const std::string wid = hwndIdString(win.m_hwnd);
+            CLFCuaClient real;
+            std::string err;
+            const bool started = real.start(err);
+            expect(started);
+            if (started) {
+                const auto isRejected = [](const CLFCuaCallResult& r, const char* code) {
+                    return !r.m_ok && r.m_fromHelper && r.m_code == code &&
+                           r.m_dispatched.has_value() && !*r.m_dispatched &&
+                           !r.m_uncertain && !r.m_timedOut;
+                };
+                // 用户批准收窄 D5：首批单键无 modifiers；任何输入类出现 modifiers/未知字段
+                // 必须前置 CUA_INPUT_UNSUPPORTED 且不向目标发送任何事件。
+                const auto typeMods = real.execute(
+                    CLFCuaMethod::TypeText,
+                    nlohmann::json{{"window_id", wid}, {"text", "OK"},
+                                   {"modifiers", nlohmann::json::array({"Ctrl"})}});
+                expect(isRejected(typeMods, "CUA_INPUT_UNSUPPORTED"));
+                expect(g_realSlowCharCount.load() == 0);
+                const auto keyMods = real.execute(
+                    CLFCuaMethod::PressKey,
+                    nlohmann::json{{"window_id", wid}, {"key", "Delete"},
+                                   {"modifiers", nlohmann::json::array({"Ctrl"})}});
+                expect(isRejected(keyMods, "CUA_INPUT_UNSUPPORTED"));
+                expect(g_realKeyDownCount.load() == 0);
+                const auto clickMods = real.execute(
+                    CLFCuaMethod::Click,
+                    nlohmann::json{{"window_id", wid}, {"x", 1}, {"y", 1},
+                                   {"button", "left"}, {"count", 1},
+                                   {"modifiers", nlohmann::json::array()}});
+                expect(isRejected(clickMods, "CUA_INPUT_UNSUPPORTED"));
+                expect(g_realMouseDownCount.load() == 0);
+                const auto scrollExtra = real.execute(
+                    CLFCuaMethod::Scroll,
+                    nlohmann::json{{"window_id", wid}, {"delta_x", 0}, {"delta_y", 1},
+                                   {"screen_x", 0}, {"screen_y", 0}, {"modifiers", nlohmann::json::array()}});
+                expect(isRejected(scrollExtra, "CUA_INPUT_UNSUPPORTED"));
+                expect(g_realWheelCount.load() == 0);
+
+                // 错类型不再让 nlohmann 抛异常杀 helper，而是稳定参数错误/保持 Ready。
+                const auto badCount = real.execute(
+                    CLFCuaMethod::Click,
+                    nlohmann::json{{"window_id", wid}, {"x", 1}, {"y", 1}, {"count", "2"}});
+                expect(isRejected(badCount, "CUA_INVALID_PARAMS"));
+                expect(g_realMouseDownCount.load() == 0);
+                const auto badButton = real.execute(
+                    CLFCuaMethod::Click,
+                    nlohmann::json{{"window_id", wid}, {"x", 1}, {"y", 1}, {"button", 7}});
+                expect(isRejected(badButton, "CUA_INVALID_PARAMS"));
+                const auto badDelta = real.execute(
+                    CLFCuaMethod::Scroll,
+                    nlohmann::json{{"window_id", wid}, {"delta_x", 0}, {"delta_y", "1"},
+                                   {"screen_x", 0}, {"screen_y", 0}});
+                expect(isRejected(badDelta, "CUA_INVALID_PARAMS"));
+                expect(g_realWheelCount.load() == 0);
+
+                const auto listExtra = real.execute(CLFCuaMethod::ListWindows,
+                                                    nlohmann::json{{"unexpected", 1}});
+                expect(isRejected(listExtra, "CUA_INVALID_PARAMS"));
+                const auto unsafeShot = real.execute(
+                    CLFCuaMethod::Screenshot,
+                    nlohmann::json{{"window_id", wid}, {"file_name", "../escape.png"}});
+                expect(isRejected(unsafeShot, "CUA_INVALID_PARAMS"));
+                expect(real.ready() && !real.faulted());
+
+                // helper 不崩、worker 状态复位，随后合法输入正常到达。
+                const auto ok = real.execute(
+                    CLFCuaMethod::TypeText, nlohmann::json{{"window_id", wid}, {"text", "Z"}});
+                expect(ok.m_ok && ok.m_fromHelper);
+                expect(ok.m_frame.m_result["sent_utf16_units"] == 1);
+                expect(g_realSlowCharCount.load() == 1);
+                expect(real.shutdown(err));
+                expect(err.empty());
+                expect(real.state() == CLFCuaClientState::Stopped);
+            }
+        }
+        g_realSlowCharEvent = nullptr;
+    };
+
     "真实集成（_WIN32）：新 Client 在途 TypeText cancel accepted→partial CANCELLED→同 helper 正常复用"_test = [] {
         HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         expect(ev != nullptr);
@@ -1614,11 +1768,27 @@ suite qa_CLFCuaClient = [] {
             }
             // 若继承发生，子进程会保留相同数值的句柄且指向同一 Event。通过
             // PROCESS_DUP_HANDLE 复制该数值句柄（若存在）并用 CompareObjectHandles 核对；
-            // 不存在（ERROR_INVALID_HANDLE）或数值被无关对象占用（Compare=false）都不算继承。
+            // 不存在/不可复制（未继承）或数值被无关对象占用（Compare=false）都不算继承。
             HANDLE child = OpenProcess(PROCESS_DUP_HANDLE, FALSE, real.processId());
             expect(child != nullptr);
             bool inheritedSameObject = false;
+            bool duplicatedAnotherChildHandle = false;
             if (child) {
+                std::vector<std::uintptr_t> childHandles;
+                expect(collectProcessHandleValues(real.processId(), childHandles));
+                const auto sentinelValue = reinterpret_cast<std::uintptr_t>(sentinel);
+                for (const auto value : childHandles) {
+                    if (value == sentinelValue) continue;
+                    HANDLE someDup = nullptr;
+                    if (DuplicateHandle(child, reinterpret_cast<HANDLE>(value), GetCurrentProcess(),
+                                        &someDup, 0, FALSE, DUPLICATE_SAME_ACCESS) != 0 && someDup) {
+                        duplicatedAnotherChildHandle = true;
+                        CloseHandle(someDup);
+                        break;
+                    }
+                }
+                // 非空洞护栏：PROCESS_DUP_HANDLE 确实能复制该子进程的真实句柄。
+                expect(duplicatedAnotherChildHandle);
                 HANDLE childDup = nullptr;
                 if (DuplicateHandle(child, sentinel, GetCurrentProcess(), &childDup, 0, FALSE,
                                     DUPLICATE_SAME_ACCESS) != 0 && childDup) {
@@ -1626,10 +1796,6 @@ suite qa_CLFCuaClient = [] {
                     expect(compared == 0); // 未继承：即便子进程数值碰巧占用同值句柄也非同一对象。
                     inheritedSameObject = compared == 1;
                     CloseHandle(childDup);
-                } else {
-                    // 未继承：子进程句柄表没有该数值句柄。
-                    const DWORD dupError = GetLastError();
-                    expect(dupError == ERROR_INVALID_HANDLE || dupError == ERROR_ACCESS_DENIED);
                 }
                 CloseHandle(child);
             }
