@@ -103,6 +103,8 @@ suite qa_CLFCuaHelperProcess = [] {
         const auto busy = recvResp(outR);
         expect(busy.m_status == CLFDecodeStatus::Ok && busy.m_frame.m_id == 11u);
         expect(!busy.m_frame.m_ok && busy.m_frame.m_error.m_code == "CUA_BUSY");
+        expect(busy.m_frame.m_error.m_message.empty());
+        expect(!busy.m_frame.m_error.m_dispatched && !busy.m_frame.m_error.m_uncertain);
         const auto typed = recvResp(outR);
         expect(typed.m_status == CLFDecodeStatus::Ok && typed.m_frame.m_id == 10u && typed.m_frame.m_ok);
         if (typed.m_status == CLFDecodeStatus::Ok && typed.m_frame.m_ok)
