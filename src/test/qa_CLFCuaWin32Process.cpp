@@ -360,6 +360,10 @@ suite qa_CLFCuaWin32Process = [] {
             expect(proc.request(CLFCuaMethod::TypeText, nlohmann::json{{"window_id", id}, {"text", "Hi你"}}, r, err));
             expect(r.m_ok && r.m_result["sent_utf16_units"].get<int>() == 3);
             { std::lock_guard<std::mutex> lock(g_typedMutex); expect(g_typed == L"Hi\u4F60"); }
+            { std::lock_guard<std::mutex> lock(g_typedMutex); g_typed.clear(); }
+            expect(proc.request(CLFCuaMethod::TypeText, nlohmann::json{{"window_id", id}, {"text", "bad\ncontrol"}}, r, err));
+            expect(!r.m_ok && r.m_error.m_code == "CUA_INPUT_UNSUPPORTED");
+            { std::lock_guard<std::mutex> lock(g_typedMutex); expect(g_typed.empty()); }
             expect(proc.request(CLFCuaMethod::Click, nlohmann::json{{"window_id", id}, {"button", "left"}, {"count", 1}, {"x", 7}, {"y", 9}}, r, err));
             expect(r.m_ok && r.m_result["processed"].get<int>() == 2);
             expect(proc.request(CLFCuaMethod::PressKey, nlohmann::json{{"window_id", id}, {"key", "Delete"}}, r, err));
