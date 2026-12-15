@@ -44,6 +44,7 @@ endfunction()
 add_library(clf_types STATIC
     CLFTypes/CLFEncoding.cpp
     CLFTypes/CLFEventBus.cpp
+    CLFTypes/CLFImageInput.cpp
     CLFTypes/CLFPeriodicTimer.cpp
     CLFTypes/CLFPlatform.cpp
     CLFTypes/CLFProcessRunner.cpp
@@ -195,4 +196,3 @@ endif()
 if(CLF_BUILD_TESTS)
     add_subdirectory(test)
 endif()
-

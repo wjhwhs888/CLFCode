@@ -7,6 +7,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <ctime>
 #include <functional>
@@ -43,12 +44,31 @@ struct CLFToolCall {
     std::string m_arguments; // JSON string
 };
 
+// 产品 CUA 截图的宿主内存 transient 标签（v2.4 §4.11）：
+// 默认零；不写 JSONL/event_log/wire/日志/展示，不参与持久字段比较。
+// 普通拷贝保留，用于把最终请求实际保留的截图绑定回 Manager 的 Captured 观察。
+struct CLFCuaCaptureTag {
+    std::uint64_t m_generation = 0;
+    std::uint64_t m_captureSeq = 0;
+};
+
+// 图片附件元信息（v2.4 §3.1）：路径引用策略，不持有 base64。
+struct CLFImageRef {
+    std::string    m_path;        // UTF-8 路径
+    std::string    m_mimeType;    // image/png / image/jpeg / image/gif / image/webp
+    std::uintmax_t m_sizeBytes = 0;
+    std::string    m_source;      // 宿主可信赋值："tool:read_file" | "tool:computer_screenshot"
+    CLFCuaCaptureTag m_cuaCaptureTag{};  // transient，不序列化
+};
+
 struct CLFToolResult {
     std::string m_toolCallId;
     std::string m_name;      // 工具名
     std::string m_content;
     // A5-concludesTurn：true = 本工具执行后回合应结束（工具静态声明，仅成功路径置位）
     bool        m_concludesTurn = false;
+    // 多模态（v2.4）：工具结果附图引用（末尾追加，默认空=旧行为不变）
+    std::vector<CLFImageRef> m_images;
 };
 
 struct CLFMessage {
@@ -57,6 +77,8 @@ struct CLFMessage {
     std::vector<CLFToolCall> m_toolCalls; // assistant role: 请求的工具调用
     std::string m_toolCallId;             // tool role: 对应的 tool_call_id
     std::string m_name;                   // tool role: 函数名
+    // 多模态（v2.4）：消息附图引用（末尾追加，默认空=旧行为不变）
+    std::vector<CLFImageRef> m_images;
 };
 
 // ============================================================================
@@ -122,6 +144,11 @@ struct CLFAgentConfig {
     bool        m_allowAbsoluteRead     = false;
     // S2-2: 危险命令检测的前缀白名单（命中则跳过检测），默认空
     std::vector<std::string> m_commandAllowlist;
+
+    // —— 多模态（v2.4 §3.3/§4.9）——
+    bool        m_imageInput = false;              // agent.image_input：会话初始开关
+    std::vector<std::string> m_visionModels;       // agent.vision_models：支持视觉的模型名
+    int         m_imageHistoryRounds = 3;          // agent.image_history_rounds
 
     // —— logging（日志配置）——
     std::string m_logLevel   = "info";

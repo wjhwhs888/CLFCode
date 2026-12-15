@@ -6,17 +6,17 @@
 ## 当前阶段
 
 - 主题：多模态图片输入（先行）、CUA 电脑自动操作（产品功能）、subagent（后置）、UI 界面信息显示优化（长期）。
-- 阶段：**G0 已完成（2026-12-15）**。用户授权复核后，各待批草案经批准前独立复核修订并批准；**下一步 M1（多模态底座），尚未编码**。
-- 状态（全部 2026-12-15 批准）：多模态设计 **已批准 v2.4**；CUA 设计与测试 **已批准 v1.1**；subagent 测试计划 **已批准 v1.2**；UI 长期专题 分析已批准、设计 **已批准 v1.2**、测试方案 **已批准 v1.0**。所有新功能测试仍未执行；CUA 测试报告仍空白模板，不得写 PASS。分析 D5 经用户明确批准收窄：首批 `computer_press_key` 仅白名单单键，不接受 modifiers/组合键。
+- 阶段：**M 批次进行中**。G0 已完成；**M1 已完成（2026-12-15）**，下一步 **M2**（read_file 图片分支 + executor 注入/抽取/软降落）。实现分支 `feat/multimodal`，尚未合并/推送。
+- 状态：多模态设计 **已批准 v2.4**（M1 已落地：`CLFImageRef`/`CLFCuaCaptureTag`/`CLFMessage.m_images`/`CLFToolResult.m_images`、`m_imageInput`/`m_visionModels`/`m_imageHistoryRounds` 配置、`CLFImageInput` 与 qa）；CUA 设计与测试 **已批准 v1.1**；subagent 测试 **已批准 v1.2**；UI 分析/设计/测试均已批准。CUA/subagent/UI 功能测试仍未执行；CUA 测试报告仍空白模板，不得写 PASS。分析 D5 收窄：首批 `computer_press_key` 仅白名单单键，不接受 modifiers/组合键。
 - 更新：2026-12-15。
-- 版本：`v0.10.1`（2026-11-05 已发布）；G0 基线在源码 HEAD `819697e`（工作区仅 `.dsh/` 文档改动）实测：Debug 构建 exit 0；`ctest --test-dir build -C Debug --output-on-failure -j6` **46/46 passed**，Total Test time 11.86s；`.\bin\Debug\CLFCode.exe --version` 输出 `v0.10.1` exit 0。本轮只改 `.dsh/` 文档（含分析 D5 范围修订），未改源码、依赖、构建或 `.claude/plans/`、archive。
-- 工作区：`AGENTS.md`、`.dsh/` 已入库；活跃计划位于 `.dsh/plans/`，原文保留在 `.claude/plans/`（历史只读）。批准文档与 G0 记录由本轮提交推送 `origin master`（仅 Gitee）；尚未开实现分支/写代码。
+- M1 实测（2026-12-15，Debug）：`cmake --build build --config Debug -j6` exit0；`ctest --test-dir build -C Debug --output-on-failure -j6` **47/47 passed**，Total Test time 12.17s（新增 `qa_CLFImageInput`，`qa_CLFConfigLoader` 扩展至 29 字段）；`.\bin\Debug\CLFCode.exe --version` 输出 `v0.10.1` exit0。G0 基线曾为 46/46、11.86s，二者都是真实执行记录。
+- 工作区：实现分支 `feat/multimodal`（从 master `4c8d221`）。M1 源码/测试改动 + 本进度更新见该分支提交；按用户「开工」推进，尚未推送该分支。活跃计划在 `.dsh/plans/`，`.claude/plans/` 与 archive 未改。
 
 ## 新会话接手清单（先做）
 
 1. 读本文件、`.dsh/plans/README.md`，再 `git status --short` / `git log -1 --oneline`。批准已落库，不需重新请示批准；若工作区有别人改动先核对，不 `reset/clean`。
-2. **下一步按序 M1**（M 批次关键路径；设计 v2.4 已批准）。先确认工作区干净，按需开实现分支；从 M1 开始每步保持可编译可回退，完成即更新本文件并实测构建/全量 ctest/`--version`。
-3. 当前源码仍是实现前状态（无 `CLFImageRef/m_images/vision/computer_*`）；所有新功能测试未执行，CUA 测试报告是空白模板，不能填 PASS。G0 的 46/46 仅历史功能基线，不代表新功能通过。
+2. **下一步 M2**（M 批次关键路径；设计 v2.4 §4.2-§4.3 + §6.1 F-img1~3/A1-A8）。在 `feat/multimodal` 继续；每步保持可编译可回退，完成即更新本文件并实测构建/全量 ctest/`--version`。
+3. 当前只有 M1 底座（类型/配置/`CLFImageInput`）及测试；read_file 图片分支、executor 注入/抽取、协议/落库/vision、CUA `computer_*` 尚无实现。全量 47/47 含旧功能回归，不代表 M2+ 已通过；CUA 报告仍空白。
 4. 按“实施排期”选**最早未完成且门禁满足**的批次。C-low 可与 M 并行但仅限新目录/新 target、不碰共享文件；C-high 等同步点 S1；B 仍缺计划，S1 前必须补。
 5. 长期 UI 专题：分析/设计 v1.2/测试 v1.0 **均已批准**；仍不插队主序，实现放阶段边界，不得因 UI 自行改变当前主序或提前与 CUA/S 并行改 TUI/共享事件。
 
@@ -29,7 +29,7 @@
 | 顺序 | 批次 | 前置门禁/同步点 | 并行属性 | 当前 |
 |---|---|---|---|---|
 | G0 | 批准与基线冻结 | 用户授权复核；修订并批准草案；更新状态；基线构建/测试 | — | **已完成 2026-12-15**（构建 exit0；ctest 46/46；--version v0.10.1） |
-| M | 多模态底座 + v2.4 §4.11 产品 CUA 截图合同 | 多模态 v2.4 已批准；M1 起按步骤实现 | 关键路径，优先串行；只与 C-low 可并行 | **下一步：M1 未开始** |
+| M | 多模态底座 + v2.4 §4.11 产品 CUA 截图合同 | 多模态 v2.4 已批准；M1 已完成 | 关键路径，优先串行；只与 C-low 可并行 | **M1 已完成；下一步 M2，未开始** |
 | C-low | CUA 独立底层：探针/协议/helper/client | CUA 设计+测试 v1.1 已批准；只动新目录，**不碰共享文件** | 可与 M 并行（第二个执行者/独立 worktree） | 未开始；可并行备选 |
 | C-high | CUA Manager/gate/工具/TUI + 真实截图接入 + 验收 | **同步点 S1**：M 完成且 C-low 通过；共享文件权交给 CUA | 与 M 只通过 C-low 并行；C-high 阶段不再让 M/S 改共享 | 未开始 |
 | S0 | subagent 回合终态与结构化结果（不依赖异步底座） | 建议 C-high 完成后；subagent 测试 v1.2 已批准；G0 | 与 C-high 都会改 AgentLoop/TUI，**禁止并行** | 未开始 |
@@ -110,7 +110,7 @@
 - CUA 已锁定要点（详见设计 v1.1）：Windows、默认关闭、core Manager + 独立 `CLFCuaHelper.exe`、仅窗口定向同步消息；**每次截图/每动作单独确认且只消费一次**（无长期 grant）、Captured→成功请求实际送达→下一工具批 Armed→动作/批次结束 Closed；F12 为唯一终端内急停（需 TUI 焦点）；动作只报 `dispatched_unverified`/partial/uncertain；`CUA_PARTIAL` 不作错误码；预算 `N×250ms+1500ms`（父+500ms，cancel grace2s）。**D5 收窄**：`computer_press_key` 仅 `window_id,key` 单键，无 modifiers/组合键；标准 Edit Ctrl+A 探针不生效，可靠组合键后置另立设计。设计还冻结：隐私安全摘要在 emitToolStarted 之前；run/finalize CUA 状态专用显示与 ok 规则（含 prepare-Fallback error）；responseId/onTurnEnded/captureSeq；§2.2 可注入 Backend/Clock/Confirm/Probe/Transport 与 `clfcua_helper_core`/`qa_CLFCuaHelperCore`、纯 `CLFCuaBudget`；截图不做全零/低熵像素判失败。多模态 v2.4 §4.11 与 S1-S10 同步。
 - 测试报告状态：CUA 测试文档是**已批准方案与空白报告模板，全部 93 项未执行，无实测结果**；待实现后（C-high 的 C6）真跑回填。G0 新实测基线为 **ctest 46/46（2026-12-15，v0.10.1）**、`--version` 输出 v0.10.1；它是旧功能基线，不是新功能已通过的证据。
 
-## 已完成（文档阶段）
+## 已完成（阶段记录）
 
 1. CUA 产品功能分析：2026-12-15 用户批准，D1-D8 按建议值锁定；分析中的残留草案措辞/版本引用已澄清，决定未变。
 2. CUA 设计与测试经两轮独立复查修订为 v1.1；**2026-12-15 批准前复核再修订后批准**：闭合隐私摘要顺序/显示/ok 分支、responseId/onTurnEnded/captureSeq、测试 seam/Transport/HelperCore、纯黑截图误判，D5 经用户批准收窄（无 modifiers/组合键）；93 项全未执行。
@@ -119,6 +119,7 @@
 5. 更早历史：v0.10.1（2026-11-05）HTTP415修复；v0.10.0 事件化重构；v0.9.x/v0.8.x 等见 `.claude/progress.md`。2026-12-14 原多模态 v2.2/subagent v3/analyses 已批准，都在 Git 历史。
 6. 长期 UI 专题：2026-12-15 新增《分析-UI界面信息显示优化》，按用户指定补 DSHTerm 样例调研后经用户同意吸收并批准；设计经 v1.0→v1.1→v1.2 两轮独立审查修订后批准（前后端分离、进程内 view contract、后端工具/活动观测补充、配置/回退、V0-V4 分期）。测试 v1.0 经批准前复核补充（outcome/确认前警告/verbose限额/净化/Activity身份/精确diff预算等）后于 2026-12-15 批准，90 项全部未执行；未改主序、未实现。
 7. **G0（2026-12-15）**：用户授权复核后批准全部待批草案并同步分析 D5 收窄；基线 Debug 构建 exit0、全量 ctest 46/46、`--version` v0.10.1；文档提交并仅推 Gitee `origin master`。
+8. **M1（2026-12-15，feat/multimodal）**：`CLFTypes.hpp` 追加 `CLFCuaCaptureTag`/`CLFImageRef`（四持久字段+transient tag）、`CLFMessage.m_images`、`CLFToolResult.m_images`、`CLFAgentConfig` 三字段；新增 `CLFImageInput.hpp/.cpp`（probe 魔数/大小、data URL base64、textOnly/最近 rounds 历史裁剪、encoded 预算最旧降级、kMaxRawImageBytes 与 encoded 常量分开）；`CLFConfigLoader` 表新增 `agent.image_input/vision_models/image_history_rounds`。新增 `qa_CLFImageInput`（I1-I8，8 test/105 asserts 通过）并扩展 `qa_CLFConfigLoader`（29 字段 + L6 缺省 + L7 类型不符）。全量 47/47 通过。未改 read_file/executor/协议/事件/落库（留给 M2-M4）。
 
 ## 同步说明
 

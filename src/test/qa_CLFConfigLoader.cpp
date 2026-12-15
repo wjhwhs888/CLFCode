@@ -1,5 +1,5 @@
 // qa_CLFConfigLoader.cpp — 配置加载器测试（C6，2026-09-07）
-// 表驱动改写回归：26 字段全断言 + 类型过滤 + 环境变量覆盖 + 失败路径。
+// 表驱动改写回归：29 字段（含 v2.4 多模态三键）全断言 + 类型过滤 + 环境变量覆盖 + 失败路径。
 // 此套件即映射表的形状钉子——表条目错一个（section/key/类型/槽）即挂。
 
 #include <boost/ut.hpp>
@@ -33,7 +33,7 @@ std::string writeConfigFile(const std::string& content) {
 } // anonymous namespace
 
 const boost::ut::suite<"CLFConfigLoader"> tests = [] {
-    "L1 全字段加载：26 字段逐一断言"_test = [] {
+    "L1 全字段加载：29 字段逐一断言"_test = [] {
         const std::string path = writeConfigFile(R"({
             "connection": { "base_url": "https://api.example.com", "api_key": "sk-test" },
             "chat_completions": {
@@ -61,7 +61,10 @@ const boost::ut::suite<"CLFConfigLoader"> tests = [] {
                 "interaction_language": "en-US",
                 "security_mode": "auto",
                 "allow_absolute_read": true,
-                "command_allowlist": ["git status", "git diff"]
+                "command_allowlist": ["git status", "git diff"],
+                "image_input": true,
+                "vision_models": ["deepseek-flash", "custom-vl"],
+                "image_history_rounds": 5
             },
             "logging": { "level": "debug", "file": "qa.log", "console": true }
         })");
@@ -102,6 +105,12 @@ const boost::ut::suite<"CLFConfigLoader"> tests = [] {
         expect(cfg.m_commandAllowlist.size() == 2u);
         expect(cfg.m_commandAllowlist[0] == std::string("git status"));
         expect(cfg.m_commandAllowlist[1] == std::string("git diff"));
+        // 多模态（v2.4 §4.9）
+        expect(cfg.m_imageInput);
+        expect(cfg.m_visionModels.size() == 2u);
+        expect(cfg.m_visionModels[0] == std::string("deepseek-flash"));
+        expect(cfg.m_visionModels[1] == std::string("custom-vl"));
+        expect(cfg.m_imageHistoryRounds == 5);
         // logging
         expect(cfg.m_logLevel == std::string("debug"));
         expect(cfg.m_logFile == std::string("qa.log"));
@@ -148,6 +157,35 @@ const boost::ut::suite<"CLFConfigLoader"> tests = [] {
         const std::string path = writeConfigFile("{ not valid json !!");
         CLFAgentConfig cfg;
         expect(!CLFConfigLoader::loadFromFile(path, cfg));
+        fs::remove(fs::u8path(path));
+    };
+
+    "L6 多模态三键缺省：image_input=false/vision_models空/image_history_rounds=3"_test = [] {
+        CLFAgentConfig cfg;
+        expect(!cfg.m_imageInput);
+        expect(cfg.m_visionModels.empty());
+        expect(cfg.m_imageHistoryRounds == 3);
+        const std::string path = writeConfigFile(R"({ "agent": {} })");
+        expect(CLFConfigLoader::loadFromFile(path, cfg));
+        expect(!cfg.m_imageInput);
+        expect(cfg.m_visionModels.empty());
+        expect(cfg.m_imageHistoryRounds == 3);
+        fs::remove(fs::u8path(path));
+    };
+
+    "L7 多模态三键类型不符：保持默认，不误启用/不清空有效项"_test = [] {
+        const std::string path = writeConfigFile(R"({
+            "agent": {
+                "image_input": "true",
+                "vision_models": "deepseek-flash",
+                "image_history_rounds": "3"
+            }
+        })");
+        CLFAgentConfig cfg;
+        expect(CLFConfigLoader::loadFromFile(path, cfg));
+        expect(!cfg.m_imageInput);
+        expect(cfg.m_visionModels.empty());
+        expect(cfg.m_imageHistoryRounds == 3);
         fs::remove(fs::u8path(path));
     };
 };

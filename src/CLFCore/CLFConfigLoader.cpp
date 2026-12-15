@@ -80,6 +80,10 @@ constexpr ConfigField kConfigFields[] = {
     {"agent", "security_mode",            ConfigFieldType::String, &CLFAgentConfig::m_securityMode},
     {"agent", "allow_absolute_read",      ConfigFieldType::Bool, nullptr, nullptr, nullptr, &CLFAgentConfig::m_allowAbsoluteRead},
     {"agent", "command_allowlist",        ConfigFieldType::StringListReplace, nullptr, nullptr, nullptr, nullptr, &CLFAgentConfig::m_commandAllowlist},
+    // —— 多模态（v2.4 §4.9）——
+    {"agent", "image_input",              ConfigFieldType::Bool, nullptr, nullptr, nullptr, &CLFAgentConfig::m_imageInput},
+    {"agent", "vision_models",            ConfigFieldType::StringListReplace, nullptr, nullptr, nullptr, nullptr, &CLFAgentConfig::m_visionModels},
+    {"agent", "image_history_rounds",     ConfigFieldType::Int, nullptr, &CLFAgentConfig::m_imageHistoryRounds},
     // —— logging（日志配置）——
     {"logging", "level",   ConfigFieldType::String, &CLFAgentConfig::m_logLevel},
     {"logging", "file",    ConfigFieldType::String, &CLFAgentConfig::m_logFile},
@@ -198,7 +202,7 @@ bool CLFConfigLoader::loadFromFile(const std::string& configPath, CLFAgentConfig
 
     try {
         json cfg = json::parse(file);
-        applyConfigFields(cfg, outConfig);   // C6：表驱动应用（26 字段）
+        applyConfigFields(cfg, outConfig);   // C6：表驱动应用（含 v2.4 多模态三键）
         return true;
     } catch (const json::exception& e) {
         CLFLogger::instance().error(std::string("ConfigLoader JSON parse error: ") + e.what());
