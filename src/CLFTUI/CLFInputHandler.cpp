@@ -5,6 +5,7 @@
 
 #include "CLFTUI/CLFInputHandler.hpp"
 #include "CLFCore/CLFAgentLoop.hpp"
+#include "CLFCore/CLFComputerUseManager.hpp"
 
 #include "CLFTUI/CLFRepl.hpp"
 #include "CLFTUI/CLFReplView.hpp"
@@ -144,8 +145,12 @@ bool CLFInputHandler::handle(ftxui::Event e) {
 
         if (e == ftxui::Event::F12) {
             // CUA Attempt 取消：若已有已授权在途 Attempt 则转发取消；
-            // 尚未 prepare 完成的确认请求以拒绝结束（不打断整个模型回合）。
+            // 若 Manager 正等待输入确认，则标记为 Cancel（拒绝但不拉黑 token）；
+            // 其他普通确认仍按原拒绝处理，不打断整个模型回合。
             (void)m_repl.m_agent.cancelActiveComputerUseAttempt();
+            auto* cuaManager = m_repl.m_agent.getComputerUseManager();
+            if (cuaManager && cuaManager->inputConfirmationPending())
+                m_repl.m_cuaConfirmCancelRequested.store(true, std::memory_order_release);
             terminal->submitConfirm(false);
             return true;
         }

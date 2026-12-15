@@ -1056,16 +1056,26 @@ std::shared_ptr<CLFComputerUseAttempt> CLFComputerUseManager::prepareInputAttemp
         confirm = m_confirm;
     }
 
+    struct InputConfirmPendingGuard {
+        std::atomic<bool>& flag;
+        explicit InputConfirmPendingGuard(std::atomic<bool>& f) : flag(f) {
+            flag.store(true, std::memory_order_release);
+        }
+        ~InputConfirmPendingGuard() { flag.store(false, std::memory_order_release); }
+    } confirmPendingGuard(m_inputConfirmPending);
     const CLFCuaConfirmDecision decision = confirm ? confirm(request) : CLFCuaConfirmDecision::Deny;
     if (decision != CLFCuaConfirmDecision::Allow) {
+        const bool cancelledByUser = decision == CLFCuaConfirmDecision::Cancel;
         CLFComputerUseUiSnapshot snapshot;
         bool changed = false;
         {
             std::lock_guard<std::mutex> lock(m_mu);
             if (m_state == CLFComputerUseState::Ready && m_generation == generation &&
                 m_windows.count(windowToken) != 0) {
-                m_deniedTokens.insert(windowToken);
-                m_deniedCount = m_deniedTokens.size();
+                if (!cancelledByUser) {
+                    m_deniedTokens.insert(windowToken);
+                    m_deniedCount = m_deniedTokens.size();
+                }
                 if (m_observation.m_state == CLFComputerUseObservationState::Armed &&
                     m_observation.m_windowToken == windowToken &&
                     m_observation.m_boundResponseId == responseId) {
@@ -1077,6 +1087,13 @@ std::shared_ptr<CLFComputerUseAttempt> CLFComputerUseManager::prepareInputAttemp
             }
         }
         if (changed) deliver(snapshot);
+        if (cancelledByUser) {
+            auto result = fail("CUA_CANCELLED", "confirmation cancelled by user");
+            result.m_json["status"] = "cancelled";
+            result.m_json["dispatched"] = false;
+            result.m_json["uncertain"] = false;
+            return notReady(std::move(result));
+        }
         return notReady(fail("CUA_ACCESS_DENIED",
                              decision == CLFCuaConfirmDecision::Timeout ? "confirmation timed out"
                                                                        : "confirmation denied"));

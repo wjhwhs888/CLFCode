@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -28,7 +29,7 @@ namespace CLF::CLFCore {
 enum class CLFComputerUseState { Disabled, Starting, Ready, Stopping, Faulted };
 enum class CLFComputerUseObservationState { Closed, Captured, Armed };
 
-enum class CLFCuaConfirmDecision { Allow, Deny, Timeout };
+enum class CLFCuaConfirmDecision { Allow, Deny, Timeout, Cancel };
 
 // 确认请求只带脱敏展示字段与动作类别；绝不包含 type_text 正文、裸 HWND、路径。
 struct CLFComputerUseConfirmRequest {
@@ -169,6 +170,10 @@ public:
                                                                const std::string& windowToken,
                                                                const nlohmann::json& args,
                                                                std::uint64_t responseId);
+    // F12 提示：prepareInputAttempt 正在等待用户确认（可据此把拒绝升级为 Cancel）。
+    bool inputConfirmationPending() const {
+        return m_inputConfirmPending.load(std::memory_order_acquire);
+    }
     // 输入四类：click/scroll/type_text/press_key。严格参数校验→Armed/responseId/窗口静态验证→
     // 本次动作确认（脱敏）→允许后复验并立即 Close 观察（拒绝也 Close）→参数映射→backend.call→
     // 统一结果映射（dispatched_unverified/partial/cancelled/uncertain/error）。拒绝/超时记 token denied。
@@ -212,6 +217,7 @@ private:
     std::map<std::string, RawWindow> m_windows; // opaque random token -> raw identity
     std::mutex m_callMu;                        // 串行化 backend.call（不持状态锁等后端）
     std::mutex m_confirmMu;                     // 每次至多一个确认（不阻塞 listWindows/off）
+    std::atomic<bool> m_inputConfirmPending{false};
     CLFComputerUseConfirmHandler m_confirm;
     std::set<std::string> m_deniedTokens;
     CLFComputerUseObservation m_observation;

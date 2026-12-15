@@ -1680,6 +1680,44 @@ suite qa_CLFComputerUseManager = [] {
         m.backend->blockCall(false);
     };
 
+    "Attempt：F12 pending confirm→Cancel：不拉黑token、观察Close、not-ready CUA_CANCELLED cancelled；同token可重拍"_test = [] {
+        ManagerFixture m;
+        const ArmedFixture a = armWindow(m, 31);
+        bool pendingSeen = false;
+        int confirms = 0;
+        m->setConfirmHandler([&](const CLFComputerUseConfirmRequest&) {
+            ++confirms;
+            pendingSeen = m->inputConfirmationPending();
+            return CLFCuaConfirmDecision::Cancel;
+        });
+        const int callsBefore = m.backend->callCalls();
+        const std::uint64_t seqBefore = m->observation().m_captureSeq;
+        auto attempt = m->prepareInputAttempt("click", a.token, nlohmann::json{{"x", 1}, {"y", 1}}, 31);
+        expect(attempt != nullptr && !attempt->ready());
+        expect(confirms == 1 && pendingSeen);
+        expect(!m->inputConfirmationPending());
+        expect(m.backend->callCalls() == callsBefore);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Closed);
+        expect(m->snapshot().m_deniedCount == 0u);
+        if (attempt) {
+            const auto result = attempt->execute();
+            expect(!result.m_ok && result.m_errorCode == "CUA_CANCELLED");
+            expect(result.m_json.value("status", "") == "cancelled");
+            expect(result.m_json.value("dispatched", true) == false);
+            expect(result.m_json.value("uncertain", true) == false);
+            expect(attempt->execute().m_json == result.m_json);
+            expect(m.backend->callCalls() == callsBefore);
+        }
+        // Cancel 不等于 Deny：该 token 未被拉黑，重新截图仍可成功并继续递增 captureSeq。
+        m->setConfirmHandler([](const CLFComputerUseConfirmRequest&) { return CLFCuaConfirmDecision::Allow; });
+        m.backend->enqueueCall(scriptedOk(screenshotResult("C:/private/after-f12-cancel.png")));
+        const auto recaptured = m->screenshot(a.token);
+        expect(recaptured.m_ok);
+        expect(m->observation().m_state == CLFComputerUseObservationState::Captured);
+        expect(m->observation().m_captureSeq == seqBefore + 1u);
+        expect(m->snapshot().m_deniedCount == 0u);
+    };
+
     "接线：AgentLoop setImageInputEnabled/setModelName 自动同步Manager gate并关闭Captured/Armed；重开后可重拍"_test = [] {
         ManagerFixture m;
         expect(m->on().m_ok);

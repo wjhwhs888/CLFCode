@@ -96,6 +96,7 @@ private:
     int         m_escCleanupFrames = 0;     // ESC 后持续剥离 CPR 的帧数
     std::string m_lastSubmittedInput;       // 上一次提交的原始输入
     bool        m_showThinking = false;  // Ctrl+T 切换思考过程显示（F7 注释修正）
+    std::atomic<bool> m_cuaConfirmCancelRequested{false}; // F12 取消 pending CUA 输入确认
 
     // 输入历史（第 3 批）
     std::vector<std::string> m_inputHistory;

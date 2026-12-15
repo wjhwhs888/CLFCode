@@ -146,20 +146,21 @@ CLFRepl::CLFRepl(CLF::CLFCore::CLFAgentLoop& agent, const std::string& historyDi
     // 提示经安全渲染：只含动作类别/脱敏标题/应用/PID，绝不含输入正文、按键或 opaque token。
     if (auto* cuaManager = m_agent.getComputerUseManager()) {
         static std::atomic<uint64_t> s_cuaConfirmSeq{0};
-        cuaManager->setConfirmHandler([bus = m_eventBus.get()](const CLFComputerUseConfirmRequest& request) {
+        cuaManager->setConfirmHandler([this, bus = m_eventBus.get()](const CLFComputerUseConfirmRequest& request) {
             CLF::CLFTypes::CLFAgentEvent req;
             req.m_type = CLF::CLFTypes::CLFEventType::ConfirmRequested;
             req.m_requestId = "cua-confirm-" + std::to_string(++s_cuaConfirmSeq);
             req.m_prompt = CLF::CLFCore::formatComputerUseConfirmPrompt(request);
-            switch (bus->publishRequestAndWaitResult(req, std::chrono::seconds(60))) {
-            case CLF::CLFTypes::CLFRequestWaitResult::Accepted:
+            const auto waitResult = bus->publishRequestAndWaitResult(req, std::chrono::seconds(60));
+            if (waitResult == CLF::CLFTypes::CLFRequestWaitResult::Rejected &&
+                m_cuaConfirmCancelRequested.exchange(false))
+                return CLF::CLFCore::CLFCuaConfirmDecision::Cancel;
+            m_cuaConfirmCancelRequested.store(false, std::memory_order_release);
+            if (waitResult == CLF::CLFTypes::CLFRequestWaitResult::Accepted)
                 return CLF::CLFCore::CLFCuaConfirmDecision::Allow;
-            case CLF::CLFTypes::CLFRequestWaitResult::TimedOut:
+            if (waitResult == CLF::CLFTypes::CLFRequestWaitResult::TimedOut)
                 return CLF::CLFCore::CLFCuaConfirmDecision::Timeout;
-            case CLF::CLFTypes::CLFRequestWaitResult::Rejected:
-            default:
-                return CLF::CLFCore::CLFCuaConfirmDecision::Deny;
-            }
+            return CLF::CLFCore::CLFCuaConfirmDecision::Deny;
         });
     }
     // A5：Tips 行（默认 5s 轮播 / 300s 静默阈值；数据源 config/tips.txt +
