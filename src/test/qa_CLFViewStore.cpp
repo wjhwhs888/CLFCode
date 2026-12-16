@@ -362,6 +362,7 @@ const boost::ut::suite<"CLFViewStore"> tests = [] {
         CLFViewBlock big = toolBlock("t1", "c1", CLFViewBlockStatus::Ok, "✓ tool");
         // 在 256KiB 边界故意放一个 3 字节汉字，要求截断后仍是合法 UTF-8 且 ≤上限。
         big.m_copyText = std::string(CLFUiLimits::kDetailMaxBytesPerBlock - 1, 'A') + "中TAIL";
+        big.m_detailLines.push_back(CLFViewLine{"TONE-OVERFLOW", CLFViewTone::Added});
         expect(single.apply(makeEvent(CLFViewEventKind::BlockClosed, big)));
         const CLFViewBlock& capped = single.blocks()[0];
         expect(capped.m_copyText.size() <= CLFUiLimits::kDetailMaxBytesPerBlock);
@@ -369,22 +370,41 @@ const boost::ut::suite<"CLFViewStore"> tests = [] {
         expect(capped.m_detailTruncateReason == std::string("单块上限"));
         expect(CLF::CLFCore::CLFEncoding::isValidUtf8(capped.m_copyText));
         expect(capped.m_copyText.find("TAIL") == std::string::npos);
+        expect(capped.m_detailLines.empty());   // 结构化着色行不得越过裁剪预算保留全文
         expect(capped.m_title == std::string("✓ tool"));   // 摘要/块仍在
+
+        // 预算内的 tone-aware 详情行保留并参与幂等比较。
+        CLFViewStore toneStore;
+        CLFViewBlock toned = toolBlock("tt", "ct", CLFViewBlockStatus::Ok, "✓ toned");
+        toned.m_copyText = "detail";
+        toned.m_detailLines.push_back(CLFViewLine{"+added", CLFViewTone::Added});
+        expect(toneStore.apply(makeEvent(CLFViewEventKind::BlockClosed, toned)));
+        expect(toneStore.blocks()[0].m_detailLines.size() == 1_ul);
+        expect(toneStore.blocks()[0].m_detailLines[0].m_tone == CLFViewTone::Added);
+        CLFViewBlock tonedDifferent = toned;
+        tonedDifferent.m_detailLines[0].m_tone = CLFViewTone::Removed;
+        // 终态冻结优先：Closed 后即使 tone-aware 详情不同也不得被后续事件改写。
+        expect(!toneStore.apply(makeEvent(CLFViewEventKind::BlockClosed, tonedDifferent)));
+        expect(toneStore.revision() == 1_u64);
+        expect(toneStore.blocks()[0].m_detailLines[0].m_tone == CLFViewTone::Added);
 
         CLFViewStore many;
         const std::string full(CLFUiLimits::kDetailMaxBytesPerBlock, 'A');
         for (int i = 0; i < 33; ++i) {
             CLFViewBlock b = toolBlock("t1", "c" + std::to_string(i), CLFViewBlockStatus::Ok, "✓ tool");
             b.m_copyText = full;
+            b.m_detailLines.push_back(CLFViewLine{"TONE-FULL", CLFViewTone::Removed});
             expect(many.apply(makeEvent(CLFViewEventKind::BlockClosed, b)));
         }
         expect(many.blockCount() == 33_ul);
         // 32 块=8MiB 恰好，第33块触发从最旧开始丢详情：仅最旧块 c0 被淘汰。
         expect(many.blocks()[0].m_copyText.empty());
+        expect(many.blocks()[0].m_detailLines.empty());
         expect(many.blocks()[0].m_detailTruncated);
         expect(many.blocks()[0].m_detailTruncateReason == std::string("显示上限"));
         expect(many.blocks()[0].m_title == std::string("✓ tool"));
         expect(many.blocks()[1].m_copyText.size() == CLFUiLimits::kDetailMaxBytesPerBlock);
+        expect(many.blocks()[1].m_detailLines.size() == 1_ul);   // 未超限的结构化行保留
         expect(!many.blocks()[1].m_detailTruncated);
         expect(many.blocks()[32].m_copyText.size() == CLFUiLimits::kDetailMaxBytesPerBlock);
         expect(!many.blocks()[32].m_detailTruncated);

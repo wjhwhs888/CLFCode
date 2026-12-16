@@ -1371,8 +1371,10 @@ CLFToolExecutor::FinalizeOutcome CLFToolExecutor::finalize(
             outcomeMeta.m_diffHunks = pc.previewHunks;
             outcomeMeta.m_diffTruncated = pc.previewDiffTruncated;
             outcomeMeta.m_diffLines.reserve(pc.previewDiffLines.size());
+            outcomeMeta.m_diffLineStyles.reserve(pc.previewDiffLines.size());
             for (const auto& entry : pc.previewDiffLines) {
                 outcomeMeta.m_diffLines.push_back(entry.first);
+                outcomeMeta.m_diffLineStyles.push_back(entry.second);
             }
         }
         if (pc.isCuaTool && !cuaView.status.empty()) {

@@ -175,8 +175,15 @@ std::vector<CLFViewRenderedLine> CLFViewRenderer::render(
                     // 仍按可用宽度硬换行完整显示（不截断丢内容）。同一块只展开一次。
                     CLFViewRenderOptions copyOptions = options;
                     copyOptions.m_detailed = true;
-                    for (const auto& raw : splitRawLines(block.m_copyText)) {
-                        appendStyled(out, raw, "  ", CLFViewTone::Muted, copyOptions);
+                    if (!block.m_detailLines.empty()) {
+                        // 结构化着色详情（目前为写操作 diff：Added/Removed/Context）。
+                        for (const auto& dl : block.m_detailLines) {
+                            appendStyled(out, dl.m_text, "  ", dl.m_tone, copyOptions);
+                        }
+                    } else {
+                        for (const auto& raw : splitRawLines(block.m_copyText)) {
+                            appendStyled(out, raw, "  ", CLFViewTone::Muted, copyOptions);
+                        }
                     }
                 }
                 if ((options.m_detailed || options.m_verbose) && block.m_detailTruncated) {

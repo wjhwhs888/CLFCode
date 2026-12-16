@@ -104,6 +104,9 @@ struct CLFViewBlock {
     std::string m_title;
     std::string m_subtitle;
     std::vector<CLFViewLine> m_lines;
+    // 可选 tone-aware 详情行（如写操作 diff 预览：Added/Removed 着色）；非空时
+    // detailed/verbose 优先按这些行渲染，copyText 仍是纯文本回退/复制/预算对象。
+    std::vector<CLFViewLine> m_detailLines;
     bool m_collapsible = false;
     bool m_defaultExpanded = true;
     int m_previewLines = 0;

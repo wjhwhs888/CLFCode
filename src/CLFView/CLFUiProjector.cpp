@@ -478,6 +478,20 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
             }
             if (!diffText.empty()) {
                 b.m_copyText = std::move(diffText);
+                // tone-aware diff 预览：后端样式与文本对齐时，added 绿 / removed 红，
+                // 摘要/hunk/context 仍 Muted；copyText 保留同文案纯文本给复制/预算/旧路径。
+                b.m_detailLines.clear();
+                b.m_detailLines.reserve(meta.m_diffLines.size());
+                const bool stylesAligned = meta.m_diffLineStyles.size() == meta.m_diffLines.size();
+                for (std::size_t i = 0; i < meta.m_diffLines.size(); ++i) {
+                    CLFViewTone tone = CLFViewTone::Muted;
+                    if (stylesAligned) {
+                        if (meta.m_diffLineStyles[i] == 1) tone = CLFViewTone::Added;
+                        else if (meta.m_diffLineStyles[i] == 2) tone = CLFViewTone::Removed;
+                    }
+                    b.m_detailLines.push_back(CLFViewLine{
+                        CLFViewText::sanitizeUntrusted(meta.m_diffLines[i]), tone});
+                }
                 b.m_detailTruncated = meta.m_diffTruncated;
                 if (meta.m_diffTruncated) b.m_detailTruncateReason = "后端截断";
             }

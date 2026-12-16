@@ -390,6 +390,49 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
             expect(joinLines(rendered).find("RAWJSON") == std::string::npos);
         }
     };
+
+    "写操作 diff 详情按后端样式着色：Added 绿tone、Removed 红tone、摘要/context Muted；仅 detailed/verbose 显示"_test = [] {
+        CLFUiProjector p;
+        CLFViewStore store;
+        projectInto(store, p, toolStarted("t-diff", "c-diff", "write_file", "src/a.cpp"));
+        CLFAgentEvent ev;
+        ev.m_type = CLFEventType::ToolFinished;
+        ev.m_turnId = "t-diff"; ev.m_callId = "c-diff";
+        ev.m_name = "write_file"; ev.m_ok = true;
+        ev.m_summary = R"({"success":true,"huge":"RAWJSON-NOT-DETAIL"})";
+        CLFToolOutcomeMeta meta;
+        meta.m_outcome = CLFToolOutcome::Success;
+        meta.m_diffAdded = 1; meta.m_diffRemoved = 1; meta.m_diffHunks = 1;
+        meta.m_diffLines = {std::string("  ⎿ +1 -1 in 1 hunk"), std::string("+added line"),
+                            std::string("-removed line"), std::string(" context line")};
+        meta.m_diffLineStyles = {3, 1, 2, 3};
+        ev.m_toolOutcome = meta;
+        projectInto(store, p, ev);
+        expect(store.blockCount() == 1_ul);
+        if (store.blockCount() != 1_ul) return;
+        expect(store.blocks()[0].m_detailLines.size() == 4_ul);
+        auto toneOf = [](const std::vector<CLFViewRenderedLine>& ls, const std::string& needle,
+                         CLFViewTone& outTone) {
+            for (const auto& l : ls) {
+                if (l.m_text.find(needle) != std::string::npos) { outTone = l.m_tone; return true; }
+            }
+            return false;
+        };
+        auto compact = CLFViewRenderer::render(store, CLFViewRenderOptions{80, false, false, false});
+        expect(joinLines(compact).find("+added line") == std::string::npos);
+        expect(joinLines(compact).find("RAWJSON") == std::string::npos);
+        for (int mode = 0; mode < 2; ++mode) {
+            CLFViewRenderOptions o; o.m_width = 80;
+            if (mode == 0) o.m_detailed = true; else o.m_verbose = true;
+            auto rendered = CLFViewRenderer::render(store, o);
+            CLFViewTone tone = CLFViewTone::Normal;
+            expect(toneOf(rendered, "+added line", tone)); expect(tone == CLFViewTone::Added);
+            expect(toneOf(rendered, "-removed line", tone)); expect(tone == CLFViewTone::Removed);
+            expect(toneOf(rendered, "context line", tone)); expect(tone == CLFViewTone::Muted);
+            expect(toneOf(rendered, "+1 -1 in 1 hunk", tone)); expect(tone == CLFViewTone::Muted);
+            expect(joinLines(rendered).find("RAWJSON") == std::string::npos);
+        }
+    };
 };
 
 int main() {}

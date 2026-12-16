@@ -52,11 +52,15 @@ bool sameBlock(const CLFViewBlock& a, const CLFViewBlock& b) {
         || a.m_detailTruncated != b.m_detailTruncated
         || a.m_detailTruncateReason != b.m_detailTruncateReason
         || a.m_lines.size() != b.m_lines.size()
+        || a.m_detailLines.size() != b.m_detailLines.size()
         || a.m_attachments.size() != b.m_attachments.size()) {
         return false;
     }
     for (std::size_t i = 0; i < a.m_lines.size(); ++i) {
         if (!sameLine(a.m_lines[i], b.m_lines[i])) return false;
+    }
+    for (std::size_t i = 0; i < a.m_detailLines.size(); ++i) {
+        if (!sameLine(a.m_detailLines[i], b.m_detailLines[i])) return false;
     }
     for (std::size_t i = 0; i < a.m_attachments.size(); ++i) {
         if (!sameAttachment(a.m_attachments[i], b.m_attachments[i])) return false;
@@ -101,6 +105,7 @@ void CLFViewStore::enforceDetailBudget() {
                 b.m_copyText, perBlock, "");
             b.m_detailTruncated = true;
             b.m_detailTruncateReason = "单块上限";
+            b.m_detailLines.clear();   // 详情文本已被裁剪；结构化着色行不得越过预算
         }
         total += b.m_copyText.size();
     }
@@ -111,6 +116,7 @@ void CLFViewStore::enforceDetailBudget() {
         if (b.m_kind != CLFViewBlockKind::ToolInvocation || b.m_copyText.empty()) continue;
         total -= b.m_copyText.size();
         b.m_copyText.clear();
+        b.m_detailLines.clear();
         b.m_detailTruncated = true;
         b.m_detailTruncateReason = "显示上限";
     }

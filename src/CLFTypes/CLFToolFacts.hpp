@@ -112,6 +112,7 @@ struct CLFToolOutcomeMeta {
     int m_diffHunks = -1;                     // hunk 数；-1=未知/不适用
     bool m_diffTruncated = false;             // 后端预览/diff 已截断（不显示精确完整摘要）
     std::vector<std::string> m_diffLines;     // 后端预览文本行（含摘要行，无 ANSI 码；已净化前）
+    std::vector<int> m_diffLineStyles;        // 与 m_diffLines 对齐的后端预览样式：0普通/1Added/2Removed/3Context
 
     // —— web_fetch 专属（成功响应时填充；失败/未知保持 -1/0/false，不造状态）——
     int m_webHttpStatus = -1;                 // 最终/响应 HTTP 状态码；-1 未知

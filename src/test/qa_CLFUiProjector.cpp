@@ -904,6 +904,7 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
                              std::string("-旧行"),
                              std::string(" context")};
             if (truncated) m.m_diffLines = {std::string("  ⎿  diff truncated"), std::string("+partial only")};
+            m.m_diffLineStyles = truncated ? std::vector<int>{3, 1} : std::vector<int>{3, 1, 2, 3};
             ev.m_toolOutcome = m;
             ev.m_summary = R"({"success":true,"huge":"RAWJSON-MUST-NOT-BE-COMPACT-DETAIL"})";
             auto out = p.project(ev);
@@ -921,6 +922,18 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
         expect(b.m_copyText.find('\x1B') == std::string::npos);   // 预览行仍经净化
         expect(!contains(b.m_copyText, "RAWJSON"));
         expect(!b.m_detailTruncated);
+        // tone-aware 详情（第二阶段）：摘要/context Muted，Added 绿 tone，Removed 红 tone；
+        // 文案与纯文本 copyText 对应且同样净化（无 ESC）。
+        expect(b.m_detailLines.size() == 4_ul);
+        if (b.m_detailLines.size() == 4_ul) {
+            expect(b.m_detailLines[0].m_tone == CLFViewTone::Muted);
+            expect(b.m_detailLines[1].m_tone == CLFViewTone::Added);
+            expect(b.m_detailLines[2].m_tone == CLFViewTone::Removed);
+            expect(b.m_detailLines[3].m_tone == CLFViewTone::Muted);
+            expect(b.m_detailLines[1].m_text.find('\x1B') == std::string::npos);
+            expect(contains(b.m_detailLines[1].m_text, "\\x1B[31m"));
+            expect(b.m_detailLines[1].m_text == std::string("+新行\\x1B[31m"));
+        }
 
         CLFViewBlock t = produce(true);
         expect(contains(t.m_title, "✓ write_file src/a.cpp"));
@@ -930,6 +943,12 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
         expect(!contains(t.m_copyText, "RAWJSON"));
         expect(t.m_detailTruncated);
         expect(t.m_detailTruncateReason == std::string("后端截断"));
+        expect(t.m_detailLines.size() == 2_ul);
+        if (t.m_detailLines.size() == 2_ul) {
+            expect(t.m_detailLines[0].m_tone == CLFViewTone::Muted);
+            expect(t.m_detailLines[1].m_tone == CLFViewTone::Added);
+            expect(t.m_detailLines[1].m_text == std::string("+partial only"));
+        }
     };
 
     "web_fetch 正式摘要：HTTP 状态/实际 body 大小/二进制/已截断；未知字段省略，不猜最终 URL"_test = [] {
