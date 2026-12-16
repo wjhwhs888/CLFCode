@@ -13,6 +13,8 @@
 专用证据 `testCLFCode/subagent_test/results/cua-M04-20261216/`。CUA 启动真实 TUI 并派发子任务 `exit-ping`（`sub-f6ad461d`）运行 `ping -n 60 127.0.0.1`。运行期外部记录：`ping`=1，`CLFCode` PID=12076（`01-child-running.png`）。随后输入 `/exit` → 界面「会话已保存。再见 — CLFCode」并回到 PowerShell（`02-after-exit.png`，脚本等待 3024ms 内已返回）。日志：`12:29:14 [Submit] entry, input=/exit` 同秒 `[Turn] interrupted`；无超时挂住。退出后外部 `ping`=0、`CLFCode`=0，无残留。父 jsonl：`subagent_launch=1,subagent_finish=1`；finish `taskId=sub-f6ad461d,status=cancelled,cancelSource=exit,durationMs=12603,textLen=0`。**CUA 初步判定 PASS**（最终用户签认）。
 
 ## 其余 M（待逐项实测）
+- **M11 前置检查（未执行，INCONCLUSIVE/前置缺失）**：本机 local `agent.image_input=false`；批准步骤引用图片 `测试/image/http-415-连接异常.png` 当前工作区不存在（`测试/image` 无该文件）。不能伪造视觉继承 PASS；需用户提供/授权重建该图片 fixture 并开启 `/vision on` 后再实测。
+- M06/M10 按批准 §5.1.1 属 B 档“人工主导、CUA 辅助”，截图不能作唯一判据，需验收人现场或录屏确认观感/瞬时交错；M08/M09 属 C 档保留人工/观察，不能由 CUA 单独判定。当前未记 PASS。
 ### M07 插件 quiesce — PASS
 
 专用证据 `testCLFCode/subagent_test/results/cua-M07-20261216/`。CUA 启动真实 TUI，派发 `quiesce-ping`（`sub-ae74afda`）运行 `ping -n 15 127.0.0.1`。子任务运行中 `01b-unload-busy.png`：输入 `/plugin unload tools.fileops` →「✗ 对话进行中—回合结束后再执行 /plugin unload」（quiesce 拒绝，未卸载）。等待 22s 后 `02-after-finish.png`：子任务 completed（15s · 5998 tok）并自动唤醒父级汇报 ping 全部收到；随后再输入 `/plugin unload tools.fileops` → `03-unload-idle.png`「✓ 已 unload: tools.fileops」，无 DLL 卸载崩溃；`04-exit.png` 正常退出。外部 `ping`=0、`CLFCode`=0。父 jsonl：launch=1/finish=1 completed tokens=5998，turn=2（原回合+自动唤醒汇报）。**CUA 初步判定 PASS**（最终用户签认）。
