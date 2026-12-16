@@ -133,6 +133,7 @@ private:
     // F2 面板状态与 ActivityBar 开关仅影响 rich 视图。泵只在 UI 主线程/render 调用。
     CLF::CLFView::CLFActivityHub m_activityHub;
     CLF::CLFView::CLFActivityHub::SourceId m_activitySourceId = 0;
+    CLF::CLFView::CLFActivityHub::SourceId m_bgActivitySourceId = 0;
     bool m_activityBarEnabled = true;
     bool m_activityPanelOpen = false;
 

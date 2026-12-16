@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "CLFCore/CLFAsyncTaskManager.hpp"
+#include "CLFTypes/CLFActivity.hpp"
 #include "CLFTypes/CLFTypes.hpp"
 #include "CLFTypes/CLFProcessRunner.hpp"
 
@@ -56,7 +57,7 @@ std::string formatBackgroundJobNotice(const CLFBackgroundShellCompletion& comple
                                       std::size_t maxChars = 4000);
 CLFBackgroundShellOptions backgroundShellOptionsFromConfig(const CLFAgentConfig& config);
 
-class CLFBackgroundShellManager {
+class CLFBackgroundShellManager : public CLF::CLFTypes::ICLFActivitySource {
 public:
     explicit CLFBackgroundShellManager(const CLFBackgroundShellOptions& options = {});
     CLFBackgroundShellManager(const CLFBackgroundShellOptions& options, CLFBackgroundRunner runner);
@@ -69,6 +70,10 @@ public:
     std::vector<CLFBackgroundShellCompletion> takeCompletions();
     std::vector<CLFAsyncTaskInfo> listTasks() const;
     int activeCount() const;
+    // V2a 只读 ActivitySource（§13.5）：active-only 原子快照；BackgroundJob/Running，
+    // 无 observer 进度。新 Manager 新 epoch；launch/终态回调锁外发布与通知。
+    std::shared_ptr<const CLF::CLFTypes::CLFActivitySnapshot> current() const override;
+    void setActivityChangedNotifier(std::function<void()> cb);
     bool hasPendingWork() const;
     bool hasCompletions() const;
     void waitForIdle();
@@ -95,6 +100,14 @@ private:
     std::atomic<bool> m_autoWake{true};
     std::mutex m_recoveredMutex;
     std::vector<CLFBackgroundJobNotice> m_recovered;
+
+    void publishActivitySnapshot();
+    std::uint64_t m_activityEpoch = 0;
+    std::uint64_t m_activityRevision = 0;
+    std::mutex m_activityPublishMutex;
+    mutable std::shared_ptr<const CLF::CLFTypes::CLFActivitySnapshot> m_activityPublished;
+    std::mutex m_activityNotifierMutex;
+    std::function<void()> m_activityChangedNotifier;
 };
 
 } // namespace CLF::CLFCore

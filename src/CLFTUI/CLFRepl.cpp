@@ -141,6 +141,13 @@ CLFRepl::CLFRepl(CLF::CLFCore::CLFAgentLoop& agent, const std::string& historyDi
         m_activitySourceId = m_activityHub.registerSource(std::move(src));
         m_activityHub.pump();   // 接受初始空快照
     }
+    if (m_backgroundShell) {
+        std::shared_ptr<CLF::CLFTypes::ICLFActivitySource> bgSrc(
+            static_cast<CLF::CLFTypes::ICLFActivitySource*>(m_backgroundShell),
+            [](CLF::CLFTypes::ICLFActivitySource*) {});
+        m_bgActivitySourceId = m_activityHub.registerSource(std::move(bgSrc));
+        m_activityHub.pump();   // 接受后台 shell 源初始空快照
+    }
     if (m_dispatcher) {
         m_dispatcher->setActivityProvider([this] { return m_activityHub.currentItems(); });
     }
@@ -226,10 +233,15 @@ CLFRepl::CLFRepl(CLF::CLFCore::CLFAgentLoop& agent, const std::string& historyDi
 CLFRepl::~CLFRepl() {
     // 先断开 Subagent 通知并注销源（Manager 仍由 main 拥有且更长命）。
     if (m_subagents) m_subagents->setActivityChangedNotifier(nullptr);
+    if (m_backgroundShell) m_backgroundShell->setActivityChangedNotifier(nullptr);
     m_activityHub.clearDirtyNotifier();
     if (m_activitySourceId != 0) {
         m_activityHub.unregisterSource(m_activitySourceId);
         m_activitySourceId = 0;
+    }
+    if (m_bgActivitySourceId != 0) {
+        m_activityHub.unregisterSource(m_bgActivitySourceId);
+        m_bgActivitySourceId = 0;
     }
 }
 
@@ -293,6 +305,9 @@ int CLFRepl::run() {
             m_backgroundShell->setWakeCallback([this, &screen] {
                 m_bgWakePending.store(true);
                 screen.PostEvent(ftxui::Event::Custom);
+            });
+            m_backgroundShell->setActivityChangedNotifier([this] {
+                m_activityHub.notifyChanged(m_bgActivitySourceId);
             });
         }
         if (m_subagents) {
@@ -404,6 +419,7 @@ int CLFRepl::run() {
         CLF::CLFCore::CLFPlatform::setRawInputMode();
         screen.Loop(handler);
         if (m_subagents) m_subagents->setActivityChangedNotifier(nullptr);
+        if (m_backgroundShell) m_backgroundShell->setActivityChangedNotifier(nullptr);
         m_activityHub.clearDirtyNotifier();
         if (m_backgroundShell) m_backgroundShell->setWakeCallback(nullptr);
         if (m_subagents) m_subagents->setWakeCallback(nullptr);

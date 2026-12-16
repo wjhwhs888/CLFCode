@@ -199,10 +199,61 @@ CLFBackgroundShellManager::CLFBackgroundShellManager(const CLFBackgroundShellOpt
     : m_options(normalizeOptions(options))
     , m_runner(runner ? std::move(runner) : CLFBackgroundRunner(defaultRunner))
     , m_tasks(m_options.m_maxActive)
-    , m_autoWake(m_options.m_autoWake) {}
+    , m_autoWake(m_options.m_autoWake) {
+    static std::atomic<std::uint64_t> nextEpoch{1};
+    m_activityEpoch = nextEpoch.fetch_add(1, std::memory_order_relaxed);
+    m_tasks.setActivityChangedCallback([this] { publishActivitySnapshot(); });
+    publishActivitySnapshot();
+}
 
 CLFBackgroundShellManager::~CLFBackgroundShellManager() {
+    setActivityChangedNotifier(nullptr);
+    m_tasks.setActivityChangedCallback(nullptr);
     m_tasks.cancelAllAndJoin("exit");
+}
+
+std::shared_ptr<const CLF::CLFTypes::CLFActivitySnapshot>
+CLFBackgroundShellManager::current() const {
+    return std::atomic_load(&m_activityPublished);
+}
+
+void CLFBackgroundShellManager::setActivityChangedNotifier(std::function<void()> cb) {
+    std::lock_guard<std::mutex> lk(m_activityNotifierMutex);
+    m_activityChangedNotifier = std::move(cb);
+}
+
+void CLFBackgroundShellManager::publishActivitySnapshot() {
+    using namespace CLF::CLFTypes;
+    std::shared_ptr<const CLFActivitySnapshot> published;
+    {
+        std::lock_guard<std::mutex> publishLock(m_activityPublishMutex);
+        auto snap = std::make_shared<CLFActivitySnapshot>();
+        snap->m_epoch = m_activityEpoch;
+        snap->m_revision = ++m_activityRevision;
+        const auto active = m_tasks.listTasks();
+        snap->m_items.reserve(active.size());
+        for (const auto& info : active) {
+            CLFActivityItem item;
+            item.m_id = info.m_taskId;
+            item.m_kind = CLFActivityKind::BackgroundJob;
+            item.m_name = info.m_label;
+            item.m_status = CLFActivityStatus::Running;
+            item.m_startedAtMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                info.m_startedAt.time_since_epoch()).count();
+            item.m_progress = std::nullopt;
+            snap->m_items.push_back(std::move(item));
+        }
+        published = std::shared_ptr<const CLFActivitySnapshot>(std::move(snap));
+        std::atomic_store(&m_activityPublished, published);
+    }
+    std::function<void()> notifier;
+    {
+        std::lock_guard<std::mutex> lk(m_activityNotifierMutex);
+        notifier = m_activityChangedNotifier;
+    }
+    if (notifier) {
+        try { notifier(); } catch (...) {}
+    }
 }
 
 bool CLFBackgroundShellManager::launch(const std::string& command, const std::string& cwdUtf8,
