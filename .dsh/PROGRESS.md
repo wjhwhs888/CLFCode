@@ -1,22 +1,22 @@
 # 进度
 
 > 跨会话、跨机器的接手点。阶段变化时更新这里，不要依赖对话记忆。
-> **2026-12-16 状态同步**：本页已收敛为当前权威状态。此前 2026-12-15 的逐切片实现日志已压缩，原文可从 git 历史读取：`git show e85965a:.dsh/PROGRESS.md`；更早历史以 `.claude/progress.md` 为准。
+> **2026-12-16 状态同步 + S0 推进**：本页已收敛为当前权威状态。此前 2026-12-15 的逐切片实现日志已压缩，原文可从 git 历史读取：`git show e85965a:.dsh/PROGRESS.md`；更早历史以 `.claude/progress.md` 为准。
 
 ## 当前阶段
 
-- **当前主线：subagent S0「回合终态与结构化结果」可以立即开工（2026-12-16 起）**。依据：已批准 `design/设计-subagent机制与实现.md` v3 §七 S0 与已批准 `test/测试-subagent-触发场景.md` v1.2；S0 不依赖异步底座，先做 `CLFTurnInput/CLFTurnOutcome`、`runTurnEx`、`TurnFailed`、writer 状态、`requestInterrupt`/sticky、Repl 打印规则等。S0 会改共享文件，当前只有这一条实现线在写。
-- **S1 前有硬前置缺口 B**：共享异步任务底座 + 后台 shell 缺活跃分析/设计/测试，必须先补计划并按门禁获批，才可进入 B1 或 S1；不要把 S1 当可立即开工。S0 后可先起草 B 分析，但分析未批准不得写 B 设计/代码。
+- **当前主线：subagent S0「回合终态与结构化结果」已实现并通过自动化验收（2026-12-16，提交 `c083c4c`，合并 `1363114`，已入 master）**。完成：`CLFTypes` 追加 `CLFSubagentNotice`/`CLFMessage.m_subtype/m_taskId`；`CLFEvents` 末尾追加 `TurnFailed`（现 24 个）及 `m_notices/m_origin/m_inputCommitted/m_errorText`；`CLFTurnInput/CLFTurnOutcome` + `runTurnEx`/`runTurn` 兼容壳；`finishTurn` 流式也返回全文、空文本不 addMessage；`runWrapUp` 返回结构化 outcome；错误路径发 `TurnFailed`；`requestInterrupt()` + sticky 预取消；`setOutput(nullptr)` 解绑旧回调；`Interrupted.m_inputCommitted` 未提交不落 turn 行；writer `TurnStarted` 无条件清状态、notices 落库、错误回合写 turn 行；codec `subtype/taskId` 往返且请求体不带；Repl 按 outcome 打印（`replTurnOutputText`）；适配器 `TurnFailed` 只停表。**自动化实测：构建 exit0、ctest 61/61 passed 12.02s、`--version` v0.11.0 exit0、qa_CLFTurnOutcome 11 tests/141 asserts 连跑5次全过；报告 `.dsh/plans/test/报告-subagent-S0验证.md`。未做真实 API 实机对话回归/用户签认，不宣称 S0 已签收。**
+- **S1 前有硬前置缺口 B**：共享异步任务底座 + 后台 shell 缺活跃分析/设计/测试，必须先补计划并按门禁获批，才可进入 B1 或 S1；不要把 S1 当可立即开工。S0 已完成，下一步只能先写 B 分析的 draft（未批准不得写 B 设计/代码）。
 - **v0.11.0 已正式发布并获用户签收（2026-12-15）**：`master` 合并提交 `49f5921`，Release 包 `CLFCode-v0.11.0-win64.zip` 已上传 Gitee/GitHub。包含多模态图片输入与 CUA 电脑自动操作（C-low/C-high 自动化 60 目标 + 真实 API/视觉模型/窗口 LIVE + 真实 FTXUI 人确认条/F12 smoke，用户“OK，签收” PASS）。CUA 三阶段计划与验收报告已归档 `.dsh/plans/*/archive/`。
 - **最新完成：升级配置缺失字段补齐（2026-12-16）**，提交 `6b0f7b1`，验证记录 `e85965a`。`install.ps1` 在新包移入、旧数据恢复后，以新包 `config/agent_settings.json` 为模板，对已恢复的 `agent_settings.json` 与原本已有的 `agent_settings.local.json` 独立递归只补缺失键；已有值/自定义字段/Key 不覆盖不删、不新建 local；无新增零改写；有新增才 UTF-8 同目录临时文件 + 原子 Replace；失败只警告不破坏安装。验证：PowerShell 7.7.1 与 Windows PowerShell 5.1 各 **41/41、467 asserts**，真实隔离升级 v0.10.1→v0.11.0 通过，真实用户安装未动。报告 `.dsh/plans/test/报告-升级配置缺失字段补齐验证.md`。
 - **此前完成：安装/升级脚本 GitHub 兜底（2026-12-16）**，提交 `b3c037e`，验证记录 `52282a6`。Gitee 主、GitHub 匿名 API/Release 回退；同时修复 PS5.1 官方包解压兼容。PS7/PS5.1 各 **31/31、269 asserts**，真实网络隔离四组合通过。报告 `.dsh/plans/test/报告-安装升级脚本GitHub兜底验证.md`。
-- 工作区：`master`，HEAD `e85965a`，干净，与 Gitee `origin/master`、GitHub `master` 同一提交；无运行中后台任务/子代理。`feat/cua-low`、`feat/multimodal` 为已合入的旧分支，不再作为工作分支。
+- 工作区：`master` 含 S0（`1363114` 合并 `feat/subagent-s0` 的 `c083c4c`）；无运行中后台任务/子代理。`feat/cua-low`、`feat/multimodal`、`feat/subagent-s0` 为已合入分支，不再作为工作分支。
 
 ## 新会话接手清单（先做）
 
 1. 读本文件、`.dsh/plans/README.md`，再 `git status --short` / `git log -1 --oneline`；若出现别人改动先核对，不 `reset/clean`。
-2. 主线从 **S0** 开始：读已批准 subagent 设计 §三 3.1、§四 4.4/4.5、§七 S0，以及已批准测试方案；S0 的验收是 `qa_CLFAgentLoop` 43 用例 + E1-E9 + W/P8；`--version` 冒烟；实机对话输出逐字不变。
-3. S0 完成后按 §七继续 S1-S9；**S1 前必须先补 B（共享异步任务底座 + 后台 shell）的活跃分析/设计/测试并获批**。B 尚未有文档，只有 subagent 设计 §十列出的三条硬需求。
+2. **S0 已完成自动化验收（2026-12-16，`1363114`）**：读 `.dsh/plans/test/报告-subagent-S0验证.md` 与 git 提交 `c083c4c`；仍待真实 API 实机对话回归/用户签认，若获反馈按缺陷根因修复。
+3. **当前下一步：B（共享异步任务底座 + 后台 shell）分析 draft**；S1 前必须先补 B 的活跃分析/设计/测试并获批，分析未批准不得写设计。B 唯一既有输入是 subagent 设计 §十的三条硬需求。
 4. M/CUA 已完成并签收，不再实现；长期 UI 线分析/设计/测试均已批准但**未实现、不插队**，等阶段边界或用户重排。
 5. 保持本文件和 `.dsh/plans/README.md` 同步；新计划只写 `.dsh/plans/`，`.claude/plans/` 与 archive 不改。
 
@@ -28,8 +28,8 @@
 | M | 多模态图片输入 | **已完成并经用户签认（2026-12-15）**；自动化 48/48，V1–V7 实机 PASS；随 v0.11.0 发布 |
 | C-low | CUA 独立底层 | **自动化门禁通过，已合入并随 v0.11.0 发布（2026-12-15）** |
 | C-high | CUA Manager/gate/工具/TUI/LIVE | **已完成并获用户签收 PASS，随 v0.11.0 发布（2026-12-15）** |
-| S0 | subagent 回合终态与结构化结果 | **下一步，可立即开工**；设计/测试已批准，不依赖 B |
-| B | 共享异步任务底座 + 后台 shell | **未开始；缺活跃分析/设计/测试**，进入 S1 前必须先补并获批 |
+| S0 | subagent 回合终态与结构化结果 | **已实现并通过自动化验收（2026-12-16，`c083c4c`/合并 `1363114`）**；真实 API 实机回归与用户签认未做，不宣称签收 |
+| B | 共享异步任务底座 + 后台 shell | **下一步：先起草分析 draft**；活跃分析/设计/测试均缺，进入 S1 前必须先补并获批 |
 | S1–S9 | subagent 主体、持久化、命令、验收 | 等 S0 + B1 完成；测试 v1.2 的 A01-A08/M01-M11 未执行，仅 L0 预演有历史结果 |
 | UI-L | 长期 UI 信息显示优化 | 分析/设计 v1.2/测试 v1.0 已批准；未实现、不插队 |
 | 安装脚本次线 | GitHub 兜底 + 配置补缺 | 已完成并验证（2026-12-16）；不影响 C++ 主线排期 |
@@ -38,7 +38,7 @@
 
 | 主题 | 分析 | 设计 | 测试/证据 | 状态 |
 |---|---|---|---|---|
-| subagent | `.dsh/plans/analysis/分析-subagent机制与实现要点.md`（已批准） | `.dsh/plans/design/设计-subagent机制与实现.md`（**已批准 v3**，S0-S9） | `.dsh/plans/test/测试-subagent-触发场景.md`（**已批准 v1.2**） | **S0 下一步可开工**；A/M 未执行；S1 前须补 B |
+| subagent | `.dsh/plans/analysis/分析-subagent机制与实现要点.md`（已批准） | `.dsh/plans/design/设计-subagent机制与实现.md`（**已批准 v3**，S0-S9） | `.dsh/plans/test/测试-subagent-触发场景.md`（**已批准 v1.2**）；S0 证据 `.dsh/plans/test/报告-subagent-S0验证.md` | **S0 已实现、自动化通过**；A/M 未执行；S1 前须补 B |
 | 共享异步任务底座 + 后台 shell | 缺活跃分析 | 缺设计 | 缺测试 | **S1 前置计划缺口**；硬需求见 subagent 设计 §十 |
 | 多模态图片输入 | 已批准 | `.dsh/plans/design/设计-多模态图片输入.md`（已批准 v2.4） | V1–V7 实机签认 PASS | **已完成，随 v0.11.0 发布，已签收** |
 | CUA 电脑自动操作 | `analysis/archive/归档-分析-CUA电脑自动操作.md`（已归档） | `design/archive/归档-设计-CUA电脑自动操作.md`（已归档） | `test/archive/归档-测试-CUA电脑自动操作.md`；三份签收报告同为 `test/archive/归档-CUA-*.md`；截图 `test/screen/` | **已完成并签收 PASS，随 v0.11.0 发布**；93 项以三份汇总报告签收，未逐项回填 |
@@ -46,7 +46,9 @@
 | 安装升级脚本 GitHub 兜底 | 已批准并执行 | 已批准并执行 | `test/报告-安装升级脚本GitHub兜底验证.md` | 已完成并验证（2026-12-16） |
 | 升级配置缺失字段补齐 | 已批准并执行 | 已批准并执行 | `test/报告-升级配置缺失字段补齐验证.md` | 已完成并验证（2026-12-16） |
 
-## 验证基线与记录（均为文档已有实测，本轮状态同步未重跑）
+## 验证基线与记录
+
+- **S0（2026-12-16 实测，master 合并 `1363114` / 代码 `c083c4c`）**：`cmake --build build --config Debug -j6` exit0；`ctest --test-dir build -C Debug --output-on-failure -j6` **61/61 passed，12.02s**，exit0；`.\bin\Debug\CLFCode.exe --version` 输出 `v0.11.0` exit0。新增 `qa_CLFTurnOutcome` **11 tests / 141 asserts**（E1-E9、R1），单独连跑 5 次全过；`qa_CLFSessionWriter` 扩为 **10 tests / 115 asserts**、`qa_CLFMessageCodec` **18 tests / 84 asserts**、`qa_CLFEvents` **3 tests / 35 asserts**；既有 `qa_CLFAgentLoop` 回归全过。当时一次并行全量中 `qa_CLFCuaClient` 偶发失败一次（无错误输出），立即单独重跑与随后全量重跑均通过，记为既有 CUA 测试的待观察抖动，未改 CUA 代码。
 
 - **v0.11.0 发布时**：`cmake --build build --config Debug -j6` exit 0；`ctest --test-dir build -C Debug --output-on-failure -j6` **60/60 passed，11.82s**；`.\bin\Debug\CLFCode.exe --version` 输出 `v0.11.0` exit 0。
 - **配置补缺**：PS 7.7.1 / Windows PowerShell 5.1.26100.10248 各 **41/41、467 asserts**，exit 0；真实隔离升级旧 v0.10.1 模板 → 当前官方 v0.11.0 包通过；真实用户 local 配置哈希前后相同未写。
