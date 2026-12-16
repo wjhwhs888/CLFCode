@@ -159,7 +159,7 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         auto run = CLFViewRenderer::render(make(CLFViewBlockStatus::Running, "⋯ running"), opt);
         expect(run.size() == 1_ul && run[0].m_tone == CLFViewTone::Normal);
 
-        // Unicode 模式保留 glyph；用户 ASCII 前缀 > 
+        // Unicode 模式保留 glyph；用户 ASCII 前缀 >
         CLFViewRenderOptions unicode; unicode.m_width = 80;
         auto uok = CLFViewRenderer::render(make(CLFViewBlockStatus::Ok, "✓ done"), unicode);
         expect(uok.size() == 1_ul && uok[0].m_text == std::string("✓ done"));
