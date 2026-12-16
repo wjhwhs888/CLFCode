@@ -35,6 +35,10 @@ public:
     static void restoreErrorDialogs(unsigned oldMode);
 
     // —— 控制台 ——
+    // 交互 TTY 探测（UI render_mode=auto/rich 的输入、输出判定；纯取数原语）。
+    // Windows 用 _isatty(_fileno(stdin/stdout))；POSIX 用 isatty(fd)。
+    static bool stdinIsTty();
+    static bool stdoutIsTty();
     // 开启虚拟终端处理（VT 转义支持）；成功返回 true
     static bool enableVirtualTerminal();
     // 控制台窗口尺寸（列 × 行）；失败返回 false（无控制台环境允许失败，
