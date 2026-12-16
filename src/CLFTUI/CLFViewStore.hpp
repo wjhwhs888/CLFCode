@@ -64,6 +64,9 @@ private:
 
     bool insertNew(const CLF::CLFView::CLFViewBlock& block);
     bool replaceActive(std::size_t index, const CLF::CLFView::CLFViewBlock& incoming);
+    // §13.2/§13.7 详情保留预算：ToolInvocation 的 copyText 单块≤256KiB；
+    // 全 store 合计≤8MiB，超限从最旧块开始丢弃 detail（保留摘要，标 truncated）。
+    void enforceDetailBudget();
     bool applyAssistantDelta(const CLF::CLFView::CLFViewEvent& ev);
     bool applyFinalError(const CLF::CLFView::CLFViewEvent& ev);
 

@@ -111,6 +111,11 @@ struct CLFViewBlock {
     bool m_trusted = false;       // 宿主生成的标题/状态为 true；工具原文为 false
     bool m_sanitizeAsData = true; // 不可信原文必须净化显示
     std::vector<CLFViewAttachment> m_attachments;
+
+    // 详情保留预算（§13.2/§13.7）：detail(copyText for ToolInvocation) 超限时
+    // 只保留实际留存文本，copyText 不含装饰/截断标记；标记由 renderer 追加。
+    bool m_detailTruncated = false;
+    std::string m_detailTruncateReason;   // 如 "单块上限"/"显示上限"；空=未截断
 };
 
 // 单条视图事件；m_revision 单调递增（来自 projector/store）。

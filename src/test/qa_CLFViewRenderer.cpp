@@ -306,6 +306,31 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         expect(bothCount == 1);                            // detailed+verbose 不重复展开
         expect(joinLines(bothLines).find("ASSTAIL") != std::string::npos);   // detailed 全局换行
     };
+
+    "详情截断标记：detailed/verbose 显示 Muted「… 详情已截断（后端/显示上限）」，compact 不显示"_test = [] {
+        CLFViewBlock tb;
+        tb.m_blockId = "tool:cap"; tb.m_turnId = "tcap"; tb.m_callId = "cap";
+        tb.m_kind = CLFViewBlockKind::ToolInvocation;
+        tb.m_status = CLFViewBlockStatus::Ok;
+        tb.m_title = "✓ tool cap";
+        tb.m_copyText = "retained detail";
+        tb.m_detailTruncated = true;
+        tb.m_detailTruncateReason = "单块上限";
+        const std::vector<CLFViewBlock> blocks{tb};
+        const std::string marker = "… 详情已截断（后端/显示上限）";
+        auto compact = CLFViewRenderer::render(blocks, CLFViewRenderOptions{80, false, false, false});
+        expect(joinLines(compact).find(marker) == std::string::npos);
+        CLFViewRenderOptions detailed; detailed.m_detailed = true;
+        auto dv = CLFViewRenderer::render(blocks, detailed);
+        const std::string dj = joinLines(dv);
+        expect(dj.find("  retained detail") != std::string::npos);
+        expect(dj.find("  " + marker) != std::string::npos);
+        bool muted = false;
+        for (const auto& l : dv) if (l.m_text == "  " + marker && l.m_tone == CLFViewTone::Muted) muted = true;
+        expect(muted);
+        CLFViewRenderOptions verbose; verbose.m_verbose = true;
+        expect(joinLines(CLFViewRenderer::render(blocks, verbose)).find(marker) != std::string::npos);
+    };
 };
 
 int main() {}

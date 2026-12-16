@@ -7,6 +7,7 @@
 #include <string>
 
 #include "CLFTUI/CLFViewStore.hpp"
+#include "CLFTypes/CLFEncoding.hpp"
 
 using namespace boost::ut;
 using CLF::CLFTUI::CLFViewStore;
@@ -354,6 +355,45 @@ const boost::ut::suite<"CLFViewStore"> tests = [] {
         // 再次相同更新仍不推进
         expect(!s.apply(makeEvent(CLFViewEventKind::BlockUpdated, changed)));
         expect(s.revision() == 2_u64);
+    };
+
+    "DET-07 Store 详情预算：单块 256KiB（UTF-8 安全）→ 标 truncated；全 store 8MiB 超限淘汰最旧详情"_test = [] {
+        CLFViewStore single;
+        CLFViewBlock big = toolBlock("t1", "c1", CLFViewBlockStatus::Ok, "✓ tool");
+        // 在 256KiB 边界故意放一个 3 字节汉字，要求截断后仍是合法 UTF-8 且 ≤上限。
+        big.m_copyText = std::string(CLFUiLimits::kDetailMaxBytesPerBlock - 1, 'A') + "中TAIL";
+        expect(single.apply(makeEvent(CLFViewEventKind::BlockClosed, big)));
+        const CLFViewBlock& capped = single.blocks()[0];
+        expect(capped.m_copyText.size() <= CLFUiLimits::kDetailMaxBytesPerBlock);
+        expect(capped.m_detailTruncated);
+        expect(capped.m_detailTruncateReason == std::string("单块上限"));
+        expect(CLF::CLFCore::CLFEncoding::isValidUtf8(capped.m_copyText));
+        expect(capped.m_copyText.find("TAIL") == std::string::npos);
+        expect(capped.m_title == std::string("✓ tool"));   // 摘要/块仍在
+
+        CLFViewStore many;
+        const std::string full(CLFUiLimits::kDetailMaxBytesPerBlock, 'A');
+        for (int i = 0; i < 33; ++i) {
+            CLFViewBlock b = toolBlock("t1", "c" + std::to_string(i), CLFViewBlockStatus::Ok, "✓ tool");
+            b.m_copyText = full;
+            expect(many.apply(makeEvent(CLFViewEventKind::BlockClosed, b)));
+        }
+        expect(many.blockCount() == 33_ul);
+        // 32 块=8MiB 恰好，第33块触发从最旧开始丢详情：仅最旧块 c0 被淘汰。
+        expect(many.blocks()[0].m_copyText.empty());
+        expect(many.blocks()[0].m_detailTruncated);
+        expect(many.blocks()[0].m_detailTruncateReason == std::string("显示上限"));
+        expect(many.blocks()[0].m_title == std::string("✓ tool"));
+        expect(many.blocks()[1].m_copyText.size() == CLFUiLimits::kDetailMaxBytesPerBlock);
+        expect(!many.blocks()[1].m_detailTruncated);
+        expect(many.blocks()[32].m_copyText.size() == CLFUiLimits::kDetailMaxBytesPerBlock);
+        expect(!many.blocks()[32].m_detailTruncated);
+        std::size_t total = 0;
+        for (const auto& b : many.blocks()) total += b.m_copyText.size();
+        expect(total <= CLFUiLimits::kDetailMaxBytesPerStore);
+        // 被淘汰块重复同内容终态仍幂等；新块不再需要额外淘汰（已回到预算内）
+        expect(!many.apply(makeEvent(CLFViewEventKind::BlockClosed, many.blocks()[0])));
+        expect(many.revision() == 33_u64);
     };
 
     "V1-A reset：清块/索引/内容 revision/瞬态；同身份可重新从 revision 1 开始"_test = [] {

@@ -156,6 +156,12 @@ std::vector<CLFViewRenderedLine> CLFViewRenderer::render(
                         appendStyled(out, raw, "  ", CLFViewTone::Muted, copyOptions);
                     }
                 }
+                if ((options.m_detailed || options.m_verbose) && block.m_detailTruncated) {
+                    CLFViewRenderOptions markOptions = options;
+                    markOptions.m_detailed = true;
+                    appendStyled(out, "… 详情已截断（后端/显示上限）", "  ",
+                                 CLFViewTone::Muted, markOptions);
+                }
                 break;
             }
         }

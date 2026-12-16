@@ -2,6 +2,7 @@
 
 #include "CLFTUI/CLFViewStore.hpp"
 
+#include "CLFTypes/CLFTextUtil.hpp"
 #include "CLFView/CLFViewText.hpp"
 
 namespace CLF::CLFTUI {
@@ -48,6 +49,8 @@ bool sameBlock(const CLFViewBlock& a, const CLFViewBlock& b) {
         || a.m_copyText != b.m_copyText
         || a.m_trusted != b.m_trusted
         || a.m_sanitizeAsData != b.m_sanitizeAsData
+        || a.m_detailTruncated != b.m_detailTruncated
+        || a.m_detailTruncateReason != b.m_detailTruncateReason
         || a.m_lines.size() != b.m_lines.size()
         || a.m_attachments.size() != b.m_attachments.size()) {
         return false;
@@ -87,12 +90,39 @@ const CLFViewBlock* CLFViewStore::findBlock(const std::string& turnId,
     return &m_blocks[it->second];
 }
 
+void CLFViewStore::enforceDetailBudget() {
+    const std::size_t perBlock = CLFUiLimits::kDetailMaxBytesPerBlock;
+    const std::size_t perStore = CLFUiLimits::kDetailMaxBytesPerStore;
+    std::size_t total = 0;
+    for (auto& b : m_blocks) {
+        if (b.m_kind != CLFViewBlockKind::ToolInvocation) continue;
+        if (b.m_copyText.size() > perBlock) {
+            b.m_copyText = CLF::CLFCore::CLFTextUtil::utf8SafeHead(
+                b.m_copyText, perBlock, "");
+            b.m_detailTruncated = true;
+            b.m_detailTruncateReason = "单块上限";
+        }
+        total += b.m_copyText.size();
+    }
+    if (total <= perStore) return;
+    // 超全 store 上限：从最旧块开始丢 detail，直到回到预算内（保留摘要/块顺序）。
+    for (auto& b : m_blocks) {
+        if (total <= perStore) break;
+        if (b.m_kind != CLFViewBlockKind::ToolInvocation || b.m_copyText.empty()) continue;
+        total -= b.m_copyText.size();
+        b.m_copyText.clear();
+        b.m_detailTruncated = true;
+        b.m_detailTruncateReason = "显示上限";
+    }
+}
+
 bool CLFViewStore::insertNew(const CLFViewBlock& block) {
     if (block.m_blockId.empty()) return false;
     const Key key = keyOf(block);
     if (m_index.find(key) != m_index.end()) return false;
     m_index.emplace(key, m_blocks.size());
     m_blocks.push_back(block);
+    enforceDetailBudget();
     ++m_revision;
     clearTransient();
     return true;
@@ -106,6 +136,7 @@ bool CLFViewStore::replaceActive(std::size_t index, const CLFViewBlock& incoming
     if (isTerminalStatus(incoming.m_status)) {
         m_rawAssistantText.erase(keyOf(incoming));          // final 替换后丢弃 raw 累积
     }
+    enforceDetailBudget();
     ++m_revision;
     clearTransient();
     return true;
