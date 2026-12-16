@@ -40,6 +40,11 @@ std::string extractKeyParam(const std::string& argsJson) {
             if (cmd.size() > 55) cmd = CLFTextUtil::utf8SafeHead(cmd, 52, "...");
             return cmd;
         }
+        if (args.contains("url") && args["url"].is_string()) {
+            std::string u = args["url"].get<std::string>();
+            if (u.size() > 55) u = CLFTextUtil::utf8SafeTail(u, 52, "...");
+            return u;
+        }
         if (args.contains("pattern") && args["pattern"].is_string()) {
             std::string p = args["pattern"].get<std::string>();
             if (p.size() > 55) p = CLFTextUtil::utf8SafeHead(p, 52, "...");
@@ -1221,6 +1226,30 @@ CLF::CLFTypes::CLFToolOutcomeMeta buildHandlerOutcomeMeta(
     return m;
 }
 
+// web_fetch 结果事实（§13.1 工具专属统计）：只读取 handler 已返回 JSON 的
+// 状态/实际已接收 body 字节/库标记的截断、二进制；不改模型可见内容，不猜最终 URL。
+void enrichWebFetchFacts(CLF::CLFTypes::CLFToolOutcomeMeta& meta,
+                         const std::string& resultContent) {
+    if (meta.m_outcome != CLF::CLFTypes::CLFToolOutcome::Success) return;
+    try {
+        const auto res = nlohmann::json::parse(resultContent);
+        if (!res.is_object()) return;
+        if (res.contains("status") && res["status"].is_number_integer()) {
+            const int st = res["status"].get<int>();
+            if (st >= 0) meta.m_webHttpStatus = st;
+        }
+        if (res.contains("body") && res["body"].is_string()) {
+            meta.m_webBodyBytes = static_cast<long long>(res["body"].get_ref<const std::string&>().size());
+        }
+        if (res.contains("truncated") && res["truncated"].is_boolean())
+            meta.m_webTruncated = res["truncated"].get<bool>();
+        if (res.contains("binary") && res["binary"].is_boolean())
+            meta.m_webBinary = res["binary"].get<bool>();
+    } catch (...) {
+        // 解析失败保持缺省，不改变工具结果/outcome。
+    }
+}
+
 // read_file 实际返回行数：与 CLFTextUtil::sliceLines 的 getline 行语义一致
 // （尾随换行不额外产生空行；空内容 0 行）。
 int countGetlineLines(const std::string& text) {
@@ -1327,6 +1356,9 @@ CLFToolExecutor::FinalizeOutcome CLFToolExecutor::finalize(
                                     out.result.m_content, call.m_name);
         enrichReadFileFacts(outcomeMeta, call.m_arguments, out.result.m_content,
                             !out.result.m_images.empty());
+        if (call.m_name == "web_fetch") {
+            enrichWebFetchFacts(outcomeMeta, out.result.m_content);
+        }
         // 写操作 diff 事实：仅成功且 prepare 已产生预览时复制后端统计/安全文本行；
         // 截断的预览只保留已截断标记，不用于精确完整摘要。无预览时保持 -1/空。
         if (toolOk && pc.isWriteTool && pc.previewHasDiffLines) {

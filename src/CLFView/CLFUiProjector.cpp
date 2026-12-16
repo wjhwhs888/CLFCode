@@ -382,6 +382,19 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
             }
         }
 
+        // web_fetch 正式摘要：HTTP 状态/实际接收 body 大小/库标记的截断/二进制。
+        // target 为请求 URL 的截断安全摘要（不是重定向后的最终 URL，不冒充）。
+        if (name == "web_fetch" && meta.m_outcome == CLFToolOutcome::Success) {
+            if (meta.m_webHttpStatus >= 0) {
+                b.m_title += " · HTTP " + std::to_string(meta.m_webHttpStatus);
+            }
+            if (meta.m_webBodyBytes >= 0) {
+                b.m_title += " · " + formatByteSize(meta.m_webBodyBytes);
+            }
+            if (meta.m_webBinary) b.m_title += " · 二进制";
+            if (meta.m_webTruncated) b.m_title += " · 已截断";
+        }
+
         // 写操作 diff 正式摘要（第一阶段：仅完整预览时显示后端计数；截断不猜）。
         if (meta.m_outcome == CLFToolOutcome::Success && !meta.m_diffTruncated
             && meta.m_diffAdded >= 0 && meta.m_diffRemoved >= 0) {

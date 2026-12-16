@@ -697,6 +697,53 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
             fs::remove(tmp, ec);
         }
 
+        // web_fetch 事实：HTTP 状态/实际已接收 body 字节/truncated/binary；safeTarget 为 URL 摘要；
+        // 失败结果不造 status/body；模型可见 result JSON 保持原样。
+        {
+            const std::string okJson = nlohmann::json{{"success", true}, {"status", 200},
+                {"headers", "Content-Type: text/plain"}, {"body", "hello world"}}.dump();
+            Captured ok = runTool("web_fetch", okJson, false,
+                                  R"({"url":"https://example.com/docs","method":"GET"})");
+            expect(ok.results.size() == 1_ul && ok.results[0].m_content == okJson);
+            expect(ok.finished.size() == 1_ul && ok.finished[0].m_toolOutcome.has_value());
+            if (!ok.finished.empty() && ok.finished[0].m_toolOutcome) {
+                const auto& m = *ok.finished[0].m_toolOutcome;
+                expect(m.m_outcome == CLFToolOutcome::Success);
+                expect(m.m_webHttpStatus == 200);
+                expect(m.m_webBodyBytes == 11);
+                expect(!m.m_webTruncated);
+                expect(!m.m_webBinary);
+            }
+            expect(ok.finished.size() == 1_ul && ok.finished[0].m_toolInvocation.has_value());
+            if (!ok.finished.empty() && ok.finished[0].m_toolInvocation) {
+                expect(ok.finished[0].m_toolInvocation->m_safeTarget == std::string("https://example.com/docs"));
+            }
+
+            const std::string flagsJson = nlohmann::json{{"success", true}, {"status", 206},
+                {"body", "0123456789"}, {"truncated", true}, {"binary", true}}.dump();
+            Captured flags = runTool("web_fetch", flagsJson, false,
+                                     R"({"url":"https://example.com/blob"})");
+            expect(flags.finished.size() == 1_ul && flags.finished[0].m_toolOutcome.has_value());
+            if (!flags.finished.empty() && flags.finished[0].m_toolOutcome) {
+                const auto& m = *flags.finished[0].m_toolOutcome;
+                expect(m.m_webHttpStatus == 206);
+                expect(m.m_webBodyBytes == 10);
+                expect(m.m_webTruncated);
+                expect(m.m_webBinary);
+            }
+
+            const std::string failJson = R"({"success":false,"error":"dns failed"})";
+            Captured failed = runTool("web_fetch", failJson, false, R"({"url":"https://bad.invalid/"})");
+            expect(failed.finished.size() == 1_ul && failed.finished[0].m_toolOutcome.has_value());
+            if (!failed.finished.empty() && failed.finished[0].m_toolOutcome) {
+                const auto& m = *failed.finished[0].m_toolOutcome;
+                expect(m.m_outcome == CLFToolOutcome::Failure);
+                expect(m.m_webHttpStatus == -1);
+                expect(m.m_webBodyBytes == -1);
+                expect(!m.m_webTruncated && !m.m_webBinary);
+            }
+        }
+
         // 进程退出 0：Success + processExitCode=0
         {
             Captured c = runTool("execute_command",

@@ -799,6 +799,38 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
         expect(t.m_detailTruncated);
         expect(t.m_detailTruncateReason == std::string("后端截断"));
     };
+
+    "web_fetch 正式摘要：HTTP 状态/实际 body 大小/二进制/已截断；未知字段省略，不猜最终 URL"_test = [] {
+        using CLF::CLFTypes::CLFToolOutcome;
+        using CLF::CLFTypes::CLFToolFailureKind;
+        auto produce = [](int status, long long bytes, bool binary, bool truncated) -> CLFViewBlock {
+            CLFUiProjector p;
+            p.project(toolStarted("t-web", "c-web", "web_fetch", "https://example.com/docs"));
+            CLFAgentEvent ev = toolFinished("t-web", "c-web", "web_fetch", true);
+            CLF::CLFTypes::CLFToolOutcomeMeta m;
+            m.m_outcome = CLFToolOutcome::Success;
+            m.m_failureKind = CLFToolFailureKind::None;
+            m.m_durationMs = 42;
+            m.m_webHttpStatus = status;
+            m.m_webBodyBytes = bytes;
+            m.m_webBinary = binary;
+            m.m_webTruncated = truncated;
+            ev.m_toolOutcome = m;
+            ev.m_summary = R"({"success":true,"status":200,"body":"SECRET-BODY"})";
+            auto out = p.project(ev);
+            expect(out.size() == 1_ul);
+            return out.empty() ? CLFViewBlock{} : out[0].m_block;
+        };
+        CLFViewBlock b = produce(200, 1200, false, false);
+        expect(b.m_title == std::string("✓ web_fetch https://example.com/docs · HTTP 200 · 1.2 KB"));
+        expect(b.m_lines.empty());   // compact 不内联 body
+        expect(!b.m_detailTruncated);
+
+        b = produce(206, 512, true, true);
+        expect(b.m_title == std::string("✓ web_fetch https://example.com/docs · HTTP 206 · 512 B · 二进制 · 已截断"));
+        b = produce(-1, -1, false, false);   // 缺失字段全部省略，不造 0/200
+        expect(b.m_title == std::string("✓ web_fetch https://example.com/docs"));
+    };
 };
 
 int main() {}
