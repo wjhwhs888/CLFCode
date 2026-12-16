@@ -133,6 +133,7 @@ endif()
 # ui 显示策略纯函数 + CLFUiProjector 骨架；富渲染在 CLFTUI 侧按分期接入。
 # ============================================================================
 add_library(clf_view STATIC
+    CLFView/CLFActivityHub.cpp
     CLFView/CLFUiPolicy.cpp
     CLFView/CLFUiProjector.cpp
     CLFView/CLFViewText.cpp
