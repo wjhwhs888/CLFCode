@@ -134,6 +134,14 @@ public:
     // 启动重置：清内容缓冲与待写行（CLFRepl::run 构造时调用，清残留）
     void clearContent();
 
+    // 富视图转录层（UI 设计 v1.2 V1-C）：由视图适配器整体替换的只读行集，
+    // 附加在既有内容缓冲（欢迎横幅/斜杠命令输出等）之后供 ReplView 渲染。
+    // 行可含受控 SGR；ReplView 现有 ANSI 分段/折行/选区/复制路径复用。
+    // 仅 rich 模式由 CLFViewTerminalAdapter 调用；legacy/plain 留空走旧路径。
+    void setViewTranscript(std::vector<std::string> lines);
+    void clearViewTranscript();
+    std::size_t viewTranscriptLineCount() const;
+
     // 刷新标志消费（CLFReplView 每帧检查；返回旧值）
     bool consumeRefreshPending();
 
@@ -151,6 +159,7 @@ public:
 private:
     std::vector<std::string> m_contentBuffer;
     std::vector<uint8_t> m_lineStyles;
+    std::vector<std::string> m_viewLines;   // rich 视图转录层（仅 setViewTranscript 写）
     std::string  m_pendingLine;
     std::string  m_ansiBuf;   // 转义序列缓冲（跨 emitContent 调用——流式 chunk 边界安全）
     // Markdown 表格缓冲：连续以 | 开头的行暂存，遇非表行时对齐后一次性输出

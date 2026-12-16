@@ -1,0 +1,95 @@
+// CLFViewTerminalAdapter.cpp — rich 视图接线适配器实现（V1-C 第一阶段）
+
+#include "CLFTUI/CLFViewTerminalAdapter.hpp"
+
+#include <utility>
+#include <vector>
+
+#include "CLFTUI/CLFAnsi.hpp"
+#include "CLFTUI/CLFTerminal.hpp"
+#include "CLFView/CLFViewText.hpp"
+
+namespace CLF::CLFTUI {
+
+using CLF::CLFTypes::CLFAgentEvent;
+using CLF::CLFTypes::CLFEventBus;
+using CLF::CLFTypes::ChannelPolicy;
+using CLF::CLFTypes::CLFSubscription;
+using CLF::CLFView::CLFViewTone;
+
+namespace {
+
+// 语义 tone → 受控 SGR。只在 colorEnabled && VT enabled 时包裹；无色时原样。
+std::string colorize(const std::string& text, CLFViewTone tone, bool colorEnabled) {
+    if (!colorEnabled || !CLFAnsi::isEnabled() || text.empty()) return text;
+    const char* code = nullptr;
+    switch (tone) {
+        case CLFViewTone::Success:
+        case CLFViewTone::Added:    code = "32"; break;   // green
+        case CLFViewTone::Warning:  code = "33"; break;   // yellow
+        case CLFViewTone::Error:
+        case CLFViewTone::Removed:  code = "31"; break;   // red
+        case CLFViewTone::Muted:
+        case CLFViewTone::Context:  code = "90"; break;   // bright black
+        case CLFViewTone::Normal:   code = nullptr; break;
+    }
+    if (!code) return text;
+    return std::string("\033[") + code + "m" + text + "\033[0m";
+}
+
+int currentTerminalWidth() {
+    const int w = CLFTerminal::getTerminalWidth();
+    return w > 0 ? w : 80;
+}
+
+} // namespace
+
+CLFViewTerminalAdapter::CLFViewTerminalAdapter(CLFEventBus* bus, CLFTerminal* terminal,
+                                               bool colorEnabled)
+    : m_bus(bus), m_terminal(terminal), m_colorEnabled(colorEnabled) {
+    if (!m_bus) return;
+    m_semanticSub = m_bus->subscribe(
+        [this](const CLFAgentEvent& ev) { onEvent(ev); }, ChannelPolicy::Lossless);
+    m_deltaSub = m_bus->subscribe(
+        [this](const CLFAgentEvent& ev) { onEvent(ev); }, ChannelPolicy::Coalescing);
+}
+
+CLFViewTerminalAdapter::~CLFViewTerminalAdapter() {
+    if (m_semanticSub.m_bus) m_semanticSub.unsubscribe();
+    if (m_deltaSub.m_bus) m_deltaSub.unsubscribe();
+}
+
+void CLFViewTerminalAdapter::onEvent(const CLFAgentEvent& ev) {
+    std::lock_guard<std::mutex> lk(m_mutex);
+    if (!m_terminal) return;
+    const auto viewEvents = m_projector.project(ev);
+    if (viewEvents.empty()) return;
+    for (const auto& ve : viewEvents) {
+        (void)m_store.apply(ve);
+    }
+    rerenderLocked();
+}
+
+void CLFViewTerminalAdapter::rerenderLocked() {
+    CLFViewRenderOptions options;
+    options.m_width = currentTerminalWidth();
+    options.m_detailed = false;             // Ctrl+O 详细视图后续批次接线
+    options.m_asciiSymbols = !m_colorEnabled;
+
+    const auto rendered = CLFViewRenderer::render(m_store, options);
+    std::vector<std::string> lines;
+    lines.reserve(rendered.size());
+    for (const auto& line : rendered) {
+        lines.push_back(colorize(line.m_text, line.m_tone, m_colorEnabled));
+    }
+    m_terminal->setViewTranscript(std::move(lines));
+}
+
+void CLFViewTerminalAdapter::reset() {
+    std::lock_guard<std::mutex> lk(m_mutex);
+    m_projector.reset();
+    m_store.reset();
+    if (m_terminal) m_terminal->clearViewTranscript();
+}
+
+} // namespace CLF::CLFTUI

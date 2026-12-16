@@ -91,13 +91,18 @@ CLFTerminal::ContentSnapshot CLFTerminal::contentSnapshot() const {
         elapsed = static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(
             std::chrono::steady_clock::now() - m_thinkingStart).count());
     }
+    std::vector<std::string> linesSnap = m_contentBuffer;
     auto stylesSnap = m_lineStyles;
+    if (!m_viewLines.empty()) {
+        linesSnap.insert(linesSnap.end(), m_viewLines.begin(), m_viewLines.end());
+    }
+    stylesSnap.resize(linesSnap.size(), 0);
     std::vector<std::string> progressSnap;
     {
         std::lock_guard plock(m_progressMutex);
         progressSnap = m_progressLines;
     }
-    return {m_contentBuffer, m_pendingLine, std::move(stylesSnap), m_statusText, m_statusKind,
+    return {std::move(linesSnap), m_pendingLine, std::move(stylesSnap), m_statusText, m_statusKind,
             std::move(progressSnap), std::move(thinkLines), m_thinkingActive, m_thinkingBytes,
             elapsed, m_confirmActive, m_confirmPrompt, m_confirmOpts, m_confirmSel,
             m_questionMode, m_questionMulti, m_questionTyping,
@@ -563,6 +568,30 @@ void CLFTerminal::clearContent() {
     // 启动重置（CLFRepl::run 构造时调用）：清残留内容缓冲与待写行
     m_contentBuffer.clear();
     m_pendingLine.clear();
+    m_viewLines.clear();
+}
+
+void CLFTerminal::setViewTranscript(std::vector<std::string> lines) {
+    {
+        std::lock_guard lock(m_mutex);
+        m_viewLines = std::move(lines);
+    }
+    if (!m_refreshPending.exchange(true))
+        requestRefresh();
+}
+
+void CLFTerminal::clearViewTranscript() {
+    {
+        std::lock_guard lock(m_mutex);
+        m_viewLines.clear();
+    }
+    if (!m_refreshPending.exchange(true))
+        requestRefresh();
+}
+
+std::size_t CLFTerminal::viewTranscriptLineCount() const {
+    std::lock_guard lock(m_mutex);
+    return m_viewLines.size();
 }
 
 bool CLFTerminal::consumeRefreshPending() {

@@ -142,6 +142,7 @@ clf_add_test(qa_CLFCapabilities     clf_core clf_capabilities clf_tui)
 clf_add_test(qa_CLFAnsiParser       clf_tui)
 clf_add_test(qa_CLFViewStore        clf_tui)
 clf_add_test(qa_CLFViewRenderer     clf_tui)
+clf_add_test(qa_CLFViewTerminalAdapter clf_tui)
 # A5 集成用例引用 CLFAgentLoop → httplib/OpenSSL 符号——显式链接
 # （MSVC Release 链接实抓 LNK2019 BIO_*，2026-10-13；照 qa_CLFAgentLoop 惯例）
 if(WIN32)

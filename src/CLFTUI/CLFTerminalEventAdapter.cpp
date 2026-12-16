@@ -84,8 +84,10 @@ private:
 CLFTerminalEventAdapter::CLFTerminalEventAdapter(CLF::CLFTypes::CLFEventBus* bus,
                                                  CLF::CLFTypes::ICLFOutput* output,
                                                  const CLF::CLFCore::CLFTimerLabels* labels,
-                                                 bool renderToOutput)
-    : m_bus(bus), m_output(output), m_labels(labels), m_render(renderToOutput) {
+                                                 bool renderToOutput,
+                                                 bool suppressTranscript)
+    : m_bus(bus), m_output(output), m_labels(labels), m_render(renderToOutput)
+    , m_suppressTranscript(suppressTranscript) {
     if (!m_bus) return;
     // 语义帧（Lossless 保序不丢）+ 增量帧（Coalescing 丢旧留新）双订阅
     m_semanticSub = m_bus->subscribe(
@@ -135,12 +137,17 @@ void CLFTerminalEventAdapter::onEvent(const CLF::CLFTypes::CLFAgentEvent& ev) {
 
     case CLFEventType::TurnFinished:
         stopStatusTimer();
-        renderTurnFinished(ev);
+        if (!m_suppressTranscript) renderTurnFinished(ev);
         break;
 
     case CLFEventType::Interrupted:
         stopStatusTimer();
-        renderInterrupted();
+        if (!m_suppressTranscript) {
+            renderInterrupted();
+        } else if (m_output) {
+            m_output->clearThinking();
+            m_output->setStatusKind(ICLFOutput::StatusKind::Warn);
+        }
         break;
 
     case CLFEventType::TurnFailed:
@@ -249,7 +256,7 @@ void CLFTerminalEventAdapter::onEvent(const CLF::CLFTypes::CLFAgentEvent& ev) {
 
     // —— 分册 4 渲染切轨：内容/状态/工具显示行（core 直调移除后的唯一渲染路径）——
     case CLFEventType::ContentDelta:
-        if (m_output) m_output->emitContent(ev.m_text);
+        if (m_output && !m_suppressTranscript) m_output->emitContent(ev.m_text);
         break;
 
     case CLFEventType::ReasoningDelta:
@@ -268,7 +275,7 @@ void CLFTerminalEventAdapter::onEvent(const CLF::CLFTypes::CLFAgentEvent& ev) {
     case CLFEventType::TurnError:
         // 错误/重试文案（文案全文 core 拼好——✗ Exception retry/⚠ retry
         // 自带前缀换行；isError = emitError 错误样式通道）
-        if (!m_output) break;
+        if (m_suppressTranscript || !m_output) break;
         if (ev.m_isError) {
             m_output->emitError(ev.m_text);
         } else {
@@ -278,7 +285,7 @@ void CLFTerminalEventAdapter::onEvent(const CLF::CLFTypes::CLFAgentEvent& ev) {
 
     case CLFEventType::ToolStarted:
         // header 行（showHeader core 算好——非渐进 || Write）
-        if (m_output && ev.m_showHeader) {
+        if (!m_suppressTranscript && m_output && ev.m_showHeader) {
             std::string header = "● " + ev.m_name;
             if (!ev.m_argsPreview.empty()) header += "(" + ev.m_argsPreview + ")";
             m_output->emitContent("\n" + header + "\n");
@@ -287,7 +294,7 @@ void CLFTerminalEventAdapter::onEvent(const CLF::CLFTypes::CLFAgentEvent& ev) {
 
     case CLFEventType::ToolFinished:
         // 渲染序：⚠ → ✗ → ✓/✗（prepare 中段与 finalize 行的原始顺序）
-        if (!m_output) break;
+        if (m_suppressTranscript || !m_output) break;
         if (!ev.m_warningText.empty()) m_output->emitContent(ev.m_warningText);
         if (!ev.m_displayError.empty()) m_output->emitContent(ev.m_displayError);
         if (!ev.m_displayResult.empty()) m_output->emitContent(ev.m_displayResult);
@@ -302,7 +309,7 @@ void CLFTerminalEventAdapter::onEvent(const CLF::CLFTypes::CLFAgentEvent& ev) {
 
     case CLFEventType::DiffPreview:
         // diff 预览行列表（buildDiffLines 的截断后最终条目——style 数值映射）
-        if (m_output) {
+        if (m_output && !m_suppressTranscript) {
             for (const auto& l : ev.m_lines) {
                 m_output->emitStyledLine(l.first,
                     static_cast<CLF::CLFTypes::ICLFOutput::LineStyle>(l.second));

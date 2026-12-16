@@ -42,10 +42,14 @@ public:
     // labels：✻/状态行文案集（render 时必需——worked/working）；
     // renderToOutput：false = 步骤 2 记录版（零 ICLFOutput 调用）；
     //                true = 装饰渲染启用（分册 2 块 1）
+    // suppressTranscript：rich 视图接线模式——保留确认/状态计时/思考/历史等
+    // 非转录职责，但不再把 ContentDelta/Tool*/TurnError/TurnFinished 等转录文本
+    // 写入 output（由 CLFViewTerminalAdapter 的视图转录层独占，避免双打）。
     CLFTerminalEventAdapter(CLF::CLFTypes::CLFEventBus* bus,
                             CLF::CLFTypes::ICLFOutput* output,
                             const CLF::CLFCore::CLFTimerLabels* labels = nullptr,
-                            bool renderToOutput = false);
+                            bool renderToOutput = false,
+                            bool suppressTranscript = false);
     ~CLFTerminalEventAdapter();
 
     // —— 记录接口（qa 断言用；与渲染并存——记录总是启用）——
@@ -64,6 +68,7 @@ private:
     CLF::CLFTypes::ICLFOutput*  m_output = nullptr;
     const CLF::CLFCore::CLFTimerLabels*       m_labels = nullptr;
     bool                        m_render = false;
+    bool                        m_suppressTranscript = false;
 
     // 状态行自计时（用户定调 7：UI 自计时——TurnStarted 起 / 回合结束停）
     class StatusTimer;

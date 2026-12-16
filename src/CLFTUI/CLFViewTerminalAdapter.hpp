@@ -1,0 +1,60 @@
+// CLFViewTerminalAdapter.hpp — rich 模式：领域事件 → Projector → ViewStore → 渲染行
+//
+// V1-C 接线（设计 v1.2 §2.1/§十三）：
+//   - 订阅 CLFEventBus Lossless + Coalescing，和 legacy CLFTerminalEventAdapter 并行；
+//     rich 模式下 legacy adapter 的转录渲染被抑制（仍处理确认/状态计时/历史等）。
+//   - 每条领域事件经 CLFUiProjector → CLFViewEvent → CLFViewStore.apply；随后用
+//     CLFViewRenderer 把整份 store 快照重渲染为纯文本行 + 语义 tone，经受控 SGR
+//     写成 CLFTerminal 的 view 转录层（CLFTerminal::setViewTranscript，整体替换，
+//     不是追加旧文本——因此同块就地收敛/流式替换不重复）。
+//   - colorEnabled=false 时不注入任何 ANSI 色码，并使用 ASCII 标题前缀 fallback。
+//   - 尚未接：Ctrl+O 详细切换、ui.verbose、活动条、DiffCard、详情上限、主题。
+//
+// example:
+//   CLFViewTerminalAdapter view(&bus, terminal, colorEnabled);
+//   // bus 上事件自动更新 terminal 的 view 转录层；ReplView 下一帧读取快照渲染。
+
+#pragma once
+
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "CLFTypes/CLFEventBus.hpp"
+#include "CLFView/CLFUiProjector.hpp"
+#include "CLFTUI/CLFViewStore.hpp"
+#include "CLFTUI/CLFViewRenderer.hpp"
+
+namespace CLF::CLFTUI {
+
+class CLFTerminal;
+
+class CLFViewTerminalAdapter {
+public:
+    CLFViewTerminalAdapter(CLF::CLFTypes::CLFEventBus* bus,
+                           CLFTerminal* terminal,
+                           bool colorEnabled);
+    ~CLFViewTerminalAdapter();
+
+    CLFViewTerminalAdapter(const CLFViewTerminalAdapter&) = delete;
+    CLFViewTerminalAdapter& operator=(const CLFViewTerminalAdapter&) = delete;
+
+    // 清空视图（/clear、新会话）：store/projector 与 terminal view 转录层同时清。
+    void reset();
+    const CLFViewStore& store() const noexcept { return m_store; }
+
+private:
+    void onEvent(const CLF::CLFTypes::CLFAgentEvent& ev);
+    void rerenderLocked();
+
+    CLF::CLFTypes::CLFEventBus* m_bus = nullptr;
+    CLFTerminal* m_terminal = nullptr;
+    bool m_colorEnabled = false;
+    CLF::CLFView::CLFUiProjector m_projector;
+    CLFViewStore m_store;
+    mutable std::mutex m_mutex;
+    CLF::CLFTypes::CLFSubscription m_semanticSub;
+    CLF::CLFTypes::CLFSubscription m_deltaSub;
+};
+
+} // namespace CLF::CLFTUI

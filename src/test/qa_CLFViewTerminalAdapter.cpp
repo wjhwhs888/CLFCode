@@ -1,0 +1,173 @@
+// qa_CLFViewTerminalAdapter.cpp — V1-C 接线第一阶段：bus→projector→store→renderer→CLFTerminal view 层
+// 另验证 legacy adapter suppressTranscript 后不再写转录文本（避免 rich 双打）。
+
+#include <boost/ut.hpp>
+
+#include <string>
+#include <vector>
+
+#include "CLFTUI/CLFAnsi.hpp"
+#include "CLFTUI/CLFTerminal.hpp"
+#include "CLFTUI/CLFTerminalEventAdapter.hpp"
+#include "CLFTUI/CLFViewTerminalAdapter.hpp"
+#include "CLFTypes/CLFEvents.hpp"
+
+using namespace boost::ut;
+using CLF::CLFTUI::CLFTerminal;
+using CLF::CLFTUI::CLFViewTerminalAdapter;
+using CLF::CLFTUI::CLFTerminalEventAdapter;
+using CLF::CLFTypes::CLFAgentEvent;
+using CLF::CLFTypes::CLFEventBus;
+using CLF::CLFTypes::CLFEventType;
+using CLF::CLFTypes::ChannelPolicy;
+using CLF::CLFTypes::CLFToolOutcome;
+using CLF::CLFTypes::CLFToolOutcomeMeta;
+using CLF::CLFTypes::CLFToolInvocationMeta;
+
+namespace {
+
+void send(CLFEventBus& bus, const CLFAgentEvent& ev) {
+    bus.publish(ev);
+    bus.drainAll();
+}
+
+CLFAgentEvent started(const std::string& turn, const std::string& text) {
+    CLFAgentEvent ev; ev.m_type = CLFEventType::TurnStarted; ev.m_turnId = turn; ev.m_text = text;
+    return ev;
+}
+CLFAgentEvent delta(const std::string& turn, const std::string& text) {
+    CLFAgentEvent ev; ev.m_type = CLFEventType::ContentDelta; ev.m_turnId = turn; ev.m_text = text;
+    return ev;
+}
+CLFAgentEvent finished(const std::string& turn, const std::string& text) {
+    CLFAgentEvent ev; ev.m_type = CLFEventType::TurnFinished; ev.m_turnId = turn; ev.m_text = text;
+    return ev;
+}
+
+bool containsLine(const std::vector<std::string>& lines, const std::string& needle) {
+    for (const auto& l : lines) if (l.find(needle) != std::string::npos) return true;
+    return false;
+}
+
+} // anonymous namespace
+
+const boost::ut::suite<"CLFViewTerminalAdapter"> tests = [] {
+    "bus→视图转录层：用户/流式/最终替换端到端可见，整体替换不重复"_test = [] {
+        CLFEventBus bus{false};
+        CLFTerminal terminal;
+        CLFViewTerminalAdapter adapter(&bus, &terminal, /*colorEnabled=*/false);
+
+        send(bus, started("t1", "hello"));
+        auto lines = terminal.contentSnapshot().lines;
+        expect(lines.size() == 1_ul);
+        expect(lines.size() == 1_ul && lines[0] == std::string("> hello"));   // 无色→ASCII 前缀
+        expect(adapter.store().blockCount() == 1_ul);
+
+        send(bus, delta("t1", "你"));
+        lines = terminal.contentSnapshot().lines;
+        expect(lines.size() == 2_ul);
+        expect(lines.size() == 2_ul && lines[1] == std::string("你"));
+        send(bus, delta("t1", "好"));
+        lines = terminal.contentSnapshot().lines;
+        expect(lines.size() == 2_ul && lines[1] == std::string("你好"));   // 同块流式追加，未新增行块
+
+        send(bus, finished("t1", "你好\n世界"));
+        lines = terminal.contentSnapshot().lines;
+        expect(lines.size() == 3_ul);   // 用户 + 最终助手两行；旧流式预览被替换而非追加
+        expect(lines.size() == 3_ul && lines[0] == std::string("> hello"));
+        expect(lines.size() == 3_ul && lines[1] == std::string("你好"));
+        expect(lines.size() == 3_ul && lines[2] == std::string("世界"));
+        expect(adapter.store().blockCount() == 2_ul);
+
+        // 终态后迟到 delta：projector 忽略，视图不变
+        send(bus, delta("t1", "late"));
+        expect(terminal.contentSnapshot().lines.size() == 3_ul);
+
+        adapter.reset();
+        expect(terminal.contentSnapshot().lines.empty());
+        expect(adapter.store().blockCount() == 0_ul);
+    };
+
+    "typed tool outcome / read_file 摘要 / 瞬态槽 经 bus 进入视图转录层"_test = [] {
+        CLFEventBus bus{false};
+        CLFTerminal terminal;
+        CLFViewTerminalAdapter adapter(&bus, &terminal, false);
+
+        CLFAgentEvent ts;
+        ts.m_type = CLFEventType::ToolStarted;
+        ts.m_turnId = "t2"; ts.m_callId = "c1"; ts.m_name = "read_file"; ts.m_argsPreview = "a.txt";
+        send(bus, ts);
+        auto lines = terminal.contentSnapshot().lines;
+        expect(lines.size() == 1_ul && lines[0].find("⋯ read_file a.txt") != std::string::npos);
+        // 无色模式使用 ASCII fallback 标题前缀（⋯ 非 outcome 映射保持不变）
+        CLFAgentEvent tf;
+        tf.m_type = CLFEventType::ToolFinished;
+        tf.m_turnId = "t2"; tf.m_callId = "c1"; tf.m_name = "read_file"; tf.m_ok = true;
+        CLFToolOutcomeMeta meta;
+        meta.m_outcome = CLFToolOutcome::Success;
+        meta.m_readStartLine = 1; meta.m_readEndLine = 2; meta.m_readReturnedLineCount = 2;
+        meta.m_readSizeBytes = 10;
+        tf.m_toolOutcome = meta;
+        send(bus, tf);
+        lines = terminal.contentSnapshot().lines;
+        expect(lines.size() == 1_ul);
+        expect(lines.size() == 1_ul && lines[0] == std::string("[OK] read_file a.txt:1-2 · 2 行 · 10 B"));
+        expect(adapter.store().blockCount() == 1_ul);
+
+        // TurnError TransientStatus：只在视图末尾出现一行瞬态提示，不新增块
+        send(bus, started("t3", "q"));
+        CLFAgentEvent retry;
+        retry.m_type = CLFEventType::TurnError;
+        retry.m_turnId = "t3";
+        retry.m_text = "\n⚠ retry 1/3\n";
+        retry.m_noticeClass = CLF::CLFTypes::CLFNoticeClass::TransientStatus;
+        send(bus, retry);
+        lines = terminal.contentSnapshot().lines;
+        expect(lines.size() >= 2_ul);
+        expect(containsLine(lines, "⚠ retry 1/3"));
+        expect(adapter.store().blockCount() == 2_ul);   // 仍是 tool + user（瞬态不建块）
+
+        send(bus, finished("t3", "done"));
+        lines = terminal.contentSnapshot().lines;
+        expect(!containsLine(lines, "⚠ retry 1/3"));   // 成功终态清槽
+        expect(containsLine(lines, "done"));
+    };
+
+    "legacy adapter suppressTranscript=true：不写转录文本（防 rich 双打），rich 层独占"_test = [] {
+        // 仅 legacy suppress：ContentDelta/Tool/TurnFinished/Interrupted 均不写内容缓冲
+        CLFEventBus bus{false};
+        CLFTerminal terminal;
+        CLFTerminalEventAdapter legacy(&bus, &terminal, nullptr, /*renderToOutput=*/true,
+                                       /*suppressTranscript=*/true);
+        send(bus, started("t1", "hi"));
+        send(bus, delta("t1", "assistant text"));
+        CLFAgentEvent tool;
+        tool.m_type = CLFEventType::ToolFinished; tool.m_turnId = "t1"; tool.m_callId = "c1";
+        tool.m_name = "read_file"; tool.m_displayResult = "  ✓ legacy\n"; tool.m_ok = true;
+        send(bus, tool);
+        send(bus, finished("t1", "assistant text"));
+        CLFAgentEvent intr; intr.m_type = CLFEventType::Interrupted; intr.m_turnId = "t1";
+        send(bus, intr);
+        auto snap = terminal.contentSnapshot();
+        expect(snap.lines.empty());
+        expect(snap.statusKind == CLF::CLFTypes::ICLFOutput::StatusKind::Warn);
+
+        // legacy suppress + rich adapter 同挂一条 bus：只有 rich 的视图转录层有内容
+        CLFEventBus bus2{false};
+        CLFTerminal terminal2;
+        CLFTerminalEventAdapter legacy2(&bus2, &terminal2, nullptr, true, true);
+        CLFViewTerminalAdapter view2(&bus2, &terminal2, false);
+        send(bus2, started("t2", "hi"));
+        send(bus2, delta("t2", "only-once"));
+        send(bus2, finished("t2", "only-once"));
+        auto snap2 = terminal2.contentSnapshot();
+        expect(snap2.lines.size() == 2_ul);
+        expect(snap2.lines.size() == 2_ul && snap2.lines[0] == std::string("> hi"));
+        expect(snap2.lines.size() == 2_ul && snap2.lines[1] == std::string("only-once"));
+        int occurrences = 0;
+        for (const auto& l : snap2.lines) if (l == std::string("only-once")) ++occurrences;
+        expect(occurrences == 1);
+    };
+};
+
+int main() {}

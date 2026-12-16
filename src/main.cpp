@@ -324,7 +324,12 @@ int main(int argc, char* argv[]) {
     CLF::CLFCore::CLFSessionManager::migrateLegacyIncomplete(historyDir);
     CLF::CLFCore::CLFSessionManager::cleanupOld(historyDir, 30);
 
+    // UI 设计 v1.2 V1-C：有效 render_mode=rich 且真实 TTY 时启用视图转录层；
+    // plain 渲染器尚未接线（保持既有路径），legacy 显式请求走旧路径。
     CLF::CLFTUI::CLFRepl repl(agent, historyDir, &terminal, &pluginManager,
-                              backgroundShell.get(), subagentManager.get());
+                              backgroundShell.get(), subagentManager.get(),
+                              uiResolution.m_renderMode
+                                  == CLF::CLFCore::CLFUiRenderMode::Rich,
+                              uiResolution.m_colorEnabled);
     return repl.run();
 }

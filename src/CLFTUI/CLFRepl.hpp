@@ -33,6 +33,7 @@ namespace CLF::CLFTUI {
 
 class CLFCommandDispatcher;
 class CLFAsyncSubmit;
+class CLFViewTerminalAdapter;
 
 // 任务面板行（设计-任务清单UI显示 §4.2，2026-09-02）
 struct CLFTodoPanelLine {
@@ -61,7 +62,11 @@ public:
             CLF::CLFTypes::ICLFOutput* output = nullptr,
             CLF::CLFCore::CLFPluginManager* pluginManager = nullptr,
             CLF::CLFCore::CLFBackgroundShellManager* backgroundShell = nullptr,
-            CLF::CLFCore::CLFSubagentManager* subagents = nullptr);
+            CLF::CLFCore::CLFSubagentManager* subagents = nullptr,
+            // UI 设计 v1.2 V1-C：rich 视图接线（默认 false=旧 FTXUI 转录路径，
+            // 既有 qa 不受影响；main 按 resolveUi 的有效 render_mode 传入）。
+            bool richView = false,
+            bool colorEnabled = false);
     ~CLFRepl();
 
     int  run();
@@ -98,6 +103,9 @@ private:
     // TipsBar 析构退订时 bus 仍有效
     std::unique_ptr<CLF::CLFTypes::CLFEventBus> m_eventBus;
     std::unique_ptr<CLFTerminalEventAdapter>    m_eventAdapter;
+    // rich 视图适配器（仅 richView 且输出为 CLFTerminal 时创建）；声明在 bus 之后，
+    // 析构先退订；legacy adapter 此时 suppressTranscript 只保留确认/状态/历史职责。
+    std::unique_ptr<CLFViewTerminalAdapter>     m_viewAdapter;
     std::unique_ptr<CLF::CLFCore::CLFSessionWriter> m_sessionWriter;
     // A5：Tips 行（输入框上方；ticker 构造即启动，析构即停）
     std::unique_ptr<CLFTipsBar> m_tipsBar;

@@ -21,6 +21,7 @@
 #include "CLFTUI/CLFConfirmBar.hpp"
 #include "CLFTUI/CLFScrollView.hpp"
 #include "CLFTUI/CLFTerminal.hpp"
+#include "CLFTUI/CLFViewTerminalAdapter.hpp"
 #include "CLFCore/CLFAgentLoop.hpp"
 #include "CLFCore/CLFBackgroundShellManager.hpp"
 #include "CLFCore/CLFComputerUsePrompt.hpp"
@@ -112,7 +113,8 @@ CLFRepl::CLFRepl(CLF::CLFCore::CLFAgentLoop& agent, const std::string& historyDi
                  CLF::CLFTypes::ICLFOutput* output,
                  CLF::CLFCore::CLFPluginManager* pluginManager,
                  CLF::CLFCore::CLFBackgroundShellManager* backgroundShell,
-                 CLF::CLFCore::CLFSubagentManager* subagents)
+                 CLF::CLFCore::CLFSubagentManager* subagents,
+                 bool richView, bool colorEnabled)
     : m_agent(agent)
     , m_output(output)
     , m_historyDir(historyDir)
@@ -130,10 +132,19 @@ CLFRepl::CLFRepl(CLF::CLFCore::CLFAgentLoop& agent, const std::string& historyDi
     // （双轨发射）。writer 经门面 lambda 查询活动文件——不暴露内部
     // CLFSessionFileCtx
     m_eventBus = std::make_unique<CLF::CLFTypes::CLFEventBus>();
+    // UI 设计 v1.2 V1-C：rich 视图只在显式请求且输出是真实 CLFTerminal 时启用；
+    // mock/旧测试（richView=false）保持 legacy 输出完全不变。
+    CLFTerminal* richTerminal = richView ? dynamic_cast<CLFTerminal*>(m_output) : nullptr;
+    const bool useRichView = (richTerminal != nullptr);
     // 分册 2 块 1：装饰渲染启用（✻/📋/⏹/状态行自计时——core 侧对应直调
-    // 已删除，观感由适配器保持逐字）
+    // 已删除，观感由适配器保持逐字）；rich 模式抑制其转录文本、保留确认/计时等。
     m_eventAdapter = std::make_unique<CLFTerminalEventAdapter>(
-        m_eventBus.get(), m_output, &m_timerLabels, /*renderToOutput=*/true);
+        m_eventBus.get(), m_output, &m_timerLabels, /*renderToOutput=*/true,
+        /*suppressTranscript=*/useRichView);
+    if (useRichView) {
+        m_viewAdapter = std::make_unique<CLFViewTerminalAdapter>(
+            m_eventBus.get(), richTerminal, colorEnabled);
+    }
     m_sessionWriter = std::make_unique<CLF::CLFCore::CLFSessionWriter>(
         m_eventBus.get(),
         [this]() { return m_agent.getActiveSessionFile(); });
@@ -553,7 +564,7 @@ void CLFRepl::submitBackgroundTurn(const CLFCore::CLFTurnInput& input) {
         const CLFCore::CLFTurnOutcome outcome = m_agent.runTurnEx(input);
         const std::string response =
             replTurnOutputText(outcome, m_agent.getConfig().m_stream);
-        if (!response.empty()) {
+        if (!response.empty() && !m_viewAdapter) {
             try {
                 if (m_output) m_output->emitContent(response + "\n");
             } catch (...) {}
@@ -587,7 +598,7 @@ void CLFRepl::submitSubagentTurn(const CLFCore::CLFTurnInput& input) {
         const CLFCore::CLFTurnOutcome outcome = m_agent.runTurnEx(input);
         const std::string response =
             replTurnOutputText(outcome, m_agent.getConfig().m_stream);
-        if (!response.empty()) {
+        if (!response.empty() && !m_viewAdapter) {
             try {
                 if (m_output) m_output->emitContent(response + "\n");
             } catch (...) {}
@@ -615,9 +626,10 @@ void CLFRepl::submit(const std::string& input) {
     CLFLogger::instance().info("[Submit] entry, input="
         + (input.size() > 60 ? input.substr(0, 60) + "..." : input));
 
-    // 回显用户输入（渲染异常不应阻塞逻辑）
+    // 回显用户输入（渲染异常不应阻塞逻辑）。rich 视图模式下由 Projector 的
+    // User 块统一渲染，这里不再向 legacy 内容缓冲写回显（防双打）。
     try {
-        if (m_output) {
+        if (m_output && !m_viewAdapter) {
             // P2-3: 用户消息行尾时间戳（跨日带日期；状态与发射点同驻 CLFRepl——R2）
             std::string tsDate = CLF::CLFCore::localDateStamp();
             bool withDate = (tsDate != m_lastTsDate);
@@ -700,6 +712,12 @@ void CLFRepl::submit(const std::string& input) {
                 }
             }
         }
+        // rich 视图：/clear、带参 /resume、/exit 同时清空视图 store 与转录层
+        // （legacy 的确认/历史折叠等基础内容缓冲不受影响）。
+        if (m_viewAdapter && (startsWithCommand("/clear") || startsWithCommand("/exit")
+            || (startsWithCommand("/resume") && input.size() > std::string("/resume").size()))) {
+            m_viewAdapter->reset();
+        }
         try {
             if (m_output) m_output->setStatus("");
         } catch (...) {}
@@ -708,9 +726,11 @@ void CLFRepl::submit(const std::string& input) {
     }
 
     // AI 对话处理
-    try {
-        if (m_output) m_output->emitContent("\n" + CLFTerminal::cyan("● CLFCode:") + "\n ");
-    } catch (...) {}
+    if (!m_viewAdapter) {
+        try {
+            if (m_output) m_output->emitContent("\n" + CLFTerminal::cyan("● CLFCode:") + "\n ");
+        } catch (...) {}
+    }
 
     // B2：轮初会话准备收编 core（beginTurnSession 含清面板条件判定 + 懒创建，
     // UI 不再持有会话策略判定——P0-4 完整关闭）
@@ -728,7 +748,7 @@ void CLFRepl::submit(const std::string& input) {
         const CLFCore::CLFTurnOutcome outcome = m_agent.runTurnEx(turnInput);
         const std::string response =
             replTurnOutputText(outcome, m_agent.getConfig().m_stream);
-        if (!response.empty()) {
+        if (!response.empty() && !m_viewAdapter) {
             try {
                 if (m_output) m_output->emitContent(response + "\n");
             } catch (...) {}
@@ -767,7 +787,7 @@ void CLFRepl::submit(const std::string& input) {
     // 驱动（TurnFinished 到达即写）——此处差集追加调用退役，防双写
     try {
         if (m_output) m_output->setStatus("");
-        if (m_output) m_output->emitContent("\n");
+        if (m_output && !m_viewAdapter) m_output->emitContent("\n");
     } catch (...) {}
     CLFLogger::instance().info("[Submit] exit, tools=" + std::to_string(st.totalCalls));
 }

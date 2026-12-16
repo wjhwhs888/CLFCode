@@ -161,7 +161,13 @@ std::vector<CLFViewRenderedLine> CLFViewRenderer::render(
 
 std::vector<CLFViewRenderedLine> CLFViewRenderer::render(
     const CLFViewStore& store, const CLFViewRenderOptions& options) {
-    return render(store.blocks(), options);
+    auto lines = render(store.blocks(), options);
+    // 瞬态状态槽：不属于任何块/不改内容 revision，只在渲染末尾作为一行提示
+    //（由上层状态区/渲染器合并；Store 内容仍在成功/终态时清空）。
+    if (!store.transientStatus().empty()) {
+        appendStyled(lines, store.transientStatus(), "  ", store.transientTone(), options);
+    }
+    return lines;
 }
 
 } // namespace CLF::CLFTUI
