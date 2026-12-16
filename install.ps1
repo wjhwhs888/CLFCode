@@ -192,6 +192,126 @@ function Get-ClfReleasePackage {
     throw "发布包下载失败（已尝试 Gitee、GitHub）：$($failures -join '；')"
 }
 
+# ── 升级配置字段补齐（只加缺失键；不改已有值/自定义字段；运行时优先级不变） ──
+function Read-ClfConfigObject {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        return [pscustomobject]@{ Ok = $false; Object = $null; Error = "文件不存在" }
+    }
+    try {
+        $utf8Strict = [System.Text.UTF8Encoding]::new($false, $true)
+        $text = [System.IO.File]::ReadAllText($Path, $utf8Strict)
+        if ([string]::IsNullOrWhiteSpace($text)) {
+            return [pscustomobject]@{ Ok = $false; Object = $null; Error = "文件为空" }
+        }
+        $trimmed = $text.TrimStart([char]0xFEFF).TrimStart()
+        if (-not $trimmed.StartsWith("{", [System.StringComparison]::Ordinal)) {
+            return [pscustomobject]@{ Ok = $false; Object = $null; Error = "根不是 JSON 对象" }
+        }
+        if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey("DateKind")) {
+            # PS7 默认会日期化 ISO 字符串；自定义字段的字符串必须保持字符串。
+            $obj = $text | ConvertFrom-Json -DateKind String
+        } else {
+            $obj = $text | ConvertFrom-Json
+        }
+        if (-not ($obj -is [pscustomobject])) {
+            return [pscustomobject]@{ Ok = $false; Object = $null; Error = "根不是 JSON 对象" }
+        }
+        return [pscustomobject]@{ Ok = $true; Object = $obj; Error = "" }
+    } catch {
+        # 不回显解析器消息/原文件内容，避免把配置值或密钥写进安装输出。
+        return [pscustomobject]@{ Ok = $false; Object = $null; Error = "无法读取为有效的 UTF-8 JSON 对象" }
+    }
+}
+
+function Get-ClfConfigLeafPaths {
+    param($Value, [string]$Path)
+    if ($Value -is [pscustomobject]) {
+        $count = 0
+        foreach ($prop in $Value.PSObject.Properties) {
+            $count++
+            Get-ClfConfigLeafPaths -Value $prop.Value -Path "$Path.$($prop.Name)"
+        }
+        if ($count -eq 0) { return $Path }
+        return
+    }
+    return $Path
+}
+
+function Add-ClfConfigMissingFields {
+    param(
+        [pscustomobject]$Template,
+        [pscustomobject]$Target,
+        [System.Collections.ArrayList]$Added,
+        [System.Collections.ArrayList]$Conflicts,
+        [string]$Prefix = ""
+    )
+    foreach ($tplProp in $Template.PSObject.Properties) {
+        $name = $tplProp.Name
+        $path = if ($Prefix) { "$Prefix.$name" } else { $name }
+        $tplVal = $tplProp.Value
+        $targetProp = $null
+        foreach ($p in $Target.PSObject.Properties) {
+            if ($p.Name -ceq $name) { $targetProp = $p; break }
+        }
+        if ($null -eq $targetProp) {
+            # 缺失属性（对象整体或数组/标量）加入模板值；只记录叶字段路径。
+            Add-Member -InputObject $Target -MemberType NoteProperty -Name $name -Value $tplVal
+            $leafPaths = @(Get-ClfConfigLeafPaths -Value $tplVal -Path $path)
+            if ($leafPaths.Count -eq 0) { [void]$Added.Add($path) }
+            else { foreach ($leaf in $leafPaths) { [void]$Added.Add($leaf) } }
+        } elseif ($tplVal -is [pscustomobject]) {
+            if ($targetProp.Value -is [pscustomobject]) {
+                Add-ClfConfigMissingFields -Template $tplVal -Target $targetProp.Value -Added $Added -Conflicts $Conflicts -Prefix $path
+            } else {
+                # 已有非对象值阻挡下钻：保留用户值，不替换成模板对象。
+                [void]$Conflicts.Add($path)
+            }
+        }
+        # 模板是数组/标量且目标已有同名属性：一律保留目标值（包括空值、非同类型值）。
+    }
+}
+
+function Repair-ClfConfigFile {
+    param([pscustomobject]$Template, [string]$Path)
+    $warnings = New-Object System.Collections.ArrayList
+    $added = New-Object System.Collections.ArrayList
+    $conflicts = New-Object System.Collections.ArrayList
+    $name = Split-Path -Leaf $Path
+    try {
+        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+            return [pscustomobject]@{ Name = $name; Status = "NotFound"; Added = @(); Warnings = @() }
+        }
+        $read = Read-ClfConfigObject -Path $Path
+        if (-not $read.Ok) {
+            [void]$warnings.Add($read.Error)
+            return [pscustomobject]@{ Name = $name; Status = "Skipped"; Added = @(); Warnings = @($warnings) }
+        }
+        Add-ClfConfigMissingFields -Template $Template -Target $read.Object -Added $added -Conflicts $conflicts
+        foreach ($conflict in $conflicts) {
+            [void]$warnings.Add("类型冲突，保留已有值并跳过: $conflict")
+        }
+        if ($added.Count -eq 0) {
+            return [pscustomobject]@{ Name = $name; Status = "Unchanged"; Added = @(); Warnings = @($warnings) }
+        }
+        $tmp = Join-Path (Split-Path -Parent $Path) (".$name.clfmigrate-$([guid]::NewGuid().ToString('N')).tmp")
+        try {
+            $json = ($read.Object | ConvertTo-Json -Depth 100) + "`n"
+            [System.IO.File]::WriteAllText($tmp, $json, [System.Text.UTF8Encoding]::new($false))
+            # 用真正的 null 引用：PowerShell 会把裸 $null 绑成空字符串，导致三参数 Replace 报 path empty。
+            [System.IO.File]::Replace($tmp, $Path, [NullString]::Value)
+        } catch {
+            if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+            [void]$warnings.Add("写回失败，保留原文件: $(Get-ClfBriefError $_)")
+            return [pscustomobject]@{ Name = $name; Status = "Skipped"; Added = @(); Warnings = @($warnings) }
+        }
+        return [pscustomobject]@{ Name = $name; Status = "Updated"; Added = @($added); Warnings = @($warnings) }
+    } catch {
+        [void]$warnings.Add("配置补齐异常，保留原文件: $(Get-ClfBriefError $_)")
+        return [pscustomobject]@{ Name = $name; Status = "Skipped"; Added = @(); Warnings = @($warnings) }
+    }
+}
+
 # ── S1：占用探测（先于一切删除动作；命中即退出，目录零改动） ──
 function Test-ClfFileLocked {
     param([string]$Path)
@@ -342,6 +462,8 @@ try {
     Install-ClfData $tempExtract
     if (Test-Path -LiteralPath $tempExtract) { Remove-Item -Path $tempExtract -Recurse -Force }
     Write-Host "  解压完成" -ForegroundColor Green
+    # 旧 config 恢复会覆盖同名新模板；趁现在先保住新包模板供稍后补缺。
+    $configMigrationTemplate = Read-ClfConfigObject -Path "$INSTALL_DIR\config\agent_settings.json"
 
     # 恢复用户数据（配置 / 会话历史 / 日志 / 崩溃转储）
     if ($backupRoot -and (Test-Path -LiteralPath $backupRoot)) {
@@ -354,9 +476,37 @@ try {
                 Get-ChildItem -Path $srcPath -Force | Copy-Item -Destination $dstPath -Recurse -Force
             }
         }
-        # S4：备份清理在成功路径（失败路径保留救命副本，见 catch）
-        Remove-Item -Path $backupRoot -Recurse -Force
         Write-Host "  已恢复用户数据（配置/会话历史/日志）" -ForegroundColor Green
+    }
+
+    # 配置字段补齐：以新包模板只增缺失键；默认配置和已存在的 local 各自独立处理。
+    Write-Host "  正在检查配置字段..." -ForegroundColor Gray
+    if (-not $configMigrationTemplate.Ok) {
+        Write-Host "  ⚠ 无法读取新版本配置模板，跳过配置字段补齐: $($configMigrationTemplate.Error)" -ForegroundColor Yellow
+    } else {
+        foreach ($configName in @("agent_settings.json", "agent_settings.local.json")) {
+            $configPath = Join-Path $INSTALL_DIR "config\$configName"
+            $configResult = Repair-ClfConfigFile -Template $configMigrationTemplate.Object -Path $configPath
+            if ($configResult.Status -eq "NotFound" -and $configName -eq "agent_settings.local.json") { continue }
+            if ($configResult.Status -eq "Updated") {
+                Write-Host "    $configName`: 已补齐 $($configResult.Added.Count) 个缺失字段" -ForegroundColor Green
+                Write-Host "      $($configResult.Added -join ', ')" -ForegroundColor Gray
+            } elseif ($configResult.Status -eq "Unchanged") {
+                Write-Host "    $configName`: 字段完整，无需修改" -ForegroundColor Gray
+            } elseif ($configResult.Status -eq "Skipped") {
+                Write-Host "    ⚠ $configName`: 跳过配置补齐（原文件未改动）" -ForegroundColor Yellow
+            } else {
+                Write-Host "    $configName`: 文件不存在，跳过" -ForegroundColor Gray
+            }
+            foreach ($configWarning in $configResult.Warnings) {
+                Write-Host "      ⚠ $configName`: $configWarning" -ForegroundColor Yellow
+            }
+        }
+    }
+
+    # S4：备份清理在成功路径（迁移尝试结束后；失败路径保留救命副本，见 catch）
+    if ($backupRoot -and (Test-Path -LiteralPath $backupRoot)) {
+        Remove-Item -Path $backupRoot -Recurse -Force
     }
 
     # S2 尾段：新版本装好后才尽力删旧名

@@ -25,6 +25,8 @@ irm https://raw.githubusercontent.com/wjhwhs888/CLFCode/master/upgrade.ps1 | iex
 
 脚本取得后，版本查询或发布包下载遇到 Gitee 故障会自动切换 GitHub 镜像：内部通过 GitHub 匿名 REST API 获取版本标签和安装脚本内容，发布包仍从 GitHub Release 直链下载。正常走 Gitee 时不调用 GitHub API；匿名 API 有每小时 60 次限额。首次下载脚本本身仍需上述入口之一可达，若 GitHub raw 也打不开，可直接从 GitHub 发布页手动下载。
 
+从旧版本升级时，安装器以新包自带的 `config/agent_settings.json` 为模板，检查已有的 `config/agent_settings.json` 和 `config/agent_settings.local.json`（后者不存在时不会创建）：只补缺失字段，不覆盖已有值、不删除自定义字段；没有缺失时不重写文件。新增的 `image_history_rounds`、`computer_use` 等模板字段会补到旧配置中，但沿用模板默认值（例如 `image_input: false`、`computer_use.enabled: false`），不会自动开启图片输入或 CUA。旧的 `README.md`、`tips.txt` 等说明文件不会被新版覆盖。
+
 卸载：
 
 ```powershell

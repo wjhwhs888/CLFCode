@@ -224,7 +224,7 @@ function New-QaGitHubContentsSpec {
 }
 
 function New-QaZip {
-    param([string]$Path, [string]$Version, [switch]$OmitExe, [switch]$OmitVersion, [string]$ManifestVersion = $null, [string]$LayoutVersion = $null)
+    param([string]$Path, [string]$Version, [switch]$OmitExe, [switch]$OmitVersion, [string]$ManifestVersion = $null, [string]$LayoutVersion = $null, [string]$ConfigJson = '{"fixture":true}')
     if (-not $ManifestVersion) { $ManifestVersion = $Version }
     if (-not $LayoutVersion) { $LayoutVersion = $Version }
     $root = Join-Path $script:CurrentCase ("zipsrc-" + [guid]::NewGuid().ToString("N"))
@@ -235,7 +235,7 @@ function New-QaZip {
     if (-not $OmitExe) { [IO.File]::WriteAllText((Join-Path $rel "CLFCode.exe"), "new-exe-$Version", $script:Utf8NoBom) }
     if (-not $OmitVersion) { [IO.File]::WriteAllText((Join-Path $top "VERSION"), "$ManifestVersion`n", $script:Utf8NoBom) }
     [IO.File]::WriteAllText((Join-Path $top "README.txt"), "fixture $Version", $script:Utf8NoBom)
-    [IO.File]::WriteAllText((Join-Path $top "config\agent_settings.json"), '{"fixture":true}', $script:Utf8NoBom)
+    [IO.File]::WriteAllText((Join-Path $top "config\agent_settings.json"), $ConfigJson, $script:Utf8NoBom)
     [IO.File]::WriteAllText((Join-Path $top "doc\README.md"), "fixture doc $Version", $script:Utf8NoBom)
     Compress-Archive -Path $top -DestinationPath $Path -Force
     return $Path
@@ -298,6 +298,45 @@ function Get-QaTreeHash {
         }
     }
     return ($lines -join "`n")
+}
+
+function ConvertFrom-QaJsonText {
+    param([string]$Text)
+    if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey("DateKind")) {
+        return ($Text | ConvertFrom-Json -DateKind String)
+    }
+    return ($Text | ConvertFrom-Json)
+}
+
+function Read-QaConfig {
+    param([string]$Path)
+    return ConvertFrom-QaJsonText ([IO.File]::ReadAllText($Path, $script:Utf8Strict))
+}
+
+function New-QaConfigInstall {
+    param([string]$Dir, [string]$Version, [string]$DefaultConfigJson, [string]$LocalConfigJson = $null)
+    $exeDir = New-QaDir (Join-Path $Dir "bin\Release")
+    $cfgDir = New-QaDir (Join-Path $Dir "config")
+    [void](New-QaDir (Join-Path $Dir "doc\contextHistory"))
+    [IO.File]::WriteAllText((Join-Path $exeDir "CLFCode.exe"), "old-exe-$Version", $script:Utf8NoBom)
+    [IO.File]::WriteAllText((Join-Path $Dir "VERSION"), "$Version`n", $script:Utf8NoBom)
+    [IO.File]::WriteAllText((Join-Path $cfgDir "agent_settings.json"), $DefaultConfigJson, $script:Utf8NoBom)
+    if ($PSBoundParameters.ContainsKey("LocalConfigJson") -and $null -ne $LocalConfigJson) {
+        [IO.File]::WriteAllText((Join-Path $cfgDir "agent_settings.local.json"), $LocalConfigJson, $script:Utf8NoBom)
+    }
+    [IO.File]::WriteAllText((Join-Path $Dir "doc\contextHistory\session.sentinel"), "preserve-history-$Version", $script:Utf8NoBom)
+}
+
+function Get-QaNestedValue {
+    param($Object, [string[]]$Names)
+    $current = $Object
+    foreach ($name in $Names) { $current = $current.PSObject.Properties[$name].Value }
+    return $current
+}
+
+function Test-QaHasProperty {
+    param($Object, [string]$Name)
+    return [bool](@($Object.PSObject.Properties | Where-Object { $_.Name -ceq $Name }).Count -eq 1)
 }
 
 $script:Tests = New-Object System.Collections.ArrayList
@@ -990,6 +1029,485 @@ $script:Tests = New-Object System.Collections.ArrayList
             Assert-Equal (@(Get-ChildItem -LiteralPath $r.TempDir -Force).Count) 0 "malformed contents leaves no temp script/BOM ($mode)"
         } finally { Stop-QaServer $srv }
     }
+}})
+
+[void]$script:Tests.Add(@{ Id = "CFG-01"; Run = {
+    $templateJson = "{`n  `"agent`": {`n    `"image_input`": false,`n    `"vision_models`": [`"deepseek-flash`"]`n  },`n  `"computer_use`": { `"enabled`": false }`n}`n"
+    $zip = New-QaZip -Path (Join-Path $script:CurrentCase "valid.zip") -Version "v9.9.9" -ConfigJson $templateJson
+    $routes = @{}
+    $routes["/gitee/raw/VERSION"] = @{ status = 200; body = "v9.9.9`n" }
+    $routes["/gitee/releases/download/v9.9.9/CLFCode-v9.9.9-win64.zip"] = @{ status = 200; file = $zip }
+    $srv = Start-QaServer $routes
+    try {
+        $target = Join-Path $script:CurrentCase "target"
+        $r = Invoke-QaChild (Get-QaLocalInstallPath $srv) $target
+        Assert-Equal $r.ExitCode 0 "fresh install with new config template succeeds"
+        $cfgPath = Join-Path $target "config\agent_settings.json"
+        Assert-Equal ([IO.File]::ReadAllText($cfgPath, $script:Utf8Strict)) $templateJson "fresh install keeps packaged template bytes, no spurious rewrite"
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $target "config\agent_settings.local.json"))) "fresh install never creates local config"
+        $cfg = Read-QaConfig $cfgPath
+        Assert-True (Test-QaHasProperty $cfg.agent "image_input") "packaged new field present"
+        Assert-Equal $cfg.agent.image_input $false "packaged image_input default preserved"
+        Assert-Equal $cfg.computer_use.enabled $false "packaged computer_use default preserved"
+        Assert-Equal (@(Get-ChildItem -LiteralPath (Join-Path $target "config") -Force | Where-Object { $_.Name -like "*.clfmigrate-*" }).Count) 0 "fresh install leaves no migration temp files"
+    } finally { Stop-QaServer $srv }
+}})
+
+[void]$script:Tests.Add(@{ Id = "CFG-02"; Run = {
+    $newText = [IO.File]::ReadAllText((Join-Path $script:RepoRoot "config\agent_settings.json"), $script:Utf8Strict)
+    $oldObj = ConvertFrom-QaJsonText $newText
+    foreach ($field in @("image_input", "vision_models", "image_history_rounds")) { [void]$oldObj.agent.PSObject.Properties.Remove($field) }
+    [void]$oldObj.PSObject.Properties.Remove("computer_use")
+    $oldObj.connection.api_key = "qa-fake-old-key-cfg02"
+    $oldObj.agent.security_mode = "edit"
+    $oldObj.chat_completions.model = "custom-model-cfg02"
+    $oldObj.agent | Add-Member -MemberType NoteProperty -Name "my_custom_plugin" -Value "keep-me"
+    $oldText = $oldObj | ConvertTo-Json -Depth 100
+    $zip = New-QaZip -Path (Join-Path $script:CurrentCase "valid.zip") -Version "v9.9.9" -ConfigJson $newText
+    $routes = @{}
+    $routes["/gitee/raw/VERSION"] = @{ status = 200; body = "v9.9.9`n" }
+    $routes["/gitee/releases/download/v9.9.9/CLFCode-v9.9.9-win64.zip"] = @{ status = 200; file = $zip }
+    $srv = Start-QaServer $routes
+    try {
+        $target = Join-Path $script:CurrentCase "target"
+        New-QaConfigInstall -Dir $target -Version "v0.10.1" -DefaultConfigJson $oldText
+        $r = Invoke-QaChild (Get-QaLocalInstallPath $srv) $target
+        Assert-Equal $r.ExitCode 0 "old v0.10.1-shaped config upgrades successfully"
+        $cfg = Read-QaConfig (Join-Path $target "config\agent_settings.json")
+        Assert-Equal $cfg.agent.image_input $false "missing image_input filled with shipped false"
+        Assert-Equal $cfg.agent.vision_models.Count 1 "vision_models array added"
+        Assert-Equal $cfg.agent.vision_models[0] "deepseek-flash" "vision_models default list from template"
+        Assert-Equal $cfg.agent.image_history_rounds 3 "image_history_rounds filled with 3"
+        Assert-True (Test-QaHasProperty $cfg "computer_use") "new top-level computer_use section added"
+        Assert-Equal $cfg.computer_use.enabled $false "CUA default remains disabled"
+        Assert-Equal $cfg.connection.api_key "qa-fake-old-key-cfg02" "existing fake API key preserved"
+        Assert-Equal $cfg.agent.security_mode "edit" "existing customized security_mode not reset"
+        Assert-Equal $cfg.chat_completions.model "custom-model-cfg02" "existing customized model preserved"
+        Assert-Equal $cfg.agent.my_custom_plugin "keep-me" "existing custom field preserved in default"
+        Assert-Equal $cfg.connection.base_url "https://api.deepseek.com" "untouched old base_url remains"
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $target "config\agent_settings.local.json"))) "upgrade without local does not create one"
+        Assert-NotMatch $r.Output 'qa-fake-old-key-cfg02' "migration output never prints existing API key"
+        Assert-Equal (@(Get-ChildItem -LiteralPath (Join-Path $target "config") -Force | Where-Object { $_.Name -like "*.clfmigrate-*" }).Count) 0 "successful migration leaves no temp file"
+    } finally { Stop-QaServer $srv }
+}})
+
+[void]$script:Tests.Add(@{ Id = "CFG-03"; Run = {
+    $templateJson = @'
+{
+  "connection": {"base_url": "https://default.invalid", "api_key": ""},
+  "agent": {
+    "existing": {"old_child": "default", "new_child": {"zero": 0, "nothing": null, "off": false}},
+    "new_bool": false,
+    "new_list": ["a", "b"],
+    "new_null": null,
+    "new_obj": {"nested": {"flag": true}, "empty": {}, "items": [1, {"k": "v"}]},
+    "added_zero": 0,
+    "added_empty": "",
+    "added_array": ["x", "y"]
+  },
+  "computer_use": {"enabled": false},
+  "future_section": {"k": null}
+}
+'@
+    $oldText = @'
+{
+  "connection": {"base_url": "https://mine.invalid", "api_key": "qa-fake-secret-key-cfg03"},
+  "agent": {
+    "existing": {"old_child": "mine", "custom_deep": [{"keep": "yes", "nums": [1, 2, 3]}]},
+    "new_list": [],
+    "new_obj": {"custom_sibling": "mine"},
+    "new_null": "user-nonnull-value",
+    "custom_top": {"z": true}
+  },
+  "user_root": {"keep": [true, null, {"x": "y"}]}
+}
+'@
+    $zip = New-QaZip -Path (Join-Path $script:CurrentCase "valid.zip") -Version "v9.9.9" -ConfigJson $templateJson
+    $routes = @{}
+    $routes["/gitee/raw/VERSION"] = @{ status = 200; body = "v9.9.9`n" }
+    $routes["/gitee/releases/download/v9.9.9/CLFCode-v9.9.9-win64.zip"] = @{ status = 200; file = $zip }
+    $srv = Start-QaServer $routes
+    try {
+        $target = Join-Path $script:CurrentCase "target"
+        New-QaConfigInstall -Dir $target -Version "v9.0.0" -DefaultConfigJson $oldText
+        $r = Invoke-QaChild (Get-QaLocalInstallPath $srv) $target
+        Assert-Equal $r.ExitCode 0 "recursive synthetic migration succeeds"
+        $cfg = Read-QaConfig (Join-Path $target "config\agent_settings.json")
+        Assert-Equal $cfg.connection.base_url "https://mine.invalid" "existing nested base_url preserved despite different template"
+        Assert-True (Test-QaHasProperty $cfg.connection "api_key") "existing nested scalar api_key still present"
+        Assert-Equal $cfg.connection.api_key "qa-fake-secret-key-cfg03" "existing nested fake API key preserved, not replaced by template empty string"
+        Assert-Equal $cfg.agent.existing.old_child "mine" "existing child value not overwritten"
+        Assert-Equal $cfg.agent.existing.new_child.zero 0 "new nested object zero added"
+        Assert-True (Test-QaHasProperty $cfg.agent.existing.new_child "nothing") "new nested null property added and present"
+        Assert-Equal $cfg.agent.existing.new_child.off $false "new nested false added"
+        Assert-Equal $cfg.agent.existing.custom_deep.Count 1 "custom deep array preserved"
+        Assert-Equal $cfg.agent.existing.custom_deep[0].keep "yes" "custom deep object value preserved"
+        Assert-Equal (($cfg.agent.existing.custom_deep[0].nums) -join ",") "1,2,3" "custom numeric array content unchanged"
+        Assert-Equal $cfg.agent.new_bool $false "missing false value added"
+        Assert-True (Test-QaHasProperty $cfg.agent "new_null") "missing null property added"
+        Assert-Equal $cfg.agent.new_null "user-nonnull-value" "existing user value at null-default path kept"
+        Assert-Equal $cfg.agent.new_list.Count 0 "existing empty array not filled with template elements"
+        Assert-Equal $cfg.agent.added_zero 0 "missing zero leaf added"
+        Assert-True (Test-QaHasProperty $cfg.agent "added_empty") "missing empty string property added"
+        Assert-Equal $cfg.agent.added_empty "" "empty string default exact"
+        Assert-Equal $cfg.agent.added_array.Count 2 "missing array added"
+        Assert-Equal ($cfg.agent.added_array -join ",") "x,y" "added array order exact"
+        Assert-Equal $cfg.agent.new_obj.custom_sibling "mine" "existing object custom property preserved"
+        Assert-Equal $cfg.agent.new_obj.nested.flag $true "missing nested flag inside existing object added"
+        Assert-Equal (@($cfg.agent.new_obj.empty.PSObject.Properties).Count) 0 "missing empty object added"
+        Assert-Equal $cfg.agent.new_obj.items.Count 2 "missing mixed array inside existing object added"
+        Assert-Equal $cfg.agent.new_obj.items[1].k "v" "object inside added array preserved"
+        Assert-Equal $cfg.agent.custom_top.z $true "custom nested object preserved"
+        Assert-Equal $cfg.computer_use.enabled $false "missing whole computer_use subtree added"
+        Assert-True (Test-QaHasProperty $cfg.future_section "k") "future top-level new object added"
+        Assert-Equal $cfg.user_root.keep.Count 3 "top-level custom mixed array preserved"
+        Assert-Equal $cfg.user_root.keep[2].x "y" "custom object inside array preserved"
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $target "config\agent_settings.local.json"))) "no local created in recursive case"
+        Assert-NotMatch $r.Output 'qa-fake-secret-key-cfg03' "recursive migration output does not leak secret"
+    } finally { Stop-QaServer $srv }
+}})
+
+[void]$script:Tests.Add(@{ Id = "CFG-04"; Run = {
+    $templateJson = @'
+{
+  "connection": {"base_url": "https://template.invalid", "timeout": 30},
+  "agent": {
+    "image_input": false,
+    "vision_models": ["deepseek-flash"],
+    "image_history_rounds": 3,
+    "security_mode": "auto",
+    "scalar_to_obj": {"new": 1},
+    "array_to_obj": {"x": 1},
+    "object_to_scalar": {"a": 1}
+  },
+  "computer_use": {"enabled": false, "new_child": "default"},
+  "logging": {"level": "info"}
+}
+'@
+    $oldText = @'
+{
+  "connection": {"base_url": "https://custom.invalid", "timeout": 0, "custom": "keep", "api_key": "qa-fake-secret-key-cfg04"},
+  "agent": {
+    "image_input": true,
+    "vision_models": ["my-private-vl"],
+    "security_mode": "manual",
+    "image_history_rounds": 0,
+    "scalar_to_obj": "mine",
+    "array_to_obj": ["a", "b"],
+    "object_to_scalar": {"user": true},
+    "custom_flag": false
+  },
+  "computer_use": {"enabled": true, "allowFoo": true},
+  "logging": {"level": "debug"},
+  "custom_top": {"n": null}
+}
+'@
+    $zip = New-QaZip -Path (Join-Path $script:CurrentCase "valid.zip") -Version "v9.9.9" -ConfigJson $templateJson
+    $routes = @{}
+    $routes["/gitee/raw/VERSION"] = @{ status = 200; body = "v9.9.9`n" }
+    $routes["/gitee/releases/download/v9.9.9/CLFCode-v9.9.9-win64.zip"] = @{ status = 200; file = $zip }
+    $srv = Start-QaServer $routes
+    try {
+        $target = Join-Path $script:CurrentCase "target"
+        New-QaConfigInstall -Dir $target -Version "v9.0.0" -DefaultConfigJson $oldText
+        $r = Invoke-QaChild (Get-QaLocalInstallPath $srv) $target
+        Assert-Equal $r.ExitCode 0 "existing-value/type-conflict migration still exits 0"
+        $cfg = Read-QaConfig (Join-Path $target "config\agent_settings.json")
+        Assert-Equal $cfg.agent.image_input $true "existing true not overwritten by template false"
+        Assert-Equal $cfg.agent.vision_models.Count 1 "existing custom vision list length kept"
+        Assert-Equal $cfg.agent.vision_models[0] "my-private-vl" "existing custom vision list value kept"
+        Assert-Equal $cfg.agent.security_mode "manual" "existing security_mode kept"
+        Assert-Equal $cfg.agent.image_history_rounds 0 "existing zero not overwritten by template 3"
+        Assert-Equal $cfg.computer_use.enabled $true "existing CUA true not disabled by template false"
+        Assert-Equal $cfg.computer_use.allowFoo $true "existing CUA custom child kept"
+        Assert-Equal $cfg.computer_use.new_child "default" "sibling missing inside existing object still added"
+        Assert-Equal $cfg.agent.custom_flag $false "existing false custom flag kept"
+        Assert-True ($cfg.agent.scalar_to_obj -is [string]) "scalar not converted to template object"
+        Assert-Equal $cfg.agent.scalar_to_obj "mine" "scalar conflict value exact"
+        Assert-Equal $cfg.agent.array_to_obj.Count 2 "array conflict not converted to object"
+        Assert-Equal ($cfg.agent.array_to_obj -join ",") "a,b" "array conflict content exact"
+        Assert-Equal $cfg.agent.object_to_scalar.user $true "existing object value at scalar-template path kept"
+        Assert-Equal $cfg.agent.object_to_scalar.a 1 "missing child added when both sides are objects"
+        Assert-Equal $cfg.logging.level "debug" "existing debug logging kept vs template info"
+        Assert-Equal $cfg.connection.timeout 0 "existing numeric zero kept"
+        Assert-Equal $cfg.connection.custom "keep" "existing connection custom field kept"
+        Assert-True (Test-QaHasProperty $cfg.custom_top "n") "top-level custom null property retained"
+        Assert-Match $r.Output 'agent\.scalar_to_obj' "warning names scalar type-conflict path"
+        Assert-Match $r.Output 'agent\.array_to_obj' "warning names array type-conflict path"
+        Assert-NotMatch $r.Output 'qa-fake-secret-key-cfg04' "conflict warning/output does not leak secret"
+    } finally { Stop-QaServer $srv }
+}})
+
+[void]$script:Tests.Add(@{ Id = "CFG-05"; Run = {
+    $newText = [IO.File]::ReadAllText((Join-Path $script:RepoRoot "config\agent_settings.json"), $script:Utf8Strict)
+    $oldObj = ConvertFrom-QaJsonText $newText
+    foreach ($field in @("image_input", "vision_models", "image_history_rounds")) { [void]$oldObj.agent.PSObject.Properties.Remove($field) }
+    [void]$oldObj.PSObject.Properties.Remove("computer_use")
+    $oldObj.connection.api_key = "qa-fake-default-key-cfg05"
+    $oldText = $oldObj | ConvertTo-Json -Depth 100
+    $localText = @'
+{
+  "connection": {"api_key": "qa-fake-local-secret-cfg05"},
+  "agent": {"image_input": true, "security_mode": "manual", "my_plugin": {"enabled": true}},
+  "my_root": {"k": "keep"}
+}
+'@
+    foreach ($mode in @("both", "local-only")) {
+        $zip = New-QaZip -Path (Join-Path $script:CurrentCase "valid-$mode.zip") -Version "v9.9.9" -ConfigJson $newText
+        $routes = @{}
+        $routes["/gitee/raw/VERSION"] = @{ status = 200; body = "v9.9.9`n" }
+        $routes["/gitee/releases/download/v9.9.9/CLFCode-v9.9.9-win64.zip"] = @{ status = 200; file = $zip }
+        $srv = Start-QaServer $routes
+        try {
+            $target = Join-Path $script:CurrentCase "target-$mode"
+            if ($mode -eq "both") {
+                New-QaConfigInstall -Dir $target -Version "v0.10.1" -DefaultConfigJson $oldText -LocalConfigJson $localText
+            } else {
+                [void](New-QaDir (Join-Path $target "bin\Release"))
+                [void](New-QaDir (Join-Path $target "config"))
+                [IO.File]::WriteAllText((Join-Path $target "bin\Release\CLFCode.exe"), "old-exe", $script:Utf8NoBom)
+                [IO.File]::WriteAllText((Join-Path $target "VERSION"), "v0.10.1`n", $script:Utf8NoBom)
+                [IO.File]::WriteAllText((Join-Path $target "config\agent_settings.local.json"), $localText, $script:Utf8NoBom)
+            }
+            $r = Invoke-QaChild (Get-QaLocalInstallPath $srv) $target
+            Assert-Equal $r.ExitCode 0 "existing local migration succeeds ($mode)"
+            $defaultCfg = Read-QaConfig (Join-Path $target "config\agent_settings.json")
+            $localCfg = Read-QaConfig (Join-Path $target "config\agent_settings.local.json")
+            Assert-Equal $defaultCfg.agent.image_input $false "default config completed ($mode)"
+            Assert-True (Test-QaHasProperty $defaultCfg.computer_use "enabled") "default config CUA section present ($mode)"
+            Assert-NotMatch $r.Output 'qa-fake-default-key-cfg05|qa-fake-local-secret-cfg05' "output does not leak either config secret ($mode)"
+            $localPath = Join-Path $target "config\agent_settings.local.json"
+            Assert-Equal $localCfg.connection.api_key "qa-fake-local-secret-cfg05" "local existing fake key preserved ($mode)"
+            Assert-Equal $localCfg.agent.image_input $true "local existing image_input true preserved ($mode)"
+            Assert-Equal $localCfg.agent.security_mode "manual" "local existing security_mode preserved ($mode)"
+            Assert-Equal $localCfg.agent.my_plugin.enabled $true "local custom nested field preserved ($mode)"
+            Assert-Equal $localCfg.my_root.k "keep" "local custom root field preserved ($mode)"
+            Assert-True (Test-QaHasProperty $localCfg.agent "vision_models") "local missing vision_models filled ($mode)"
+            Assert-Equal $localCfg.agent.vision_models[0] "deepseek-flash" "local vision_models comes from template ($mode)"
+            Assert-Equal $localCfg.agent.image_history_rounds 3 "local missing history rounds filled ($mode)"
+            Assert-Equal $localCfg.computer_use.enabled $false "local missing CUA section filled disabled ($mode)"
+            Assert-True (Test-QaHasProperty $localCfg "logging") "local missing unrelated template section also filled ($mode)"
+            if ($mode -eq "both") {
+                Assert-Equal $defaultCfg.connection.api_key "qa-fake-default-key-cfg05" "default existing fake key preserved, not local key"
+                Assert-Equal $localCfg.connection.base_url "https://api.deepseek.com" "local missing base_url filled from template"
+            } else {
+                Assert-Equal ([IO.File]::ReadAllText((Join-Path $target "config\agent_settings.json"), $script:Utf8Strict)) $newText "local-only upgrade retains fresh packaged default unchanged"
+                Assert-Equal $localCfg.connection.base_url "https://api.deepseek.com" "local-only missing base_url filled from template"
+            }
+        } finally { Stop-QaServer $srv }
+    }
+}})
+
+[void]$script:Tests.Add(@{ Id = "CFG-06"; Run = {
+    $templateJson = '{"agent":{"image_input":false,"vision_models":["deepseek-flash"],"image_history_rounds":3},"computer_use":{"enabled":false}}'
+    $oldComplete = "{`n    `"agent`" : {`r`n      `"image_input`": false, `"vision_models`": [`"deepseek-flash`"], `"image_history_rounds`": 3, `"my_custom`": `"keep-whitespace`"`r`n    },`r`n    `"computer_use`": {`"enabled`": false}, `"custom_root`": [1, 2]`r`n}`r`n"
+    $zip = New-QaZip -Path (Join-Path $script:CurrentCase "valid.zip") -Version "v9.9.9" -ConfigJson $templateJson
+    $routes = @{}
+    $routes["/gitee/raw/VERSION"] = @{ status = 200; body = "v9.9.9`n" }
+    $routes["/gitee/releases/download/v9.9.9/CLFCode-v9.9.9-win64.zip"] = @{ status = 200; file = $zip }
+    $srv = Start-QaServer $routes
+    try {
+        $target = Join-Path $script:CurrentCase "target"
+        New-QaConfigInstall -Dir $target -Version "v9.0.0" -DefaultConfigJson $oldComplete
+        $defaultPath = Join-Path $target "config\agent_settings.json"
+        $oldBytesHash = (Get-FileHash -LiteralPath $defaultPath -Algorithm SHA256).Hash
+        $fixedTime = [datetime]::SpecifyKind([datetime]"2020-01-02T03:04:05", [DateTimeKind]::Utc)
+        [IO.File]::SetLastWriteTimeUtc($defaultPath, $fixedTime)
+        $r = Invoke-QaChild (Get-QaLocalInstallPath $srv) $target
+        Assert-Equal $r.ExitCode 0 "complete old config upgrades successfully"
+        Assert-Equal (Get-FileHash -LiteralPath $defaultPath -Algorithm SHA256).Hash $oldBytesHash "no missing fields => restored config bytes identical"
+        Assert-Equal ([IO.File]::GetLastWriteTimeUtc($defaultPath)) $fixedTime "no missing fields => file mtime not rewritten"
+        Assert-Equal ([IO.File]::ReadAllText($defaultPath, $script:Utf8Strict)) $oldComplete "unusual whitespace preserved byte-for-text when unchanged"
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $target "config\agent_settings.local.json"))) "no local created for complete default"
+        [IO.File]::WriteAllText((Join-Path $target "VERSION"), "v9.0.0`n", $script:Utf8NoBom)
+        [IO.File]::SetLastWriteTimeUtc($defaultPath, $fixedTime)
+        $r2 = Invoke-QaChild (Get-QaLocalInstallPath $srv) $target
+        Assert-Equal $r2.ExitCode 0 "repeat upgrade succeeds"
+        Assert-Equal (Get-FileHash -LiteralPath $defaultPath -Algorithm SHA256).Hash $oldBytesHash "already complete config remains identical on repeat upgrade"
+        Assert-Equal ([IO.File]::GetLastWriteTimeUtc($defaultPath)) $fixedTime "repeat upgrade still does not rewrite complete config"
+    } finally { Stop-QaServer $srv }
+}})
+
+[void]$script:Tests.Add(@{ Id = "CFG-07"; Run = {
+    $templateJson = '{"agent":{"image_input":false,"vision_models":["deepseek-flash"],"image_history_rounds":3},"computer_use":{"enabled":false}}'
+    $oldText = @'
+{
+  "connection": {"base_url": "https://api.example.invalid", "api_key": "qa-fake-secret-key-cfg07"},
+  "agent": {
+    "security_mode": "manual",
+    "custom": {
+      "text": "\u4e2d\u6587 \ud83d\ude00 <tag> & ok",
+      "utc": "2026-12-16T12:34:56Z",
+      "offset": "2026-12-16T12:34:56+08:00",
+      "frac": "2026-12-16T12:34:56.1234567Z",
+      "decimal": 1.2300,
+      "big": 9223372036854775807,
+      "sci": 1e-7,
+      "flag": true,
+      "nothing": null,
+      "emptyObj": {},
+      "emptyArr": [],
+      "oneArr": ["only"],
+      "manyArr": [1, "two", {"k": "v"}]
+    }
+  },
+  "user_root": ["keep", {"nested": [true, false, null]}]
+}
+'@
+    $zip = New-QaZip -Path (Join-Path $script:CurrentCase "valid.zip") -Version "v9.9.9" -ConfigJson $templateJson
+    $routes = @{}
+    $routes["/gitee/raw/VERSION"] = @{ status = 200; body = "v9.9.9`n" }
+    $routes["/gitee/releases/download/v9.9.9/CLFCode-v9.9.9-win64.zip"] = @{ status = 200; file = $zip }
+    $srv = Start-QaServer $routes
+    try {
+        $target = Join-Path $script:CurrentCase "target"
+        New-QaConfigInstall -Dir $target -Version "v9.0.0" -DefaultConfigJson $oldText
+        $r = Invoke-QaChild (Get-QaLocalInstallPath $srv) $target
+        Assert-Equal $r.ExitCode 0 "complex custom values survive migration rewrite"
+        $cfgPath = Join-Path $target "config\agent_settings.json"
+        $cfg = Read-QaConfig $cfgPath
+        Assert-Equal $cfg.agent.image_input $false "new image_input added in complex rewrite"
+        Assert-Equal $cfg.agent.vision_models[0] "deepseek-flash" "new vision_models added in complex rewrite"
+        Assert-Equal $cfg.agent.image_history_rounds 3 "new history rounds added in complex rewrite"
+        Assert-Equal $cfg.computer_use.enabled $false "new CUA section added in complex rewrite"
+        $expectedText = [string][char]0x4E2D + [string][char]0x6587 + " " + [char]::ConvertFromUtf32(0x1F600) + " <tag> & ok"
+        Assert-Equal $cfg.agent.custom.text $expectedText "Unicode, emoji and HTML-like custom string decode equal"
+        Assert-Equal $cfg.agent.custom.utc "2026-12-16T12:34:56Z" "UTC-style custom string remains exact, not DateTime"
+        Assert-Equal $cfg.agent.custom.offset "2026-12-16T12:34:56+08:00" "offset custom date string remains exact, not normalized"
+        Assert-Equal $cfg.agent.custom.frac "2026-12-16T12:34:56.1234567Z" "fractional timestamp string remains exact"
+        Assert-Equal ([decimal]$cfg.agent.custom.decimal) ([decimal]"1.23") "custom decimal numeric value preserved"
+        Assert-Equal ([string]$cfg.agent.custom.big) "9223372036854775807" "custom large integer not rounded"
+        Assert-True ([math]::Abs([double]$cfg.agent.custom.sci - 1e-7) -lt 1e-15) "custom scientific number value preserved"
+        Assert-Equal $cfg.agent.custom.flag $true "custom true preserved"
+        Assert-True (Test-QaHasProperty $cfg.agent.custom "nothing") "custom null property still present"
+        Assert-Equal (@($cfg.agent.custom.emptyObj.PSObject.Properties).Count) 0 "custom empty object preserved"
+        Assert-Equal $cfg.agent.custom.emptyArr.Count 0 "custom empty array preserved"
+        Assert-Equal $cfg.agent.custom.oneArr.Count 1 "custom single-element array stays array"
+        Assert-Equal $cfg.agent.custom.oneArr[0] "only" "single-element array value exact"
+        Assert-Equal $cfg.agent.custom.manyArr.Count 3 "custom mixed array length preserved"
+        Assert-Equal $cfg.agent.custom.manyArr[1] "two" "custom mixed array scalar preserved"
+        Assert-Equal $cfg.agent.custom.manyArr[2].k "v" "custom mixed array object preserved"
+        Assert-Equal $cfg.user_root.Count 2 "custom root array preserved"
+        Assert-Equal $cfg.user_root[1].nested.Count 3 "deep custom mixed array preserved"
+        Assert-True (-not $cfg.user_root[1].nested[2]) "custom nested null preserved"
+        $raw = [IO.File]::ReadAllText($cfgPath, $script:Utf8Strict)
+        Assert-Match $raw '"utc":\s*"2026-12-16T12:34:56Z"' "rewritten raw JSON retains original date-style text"
+        Assert-Match $raw '"frac":\s*"2026-12-16T12:34:56\.1234567Z"' "rewritten raw JSON retains fractional date text"
+        Assert-NotMatch $r.Output 'qa-fake-secret-key-cfg07' "complex rewrite output never leaks fake API key"
+    } finally { Stop-QaServer $srv }
+}})
+
+[void]$script:Tests.Add(@{ Id = "CFG-08"; Run = {
+    $templateJson = '{"agent":{"image_input":false,"vision_models":["deepseek-flash"],"image_history_rounds":3},"computer_use":{"enabled":false}}'
+    $oldValid = '{"agent":{"security_mode":"manual"}}'
+    $localValid = '{"connection":{"api_key":"qa-fake-local-secret-cfg08"},"agent":{"security_mode":"manual","image_input":true}}'
+    $zip = New-QaZip -Path (Join-Path $script:CurrentCase "valid.zip") -Version "v9.9.9" -ConfigJson $templateJson
+    $routes = @{}
+    $routes["/gitee/raw/VERSION"] = @{ status = 200; body = "v9.9.9`n" }
+    $routes["/gitee/releases/download/v9.9.9/CLFCode-v9.9.9-win64.zip"] = @{ status = 200; file = $zip }
+    $srv = Start-QaServer $routes
+    try {
+        foreach ($mode in @("bad-default-json", "array-root-default", "invalid-utf8-default", "bad-local-json", "array-root-local")) {
+            $target = Join-Path $script:CurrentCase "target-$mode"
+            $defaultPath = Join-Path $target "config\agent_settings.json"
+            $localPath = Join-Path $target "config\agent_settings.local.json"
+            $badIsDefault = $mode -like "bad-default*" -or $mode -eq "array-root-default" -or $mode -eq "invalid-utf8-default"
+            if ($badIsDefault) {
+                New-QaConfigInstall -Dir $target -Version "v9.0.0" -DefaultConfigJson $oldValid -LocalConfigJson $localValid
+                if ($mode -eq "bad-default-json") { [IO.File]::WriteAllText($defaultPath, '{"agent": {', $script:Utf8NoBom) }
+                elseif ($mode -eq "array-root-default") { [IO.File]::WriteAllText($defaultPath, '[{"agent":{}}]', $script:Utf8NoBom) }
+                else { [IO.File]::WriteAllBytes($defaultPath, [byte[]](0x7B,0x22,0x61,0x67,0x65,0x6E,0x74,0x22,0x3A,0x22,0xFF,0xFE,0x22,0x7D)) }
+                $badPath = $defaultPath
+            } else {
+                New-QaConfigInstall -Dir $target -Version "v9.0.0" -DefaultConfigJson $oldValid -LocalConfigJson $localValid
+                if ($mode -eq "bad-local-json") { [IO.File]::WriteAllText($localPath, '{"agent":', $script:Utf8NoBom) }
+                else { [IO.File]::WriteAllText($localPath, '["not","an","object"]', $script:Utf8NoBom) }
+                $badPath = $localPath
+            }
+            $badHash = (Get-FileHash -LiteralPath $badPath -Algorithm SHA256).Hash
+            $r = Invoke-QaChild (Get-QaLocalInstallPath $srv) $target
+            Assert-Equal $r.ExitCode 0 "invalid config case $mode does not fail installation"
+            Assert-Equal (Get-FileHash -LiteralPath $badPath -Algorithm SHA256).Hash $badHash "invalid config remains byte-identical ($mode)"
+            $goodPath = if ($badIsDefault) { $localPath } else { $defaultPath }
+            $goodCfg = Read-QaConfig $goodPath
+            Assert-True (Test-QaHasProperty $goodCfg.agent "vision_models") "other valid config still supplemented ($mode)"
+            Assert-True (Test-QaHasProperty $goodCfg.computer_use "enabled") "other valid file gains new section ($mode)"
+            if ($badIsDefault) { Assert-Equal $goodCfg.agent.image_input $true "existing local true preserved while default invalid ($mode)" }
+            Assert-NotMatch $r.Output 'qa-fake-local-secret-cfg08' "invalid-config warning does not leak local fake key ($mode)"
+            Assert-Equal (@(Get-ChildItem -LiteralPath (Join-Path $target "config") -Force | Where-Object { $_.Name -like "*.clfmigrate-*" }).Count) 0 "invalid config leaves no migration temp ($mode)"
+        }
+    } finally { Stop-QaServer $srv }
+}})
+
+[void]$script:Tests.Add(@{ Id = "CFG-09"; Run = {
+    $templateJson = '{"agent":{"image_input":false,"vision_models":["deepseek-flash"],"image_history_rounds":3},"computer_use":{"enabled":false}}'
+    $oldDefault = '{"agent":{"security_mode":"manual"},"keep":"default-readonly"}'
+    $oldLocal = '{"agent":{"image_input":true},"keep":"local-writable"}'
+    $zip = New-QaZip -Path (Join-Path $script:CurrentCase "valid.zip") -Version "v9.9.9" -ConfigJson $templateJson
+    $routes = @{}
+    $routes["/gitee/raw/VERSION"] = @{ status = 200; body = "v9.9.9`n" }
+    $routes["/gitee/releases/download/v9.9.9/CLFCode-v9.9.9-win64.zip"] = @{ status = 200; file = $zip }
+    $srv = Start-QaServer $routes
+    $readonlyPath = $null
+    try {
+        $target = Join-Path $script:CurrentCase "target"
+        New-QaConfigInstall -Dir $target -Version "v9.0.0" -DefaultConfigJson $oldDefault -LocalConfigJson $oldLocal
+        $defaultPath = Join-Path $target "config\agent_settings.json"
+        $localPath = Join-Path $target "config\agent_settings.local.json"
+        $readonlyPath = $defaultPath
+        [IO.File]::SetAttributes($defaultPath, [IO.FileAttributes]::ReadOnly)
+        $beforeHash = (Get-FileHash -LiteralPath $defaultPath -Algorithm SHA256).Hash
+        $r = Invoke-QaChild (Get-QaLocalInstallPath $srv) $target
+        Assert-Equal $r.ExitCode 0 "migration write failure remains nonfatal to installation"
+        Assert-Equal ((Get-Content -LiteralPath (Join-Path $target "VERSION") -Raw).Trim()) "v9.9.9" "new version installed despite readonly old config"
+        Assert-True (Test-Path -LiteralPath (Join-Path $target "uninstall.ps1")) "post-install steps still complete after migration warning"
+        Assert-Equal (Get-FileHash -LiteralPath $defaultPath -Algorithm SHA256).Hash $beforeHash "failed migration leaves readonly file byte-identical"
+        $localCfg = Read-QaConfig $localPath
+        Assert-True (Test-QaHasProperty $localCfg.agent "vision_models") "other writable config still supplemented independently"
+        Assert-True (Test-QaHasProperty $localCfg.computer_use "enabled") "other config gains missing section despite sibling failure"
+        Assert-Equal $localCfg.agent.image_input $true "other config existing true kept"
+        Assert-Match $r.Output 'agent_settings\.json' "output identifies default config warning"
+        Assert-Equal (@(Get-ChildItem -LiteralPath (Join-Path $target "config") -Force | Where-Object { $_.Name -like "*.clfmigrate-*" }).Count) 0 "failed replace leaves no temp migration file"
+    } finally {
+        if ($readonlyPath) { $candidate = Join-Path $readonlyPath ""; if (Test-Path -LiteralPath $readonlyPath) { try { [IO.File]::SetAttributes($readonlyPath, [IO.FileAttributes]::Normal) } catch {} } }
+        Stop-QaServer $srv
+    }
+}})
+
+[void]$script:Tests.Add(@{ Id = "CFG-10"; Run = {
+    $newText = [IO.File]::ReadAllText((Join-Path $script:RepoRoot "config\agent_settings.json"), $script:Utf8Strict)
+    $oldObj = ConvertFrom-QaJsonText $newText
+    foreach ($field in @("image_input", "vision_models", "image_history_rounds")) { [void]$oldObj.agent.PSObject.Properties.Remove($field) }
+    [void]$oldObj.PSObject.Properties.Remove("computer_use")
+    $oldObj.connection.api_key = "qa-fake-default-key-cfg10"
+    $oldText = $oldObj | ConvertTo-Json -Depth 100
+    $localText = '{"connection":{"api_key":"qa-fake-local-secret-cfg10"},"agent":{"security_mode":"manual"},"mine":{"keep":true}}'
+    $zip = New-QaZip -Path (Join-Path $script:CurrentCase "valid.zip") -Version "v9.9.9" -ConfigJson $newText
+    $routes = @{}
+    $routes["/gitee/raw/install.ps1"] = @{ status = 200; body = (Get-QaServedInstallTemplate) }
+    $routes["/gitee/raw/VERSION"] = @{ status = 200; body = "v9.9.9`n" }
+    $routes["/gitee/releases/download/v9.9.9/CLFCode-v9.9.9-win64.zip"] = @{ status = 200; file = $zip }
+    $srv = Start-QaServer $routes
+    try {
+        $target = Join-Path $script:CurrentCase "target"
+        New-QaConfigInstall -Dir $target -Version "v0.10.1" -DefaultConfigJson $oldText -LocalConfigJson $localText
+        $r = Invoke-QaChild (Get-QaLocalUpgradePath $srv) $target
+        Assert-Equal $r.ExitCode 0 "upgrade wrapper invokes installer migration successfully"
+        $defaultCfg = Read-QaConfig (Join-Path $target "config\agent_settings.json")
+        $localCfg = Read-QaConfig (Join-Path $target "config\agent_settings.local.json")
+        Assert-Equal $defaultCfg.agent.vision_models[0] "deepseek-flash" "default supplemented through upgrade wrapper"
+        Assert-Equal $defaultCfg.computer_use.enabled $false "default CUA disabled default added through wrapper"
+        Assert-Equal $defaultCfg.connection.api_key "qa-fake-default-key-cfg10" "default existing fake key preserved through wrapper"
+        Assert-Equal $localCfg.agent.security_mode "manual" "local existing custom value preserved through wrapper"
+        Assert-Equal $localCfg.connection.api_key "qa-fake-local-secret-cfg10" "local existing fake key preserved through wrapper"
+        Assert-Equal $localCfg.agent.image_input $false "local missing image_input filled through wrapper"
+        Assert-Equal $localCfg.mine.keep $true "local custom field preserved through wrapper"
+        Assert-Equal ([IO.File]::ReadAllText((Join-Path $target "doc\contextHistory\session.sentinel"))) "preserve-history-v0.10.1" "existing history sentinel preserved alongside migration"
+        Assert-NotMatch $r.Output 'qa-fake-default-key-cfg10|qa-fake-local-secret-cfg10' "wrapper+installer output does not leak keys"
+        $readme = [IO.File]::ReadAllText((Join-Path $script:RepoRoot "README.md"), [Text.Encoding]::UTF8)
+        Assert-Match $readme 'agent_settings\.local\.json' "README documents which config files are supplemented"
+        Assert-Match $readme 'image_history_rounds|computer_use' "README explains missing newly added template fields are filled"
+    } finally { Stop-QaServer $srv }
 }})
 
 # === TEST RUNNER ===
