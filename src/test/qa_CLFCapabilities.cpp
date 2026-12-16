@@ -242,6 +242,59 @@ const boost::ut::suite<"CLFCapabilities"> tests = [] {
         expect(hasAddC);
     };
 
+    "S5b 行切分根因回归：末尾换行终止上一行，不造幽灵空行（新建2行文件 +2 非+3）"_test = [] {
+        CLF::CLFCapabilities::CLFFileServiceImpl svc;
+        auto diffOf = [&](const std::string& oldText, const std::string& newText) {
+            DiffCollector col;
+            CLFFileCallbacks cb{};
+            cb.onDiffLine = onDiffLine;
+            cb.onStats = onStats;
+            expect(svc.computeDiff(oldText.c_str(), newText.c_str(), 5, &col, &cb));
+            return col;
+        };
+        // 真实冒烟复现：空文件→"alpha\nbeta\n"（两行）应为 +2，而不是把尾换行算第3个空行。
+        DiffCollector two = diffOf("", "alpha\nbeta\n");
+        expect(two.stats.added == 2);
+        expect(two.stats.removed == 0);
+        expect(two.stats.hunks == 1);
+        std::vector<std::string> added;
+        for (const auto& l : two.lines) if (l.op == CLF::CLFTools::CLFDiffOp::Add) added.push_back(l.text);
+        expect(added.size() == 2_ul);
+        expect(added.size() == 2_ul && added[0] == std::string("alpha") && added[1] == std::string("beta"));
+
+        // 删除文件反向：同样只有两行被移除。
+        DiffCollector removed = diffOf("alpha\nbeta\n", "");
+        expect(removed.stats.removed == 2);
+        expect(removed.stats.added == 0);
+
+        // 只有换行符的文件是“一行空行”，不是两行。
+        DiffCollector justNewline = diffOf("", "\n");
+        expect(justNewline.stats.added == 1);
+        expect(justNewline.stats.removed == 0);
+        bool oneEmptyAdd = justNewline.lines.size() == 1_ul
+            && justNewline.lines[0].op == CLF::CLFTools::CLFDiffOp::Add
+            && justNewline.lines[0].text.empty();
+        expect(oneEmptyAdd);
+        DiffCollector justNewlineRemoved = diffOf("\n", "");
+        expect(justNewlineRemoved.stats.removed == 1 && justNewlineRemoved.stats.added == 0);
+
+        // 文件中间的空行仍是真实行：a / 空行 / b = 3 行。
+        DiffCollector middleBlank = diffOf("", "a\n\nb\n");
+        expect(middleBlank.stats.added == 3);
+        added.clear();
+        for (const auto& l : middleBlank.lines) if (l.op == CLF::CLFTools::CLFDiffOp::Add) added.push_back(l.text);
+        expect(added.size() == 3_ul);
+        expect(added.size() == 3_ul && added[0] == std::string("a") && added[1].empty() && added[2] == std::string("b"));
+        DiffCollector trailingBlank = diffOf("", "a\n\n");
+        expect(trailingBlank.stats.added == 2);   // a + 一个空行；尾换行不再多造一个
+
+        // 无尾换行仍是2行；只补尾换行不新增行（0/0），内容行数不变。
+        expect(diffOf("", "a\nb").stats.added == 2);
+        DiffCollector onlyEolAdded = diffOf("a\nb", "a\nb\n");
+        expect(onlyEolAdded.stats.added == 0 && onlyEolAdded.stats.removed == 0 && onlyEolAdded.lines.empty());
+        expect(diffOf("", "").lines.empty());
+    };
+
     "S6 computeDiff 超限截断：truncated + 原因"_test = [] {
         CLF::CLFCapabilities::CLFFileServiceImpl svc;
         std::string big(600 * 1024, 'x');

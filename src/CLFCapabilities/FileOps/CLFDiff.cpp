@@ -29,6 +29,9 @@ std::string normalizeLineEndings(const std::string& text) {
 
 // ============================================================================
 // 辅助：按行切分（保留行内容，不含换行符）
+// 行终止符属于上一行，不产生额外“幽灵末行”： "a\nb\n" → [a,b]（2行），
+// "\n" → [一个空行]（1行），"" → []（0行），"a\nb" → [a,b]（2行）。
+// 仅当末尾换行后还有非空内容时才追加最后一行；尾换行本身不是新行。
 // ============================================================================
 
 namespace {
@@ -46,8 +49,10 @@ std::vector<std::string> splitLines(const std::string& text) {
             current += ch;
         }
     }
-    // 最后一行（即使没有 \n 结尾）
-    if (!current.empty() || !text.empty() && text.back() == '\n') {
+    // 最后一行：只在实际有未终止内容时追加。末尾 '\n' 已结束上一行，不能再把
+    // 清空后的 current 作为额外空行塞回（旧行为会把 "alpha\nbeta\n" 报成 +3）。
+    // 空文件 → []；单独 "\n" → newline 分支已 push 一个空行；"a\n\n" → [a,空行]。
+    if (!current.empty()) {
         lines.push_back(std::move(current));
     }
     return lines;
