@@ -91,8 +91,10 @@ void CLFSessionWriter::handleEvent(const CLF::CLFTypes::CLFAgentEvent& ev) {
         // S0：无条件清上轮状态（Error/未提交中断后不得污染下一轮）+ 记本轮输入/通知。
         m_toolEvents.clear();
         m_notices.clear();
+        m_jobNotices.clear();
         m_userInput = ev.m_text;
         m_notices = ev.m_notices;
+        m_jobNotices = ev.m_jobNotices;
         break;
 
     case CLFEventType::ToolFinished:
@@ -132,6 +134,7 @@ void CLFSessionWriter::handleEvent(const CLF::CLFTypes::CLFAgentEvent& ev) {
         } else {
             m_userInput.clear();
             m_notices.clear();
+            m_jobNotices.clear();
             m_toolEvents.clear();
         }
         break;
@@ -163,6 +166,15 @@ void CLFSessionWriter::writeTurnLine(const CLF::CLFTypes::CLFAgentEvent& ev,
         n.m_content = notice.m_text;
         n.m_subtype = "subagent-notice";
         n.m_taskId = notice.m_taskId;
+        messages.push_back(std::move(n));
+    }
+    // B 后台任务通知：subagent notices 之后、user 之前
+    for (const auto& jobNotice : m_jobNotices) {
+        CLFMessage n;
+        n.m_role = "user";
+        n.m_content = jobNotice.m_text;
+        n.m_subtype = "background-job-notice";
+        n.m_taskId = jobNotice.m_taskId;
         messages.push_back(std::move(n));
     }
     if (!m_userInput.empty()) {
@@ -218,6 +230,7 @@ void CLFSessionWriter::writeTurnLine(const CLF::CLFTypes::CLFAgentEvent& ev,
     // 回合边界：清本轮状态（下次 TurnStarted 重新累积）
     m_userInput.clear();
     m_notices.clear();
+    m_jobNotices.clear();
     m_toolEvents.clear();
 }
 

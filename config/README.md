@@ -75,6 +75,11 @@ CLFCode 自身的运行行为参数，**不传给 API**。
 | `max_response_delay_sec` | int | `300` | 单次 API 请求最大等待时间（秒）。300 = 5 分钟。超时后返回错误信息 |
 | `command_default_timeout_sec` | int | `120` | execute_command 默认超时（秒）。模型未传 `timeout` 参数时使用；对齐 Claude Code Bash 的 2 分钟默认 |
 | `command_max_timeout_sec` | int | `600` | execute_command 超时上限（秒）。有效超时 = min(模型请求值, 上限)。与 `max_response_delay_sec` 是不同故障域（一个管"跑命令"，一个管"等模型响应"） |
+| `background_command_max_active` | int | `4` | 同时运行的后台 shell 任务上限（clamp 1–16）；超出时 `run_command_background` 拒绝启动。不含前台 `execute_command` |
+| `background_command_auto_wake` | bool | `true` | 后台任务完成/失败后是否默认自动开新回合处理结果；会话内 `/background on|off` 可临时切换，不写回配置 |
+| `background_command_max_runtime_sec` | int | `0` | 后台任务自动超时（秒）。`0` = 不自动超时（仍可 `/background kill`、退出清理）；`1–3600` 超时杀进程树并报失败，不继承前台 `command_*_timeout_sec` |
+| `background_command_max_output_bytes` | int | `262144` | 后台命令每条输出流（stdout/stderr 各一份）保留上限（clamp 4KiB–1MiB）；超限保留头尾、中段标记省略，并置 truncated |
+| `background_command_result_max_chars` | int | `4000` | 后台任务完成通知正文上限（clamp 256–32768）；超出按头 60%+尾 40% 截断（UTF-8 安全）。通知是给模型的系统通知，不是用户输入 |
 | `interaction_language` | string | `zh-CN` | 默认交互语言。用于 system prompt 中的语言指令，指导模型用目标语言回复 |
 | `security_mode` | string | `auto` | 安全模式：`auto`（全放行）/ `analyze`（写/命令阻断）/ `edit`（写/命令确认）/ `manual`（每步确认）。运行时可用 `/mode` 切换 |
 | `image_input` | bool | `false` | 会话图片输入开关的启动默认值：`true` 启动即开启、`false` 需用 `/vision on`；运行时切换只影响当前会话、不写回配置，仍受模型视觉能力限制 |
@@ -150,6 +155,11 @@ CLFCode 自身的运行行为参数，**不传给 API**。
         "max_response_delay_sec": 300,
         "command_default_timeout_sec": 120,
         "command_max_timeout_sec": 600,
+        "background_command_max_active": 4,
+        "background_command_auto_wake": true,
+        "background_command_max_runtime_sec": 0,
+        "background_command_max_output_bytes": 262144,
+        "background_command_result_max_chars": 4000,
         "interaction_language": "zh-CN",
         "security_mode": "auto",
         "image_input": false,

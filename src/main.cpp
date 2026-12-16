@@ -18,6 +18,7 @@
 #endif
 
 #include "CLFCore/CLFAgentLoop.hpp"
+#include "CLFCore/CLFBackgroundShellManager.hpp"
 #include "CLFCore/CLFComputerUseClientBackend.hpp"
 #include "CLFCore/CLFComputerUseManager.hpp"
 #include "CLFCore/CLFArgParser.hpp"
@@ -31,6 +32,7 @@
 #include "CLFTUI/CLFRepl.hpp"
 #include "CLFTUI/CLFTerminal.hpp"
 #include "CLFTools/CLFBuiltinTools.hpp"
+#include "CLFTools/CLFBackgroundShellTool.hpp"
 #include "CLFTools/CLFComputerUseTools.hpp"
 
 namespace {
@@ -164,9 +166,17 @@ int main(int argc, char* argv[]) {
     // C-high：计算机使用默认不装配；配置 enabled=true 仅解锁能力，会话仍需 /computer on。
     // 声明在 agent 之前，保证析构时 Manager 晚于 Agent/REPL 释放。
     std::unique_ptr<CLF::CLFCore::CLFComputerUseManager> cuaManager;
+    std::unique_ptr<CLF::CLFCore::CLFBackgroundShellManager> backgroundShell;
     CLF::CLFCore::CLFAgentLoop agent(config, nullptr, {}, &fileProxy);   // fileService 第 4 参
     CLF::CLFTools::registerBuiltinTools(agent);        // core 内建工具（5 工具 + 2 core）
     CLF::CLFTools::registerPluginTools(agent, pluginManager);   // 插件工具装配
+    if (!nonInteractive) {
+        using CLF::CLFCore::CLFBackgroundShellManager;
+        backgroundShell = std::make_unique<CLFBackgroundShellManager>(
+            CLF::CLFCore::backgroundShellOptionsFromConfig(config));
+        backgroundShell->setSessionFileGetter([&agent] { return agent.getActiveSessionFile(); });
+        CLF::CLFTools::registerBackgroundShellTools(agent, backgroundShell.get());
+    }
     if (config.m_computerUseEnabled) {
         auto backend = std::make_shared<CLF::CLFCore::CLFComputerUseClientBackend>();
         cuaManager = std::make_unique<CLF::CLFCore::CLFComputerUseManager>(std::move(backend));
@@ -222,6 +232,7 @@ int main(int argc, char* argv[]) {
     CLF::CLFCore::CLFSessionManager::migrateLegacyIncomplete(historyDir);
     CLF::CLFCore::CLFSessionManager::cleanupOld(historyDir, 30);
 
-    CLF::CLFTUI::CLFRepl repl(agent, historyDir, &terminal, &pluginManager);   // 2.2c
+    CLF::CLFTUI::CLFRepl repl(agent, historyDir, &terminal, &pluginManager,
+                              backgroundShell.get());
     return repl.run();
 }

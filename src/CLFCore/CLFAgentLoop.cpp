@@ -384,6 +384,7 @@ bool CLFAgentLoop::prepareTurn(const CLFTurnInput& input) {
         ev.m_turnId = m_currentTurnId;
         ev.m_text = userInput;
         ev.m_notices = input.m_notices;   // S0：TurnStarted 与本回合注入通知一致
+        ev.m_jobNotices = input.m_jobNotices;   // B：后台任务通知同源
         m_eventBus->publish(ev);
     }
     // 清空上一轮推理内容——分册 4：事件化（ThinkingCleared 已发，适配器渲染）
@@ -427,6 +428,9 @@ bool CLFAgentLoop::prepareTurn(const CLFTurnInput& input) {
     // 不产生空 user 消息（否则上下文有、文件无）。随后才标记输入已提交。
     for (const auto& notice : input.m_notices) {
         m_context.addMessage("user", notice.m_text, "subagent-notice", notice.m_taskId);
+    }
+    for (const auto& jobNotice : input.m_jobNotices) {
+        m_context.addMessage("user", jobNotice.m_text, "background-job-notice", jobNotice.m_taskId);
     }
     if (!input.m_text.empty()) {
         m_context.addMessage("user", input.m_text);

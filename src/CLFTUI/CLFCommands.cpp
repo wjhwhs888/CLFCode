@@ -5,6 +5,7 @@
 #include "CLFTUI/CLFTerminal.hpp"   // 输入回显视觉锚点（cyan/bold/gray）
 #include "CLFTypes/ICLFOutput.hpp"
 #include "CLFCore/CLFAgentLoop.hpp"
+#include "CLFCore/CLFBackgroundShellManager.hpp"
 #include "CLFCore/CLFComputerUseManager.hpp"
 #include "CLFCore/CLFConfigLoader.hpp"
 #include "CLFCore/CLFLogger.hpp"
@@ -17,6 +18,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -34,9 +36,11 @@ namespace {
 
 bool cmdExit(const std::string&, const std::string&,
              CLFAgentLoop& agent, const std::string&,
-             ICLFOutput* output) {
+             ICLFOutput* output,
+             CLFBackgroundShellManager* backgroundShell = nullptr) {
     // J5: jsonl 时代 /exit 纯退出——无归档、无搬移、不生成摘要
     // （会话文件创建即定名、每轮/todo 变化已即时落盘；摘要改由 /clear 触发）
+    if (backgroundShell) backgroundShell->cancelAllAndJoin("exit");
     agent.setActiveSessionFile("");
     if (output) output->emitContent("● 会话已保存。再见 — CLFCode\n");
     return true;
@@ -44,9 +48,11 @@ bool cmdExit(const std::string&, const std::string&,
 
 bool cmdClear(const std::string&, const std::string&,
               CLFAgentLoop& agent, const std::string&,
-              ICLFOutput* output) {
+              ICLFOutput* output,
+              CLFBackgroundShellManager* backgroundShell = nullptr) {
     // B2：五原语序列收编 core（closeSessionAndReset：摘要关闭 → 清续写态
     // → 清清单 → 清面板 → 清上下文）
+    if (backgroundShell) backgroundShell->cancelAllAndJoin("clear");
     agent.closeSessionAndReset();
     // F18: 新会话语义从干净状态开始
     if (output) output->setStatusKind(ICLFOutput::StatusKind::None);
@@ -346,7 +352,8 @@ bool cmdHistory(const std::string&, const std::string&,
 
 bool cmdResume(const std::string&, const std::string& args,
                CLFAgentLoop& agent, const std::string& historyDir,
-               ICLFOutput* output) {
+               ICLFOutput* output,
+               CLFBackgroundShellManager* backgroundShell = nullptr) {
     // J5: [当前] 标记重定义（§八 补丁 6）——活跃文件路径匹配（不排除，可 resume）
     const std::string activeFile = agent.getActiveSessionFile();
     auto sessions = CLFSessionManager::list(historyDir, 10,
@@ -371,10 +378,12 @@ bool cmdResume(const std::string&, const std::string& args,
             // CLFSessionReplayer 重放 History* 事件 → 适配器渲染折叠块
             // （与正常对话同一渲染路径；core/UI 两套显示逻辑消灭）
             const std::string target = sessions[idx - 1].m_path;
+            if (backgroundShell) backgroundShell->cancelAllAndJoin("resume");
             if (agent.restoreSession(target)) {
                 if (auto* bus = agent.eventBus()) {
                     CLFSessionReplayer::replay(target, bus);
                 }
+                if (backgroundShell) (void)backgroundShell->reconcileSession(target);
                 // F18: 恢复后状态点回到干净状态
                 if (output) output->setStatusKind(ICLFOutput::StatusKind::None);
             } else {
@@ -587,6 +596,65 @@ bool cmdPlugin(const std::string&, const std::string& args,
     return true;
 }
 
+// B 后台 shell 管理命令（/background [list|on|off|kill <id|all>]）
+bool cmdBackground(const std::string&, const std::string& args,
+                   CLFAgentLoop&, const std::string&,
+                   ICLFOutput* output,
+                   CLFBackgroundShellManager* backgroundShell) {
+    auto emit = [output](const std::string& s) {
+        if (output) output->emitContent(s);
+    };
+    if (!backgroundShell) {
+        emit("后台任务管理器未装配（交互模式可用）\n");
+        return true;
+    }
+    std::string s = args;
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.pop_back();
+    if (s.empty() || s == "list") {
+        const auto tasks = backgroundShell->listTasks();
+        if (tasks.empty()) {
+            emit("没有正在运行的后台任务\n");
+            return true;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        for (const auto& t : tasks) {
+            const long long secs = std::chrono::duration_cast<std::chrono::seconds>(
+                now - t.m_startedAt).count();
+            emit("▶ " + t.m_taskId + " · " + t.m_label + " · Running · "
+                 + std::to_string(secs < 0 ? 0 : secs) + "s\n");
+        }
+        return true;
+    }
+    if (s == "on" || s == "off") {
+        const bool on = (s == "on");
+        backgroundShell->setAutoWake(on);
+        emit(std::string("后台任务自动唤醒：") + (on ? "开" : "关") + "\n");
+        return true;
+    }
+    if (s.rfind("kill", 0) == 0 && (s.size() == 4 || s[4] == ' ' || s[4] == '\t')) {
+        std::string target = s.size() > 4 ? s.substr(4) : std::string();
+        const auto first = target.find_first_not_of(" \t");
+        target = (first == std::string::npos) ? "" : target.substr(first);
+        if (target.empty()) {
+            emit("用法：/background kill <id|all>\n");
+            return true;
+        }
+        if (target == "all") {
+            const int n = backgroundShell->cancelAll("kill");
+            emit("已请求取消 " + std::to_string(n) + " 个后台任务（进程树将被终止）\n");
+            return true;
+        }
+        if (backgroundShell->cancel(target, "kill")) {
+            emit("已请求取消 " + target + "（进程树将被终止）\n");
+        } else {
+            emit("无法取消：任务不存在或已结束 " + target + "\n");
+        }
+        return true;
+    }
+    emit("用法：/background [list|on|off|kill <id|all>]\n");
+    return true;
+}
+
 } // anonymous namespace
 
 // ============================================================================
@@ -601,7 +669,12 @@ void registerBuiltinCommands(CLFCommandDispatcher& dispatcher) {
         cmd.m_handler     = std::move(handler);
         dispatcher.registerCommand(std::move(cmd));
     };
-    reg("/exit",    "退出并保存会话",                       cmdExit);
+    reg("/exit",    "退出并保存会话",
+        [&dispatcher](const std::string& c, const std::string& a,
+                      CLFAgentLoop& agent, const std::string& h,
+                      ICLFOutput* output) -> bool {
+            return cmdExit(c, a, agent, h, output, dispatcher.backgroundShellManager());
+        });
     // 唯一维护（2026-09-21）：/help 经 lambda 捕获注册表——与 /plugin 同款
     // 注入模式。命令清单只维护 registerBuiltinCommands 一处。
     reg("/help",    "显示帮助信息",
@@ -610,7 +683,19 @@ void registerBuiltinCommands(CLFCommandDispatcher& dispatcher) {
                       ICLFOutput* output) -> bool {
             return cmdHelp(output, dispatcher.commands());
         });
-    reg("/clear",   "保存会话并开始新对话",                 cmdClear);
+    reg("/clear",   "保存会话并开始新对话",
+        [&dispatcher](const std::string& c, const std::string& a,
+                      CLFAgentLoop& agent, const std::string& h,
+                      ICLFOutput* output) -> bool {
+            return cmdClear(c, a, agent, h, output, dispatcher.backgroundShellManager());
+        });
+    reg("/background", "后台 shell 任务 /background [list|on|off|kill <id|all>]",
+        [&dispatcher](const std::string& c, const std::string& a,
+                      CLFAgentLoop& agent, const std::string& h,
+                      ICLFOutput* output) -> bool {
+            return cmdBackground(c, a, agent, h, output,
+                                 dispatcher.backgroundShellManager());
+        });
     // 2.2c：/plugin——handler 经 lambda 拿 dispatcher 注入的 manager/busy
     // （命令签名固定 5 参，注入通道见 CLFCommandDispatcher 构造）
     reg("/plugin",  "插件管理 /plugin [list|load|unload|reload <名>]",
@@ -631,7 +716,12 @@ void registerBuiltinCommands(CLFCommandDispatcher& dispatcher) {
     reg("/context", "显示上下文用量",                       cmdContext);
     reg("/skill",   "知识库管理 /skill [list|<name>]",     cmdSkill);
     reg("/history", "显示最近保存的会话",                   cmdHistory);
-    reg("/resume",  "恢复指定会话 /resume <n>",             cmdResume);
+    reg("/resume",  "恢复指定会话 /resume <n>",
+        [&dispatcher](const std::string& c, const std::string& a,
+                      CLFAgentLoop& agent, const std::string& h,
+                      ICLFOutput* output) -> bool {
+            return cmdResume(c, a, agent, h, output, dispatcher.backgroundShellManager());
+        });
     reg("/init",    "初始化项目规则 PROJECTRULES.md",        cmdInit);
     reg("/version", "显示 CLFCode 版本号",                  cmdVersion);
 }

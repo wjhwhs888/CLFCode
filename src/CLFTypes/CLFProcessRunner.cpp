@@ -349,7 +349,7 @@ CLFExecResult CLFProcessRunner::run(const CLFExecSpec& spec,
 
         if (waitResult == WAIT_OBJECT_0) break;  // 进程正常退出
 
-        if (std::chrono::steady_clock::now() >= deadline) {
+        if (!spec.m_noTimeout && std::chrono::steady_clock::now() >= deadline) {
             terminateTree();  // 超时路径同改：原只杀父（W-2 缺陷）
             result.m_timedOut = true;
             result.m_exitCode = -1;
@@ -454,7 +454,8 @@ CLFExecResult CLFProcessRunner::run(const CLFExecSpec& spec,
             if (waited == child) break;  // 子进程已退出
 
             const auto elapsed = std::chrono::steady_clock::now() - startTime;
-            if (std::chrono::duration_cast<std::chrono::seconds>(elapsed).count()
+            if (!spec.m_noTimeout
+                && std::chrono::duration_cast<std::chrono::seconds>(elapsed).count()
                 >= timeoutSeconds) {
                 kill(-child, SIGKILL);  // [未验证] 整组（W-2 缺陷同修）
                 waitpid(child, &status, 0);

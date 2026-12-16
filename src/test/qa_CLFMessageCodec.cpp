@@ -210,6 +210,42 @@ const boost::ut::suite<"CLFMessageCodec"> tests = [] {
         expect(oldMsgs[0].m_taskId.empty());
     };
 
+    "BN-04 background-job-notice subtype/taskId 往返；不写普通消息空字段"_test = [] {
+        CLFMessage notice;
+        notice.m_role = "user";
+        notice.m_content = "后台任务通知正文";
+        notice.m_subtype = "background-job-notice";
+        notice.m_taskId = "job-1a2b3c4d";
+        CLFMessage normal;
+        normal.m_role = "user";
+        normal.m_content = "普通输入";
+        const auto line = CLFMessageCodec::serializeTurnLine(
+            {notice, normal}, "2026-12-16_11-00-00", nullptr, "turn-bg");
+        const auto obj = nlohmann::json::parse(line);
+        expect(obj["messages"][0]["subtype"] == "background-job-notice");
+        expect(obj["messages"][0]["taskId"] == "job-1a2b3c4d");
+        expect(!obj["messages"][1].contains("subtype"));
+        expect(!obj["messages"][1].contains("taskId"));
+        std::vector<CLFMessage> out;
+        expect(CLFMessageCodec::parseTurnLine(obj, out, nullptr, nullptr));
+        expect(out.size() == 2_ul);
+        if (out.size() == 2_ul) {
+            expect(out[0].m_subtype == std::string("background-job-notice"));
+            expect(out[0].m_taskId == std::string("job-1a2b3c4d"));
+            expect(out[1].m_subtype.empty());
+            expect(out[1].m_taskId.empty());
+        }
+        const nlohmann::json old = nlohmann::json::parse(
+            R"({"type":"turn","messages":[{"role":"user","content":"老消息"}]})");
+        std::vector<CLFMessage> oldOut;
+        expect(CLFMessageCodec::parseTurnLine(old, oldOut, nullptr, nullptr));
+        expect(oldOut.size() == 1_ul);
+        if (oldOut.size() == 1_ul) {
+            expect(oldOut[0].m_subtype.empty());
+            expect(oldOut[0].m_taskId.empty());
+        }
+    };
+
     "L3 turn 行带 todos 快照往返"_test = [] {
         const auto todos = sampleTodos();
         const auto line = CLFMessageCodec::serializeTurnLine(

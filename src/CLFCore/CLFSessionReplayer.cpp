@@ -141,6 +141,7 @@ size_t CLFSessionReplayer::replay(const std::string& jsonlPath,
                 if (m.m_role == "user") {
                     ev.m_type = CLFEventType::HistoryUser;
                     ev.m_text = m.m_content;
+                    ev.m_origin = m.m_subtype;   // B：background-job-notice / 通用 subtype
                     publish(std::move(ev));
                 } else if (m.m_role == "assistant") {
                     ev.m_type = CLFEventType::HistoryAssistant;

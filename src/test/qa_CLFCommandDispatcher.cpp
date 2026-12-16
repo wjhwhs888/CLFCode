@@ -3,16 +3,27 @@
 // 设计文档：设计-命令候选面板与唯一维护.md §五
 
 #include <boost/ut.hpp>
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "CLFTestTempDir.hpp"
 #include "CLFCore/CLFAgentLoop.hpp"
+#include "CLFCore/CLFBackgroundShellManager.hpp"
 #include "CLFCore/CLFComputerUseManager.hpp"
+#include "CLFCore/CLFMessageCodec.hpp"
+#include "CLFCore/CLFSessionFileCtx.hpp"
+#include "CLFCore/CLFSessionManager.hpp"
 #include "CLFNetwork/CLFHttpClient.hpp"
 #include "CLFTypes/ICLFOutput.hpp"
 #include "CLFTUI/CLFCommandDispatcher.hpp"
+#include "CLFTUI/CLFAsyncSubmit.hpp"
 
 using namespace boost::ut;
 using CLF::CLFCore::CLFAgentLoop;
@@ -92,7 +103,7 @@ struct CmdSetup {
 // 注册序全集（registerBuiltinCommands 顺序钉——防误删命令，
 // qa_CLFConfigLoader 26 字段先例）
 const std::vector<std::string> kAllCommands = {
-    "/exit", "/help", "/clear", "/plugin", "/model", "/vision", "/computer", "/mode",
+    "/exit", "/help", "/clear", "/background", "/plugin", "/model", "/vision", "/computer", "/mode",
     "/config", "/context", "/skill", "/history", "/resume", "/init", "/version",
 };
 
@@ -259,6 +270,205 @@ suite<"CLFCommandDispatcher"> cmdSuite = [] {
         expect(s.dispatcher->handle("/computer bogus"));
         expect(s.output.joined().find("未知参数") != std::string::npos);
         expect(s.output.joined().find("/computer | /computer on") != std::string::npos);
+    };
+
+    "M12 /background：未装配提示、list 空/活跃、on/off、kill、bogus、/help 注册"_test = [] {
+        CmdSetup s;
+        expect(s.dispatcher->handle("/background list"));
+        expect(s.output.joined().find("未装配") != std::string::npos);
+
+        CLF::CLFCore::CLFBackgroundShellOptions opts;
+        opts.m_maxActive = 4;
+        std::atomic<bool> started{false};
+        CLF::CLFCore::CLFBackgroundShellManager mgr(
+            opts, [&](const CLF::CLFCore::CLFExecSpec&, const std::function<bool()>& cancel) {
+                started = true;
+                while (!cancel()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                CLF::CLFCore::CLFExecResult r;
+                r.m_interrupted = true;
+                r.m_errorKind = "interrupted";
+                return r;
+            });
+        s.dispatcher->setBackgroundShellManager(&mgr);
+        expect(s.dispatcher->backgroundShellManager() == &mgr);
+        s.output.contents.clear();
+        expect(s.dispatcher->handle("/background"));
+        expect(s.output.joined().find("没有正在运行的后台任务") != std::string::npos);
+
+        std::string id, err;
+        expect(mgr.launch("echo bg-label", "", id, err));
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!started.load() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        expect(started.load());
+        s.output.contents.clear();
+        expect(s.dispatcher->handle("/background list"));
+        std::string text = s.output.joined();
+        expect(text.find(id) != std::string::npos);
+        expect(text.find("echo bg-label") != std::string::npos);
+        expect(text.find("Running") != std::string::npos);
+
+        s.output.contents.clear();
+        expect(s.dispatcher->handle("/background off"));
+        expect(!mgr.autoWake());
+        expect(s.output.joined().find("关") != std::string::npos);
+        s.output.contents.clear();
+        expect(s.dispatcher->handle("/background on"));
+        expect(mgr.autoWake());
+        expect(s.output.joined().find("开") != std::string::npos);
+
+        s.output.contents.clear();
+        expect(s.dispatcher->handle("/background kill job-doesnotexist"));
+        expect(s.output.joined().find("无法取消") != std::string::npos);
+        s.output.contents.clear();
+        expect(s.dispatcher->handle("/background bogus"));
+        expect(s.output.joined().find("用法") != std::string::npos);
+        expect(mgr.autoWake());   // bogus 不改状态
+
+        s.output.contents.clear();
+        expect(s.dispatcher->handle("/background kill " + id));
+        expect(s.output.joined().find("已请求取消") != std::string::npos);
+        mgr.waitForIdle();
+        expect(mgr.activeCount() == 0);
+        s.output.contents.clear();
+        expect(s.dispatcher->handle("/background list"));
+        expect(s.output.joined().find("没有正在运行的后台任务") != std::string::npos);
+
+        s.output.contents.clear();
+        expect(s.dispatcher->handle("/help"));
+        expect(s.output.joined().find("/background") != std::string::npos);
+        expect(s.output.joined().find("kill <id|all>") != std::string::npos);
+    };
+
+    "M13 BC-07 /clear /exit 取消并等待后台任务；/resume 无参数列表不取消"_test = [] {
+        auto makeRunner = [](std::atomic<bool>& started) {
+            return [&started](const CLF::CLFCore::CLFExecSpec&, const std::function<bool()>& cancel) {
+                started = true;
+                while (!cancel()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                CLF::CLFCore::CLFExecResult r;
+                r.m_interrupted = true;
+                r.m_errorKind = "interrupted";
+                return r;
+            };
+        };
+        {
+            CmdSetup s;
+            CLF::CLFCore::CLFBackgroundShellOptions o;
+            std::atomic<bool> started{false};
+            CLF::CLFCore::CLFBackgroundShellManager mgr(o, makeRunner(started));
+            s.dispatcher->setBackgroundShellManager(&mgr);
+            std::string id, err;
+            expect(mgr.launch("echo clear-bg", "", id, err));
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (!started.load() && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            expect(started.load());
+            expect(s.dispatcher->handle("/clear"));
+            expect(mgr.activeCount() == 0);
+            expect(s.output.joined().find("新会话开始") != std::string::npos);
+        }
+        {
+            CmdSetup s;
+            CLF::CLFCore::CLFBackgroundShellOptions o;
+            std::atomic<bool> started{false};
+            CLF::CLFCore::CLFBackgroundShellManager mgr(o, makeRunner(started));
+            s.dispatcher->setBackgroundShellManager(&mgr);
+            std::string id, err;
+            expect(mgr.launch("echo exit-bg", "", id, err));
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (!started.load() && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            expect(started.load());
+            expect(s.dispatcher->handle("/exit"));
+            expect(mgr.activeCount() == 0);
+            expect(s.agent->getActiveSessionFile().empty());
+        }
+        {
+            CmdSetup s;
+            CLF::CLFCore::CLFBackgroundShellOptions o;
+            std::atomic<bool> started{false};
+            CLF::CLFCore::CLFBackgroundShellManager mgr(o, makeRunner(started));
+            s.dispatcher->setBackgroundShellManager(&mgr);
+            std::string id, err;
+            expect(mgr.launch("echo resume-list-bg", "", id, err));
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (!started.load() && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            expect(started.load());
+            expect(s.dispatcher->handle("/resume"));
+            expect(mgr.activeCount() == 1);   // 无参数列表不取消
+            mgr.cancelAllAndJoin("test");
+            expect(mgr.activeCount() == 0);
+        }
+    };
+
+    "M14 BC-07 /resume <n> 成功：先 cancelAllAndJoin；reconcile 的 deferred notices 可由 manager 取走"_test = [] {
+        CLFTest::CLFTestTempDir dir{"clf_cmd_bg_resume_"};
+        std::string sessionPath;
+        {
+            CLF::CLFCore::CLFSessionFileCtx ctx;
+            ctx.setHistoryDir(dir.string());
+            sessionPath = ctx.beginSessionFile("恢复测试", "test-model", {});
+            expect(!sessionPath.empty());
+            expect(CLF::CLFCore::CLFSessionManager::appendBackgroundJobLaunch(
+                sessionPath,
+                CLF::CLFCore::CLFMessageCodec::serializeBackgroundJobLaunchLine(
+                    "job-abcdef12", "orphan-bg", "ping", "", "2026-12-16 10:00:00")));
+        }
+        CmdSetup s;
+        s.dispatcher = std::make_unique<CLFCommandDispatcher>(
+            *s.agent, dir.string(), &s.output, [] {});
+        CLF::CLFCore::CLFBackgroundShellOptions o;
+        std::atomic<bool> started{false};
+        CLF::CLFCore::CLFBackgroundShellManager mgr(
+            o, [&started](const CLF::CLFCore::CLFExecSpec&, const std::function<bool()>& cancel) {
+                started = true;
+                while (!cancel()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                CLF::CLFCore::CLFExecResult r;
+                r.m_interrupted = true;
+                r.m_errorKind = "interrupted";
+                return r;
+            });
+        s.dispatcher->setBackgroundShellManager(&mgr);
+        std::string id, err;
+        expect(mgr.launch("echo resume-bg", "", id, err));
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!started.load() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        expect(started.load());
+        expect(s.dispatcher->handle("/resume 1"));
+        expect(mgr.activeCount() == 0);
+        const auto rec = mgr.takeRecoveredNotices();
+        expect(rec.size() == 1_ul);
+        if (rec.size() == 1_ul) {
+            expect(rec[0].m_taskId == std::string("job-abcdef12"));
+            expect(rec[0].m_text.find("运行期中断") != std::string::npos);
+        }
+    };
+
+    "M15 BR-08 CLFAsyncSubmit::setOnIdle 在 m_submitting=false 之后调用、异常隔离、空安全"_test = [] {
+        CLF::CLFTUI::CLFAsyncSubmit submit;
+        std::promise<void> called;
+        auto fut = called.get_future();
+        std::atomic<bool> sawIdle{false};
+        submit.setOnIdle([&] {
+            sawIdle = !submit.busy();
+            called.set_value();
+        });
+        submit.launch([] { std::this_thread::sleep_for(std::chrono::milliseconds(20)); });
+        expect(fut.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+        expect(sawIdle.load());
+        submit.join();
+        expect(!submit.busy());
+
+        submit.setOnIdle([] { throw std::runtime_error("onidle-throw"); });
+        submit.launch([] {});
+        submit.join();   // 回调异常不得逸出/杀线程
+        expect(!submit.busy());
+        submit.setOnIdle(nullptr);
+        submit.launch([] {});
+        submit.join();
+        expect(!submit.busy());
     };
 };
 

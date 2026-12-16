@@ -39,6 +39,9 @@ struct CLFExecSpec {
     // G2（2026-09-23）：执行器层输出限额（stdout/stderr 各一份预算）——
     // 读取阶段头+尾各半保留、中段丢弃（防内存膨胀 + 保尾部结论）
     size_t      m_maxOutputBytes = 256 * 1024;
+    // B 后台 shell（末尾追加）：true = 不设 deadline（仍轮询取消/进程退出）；
+    // 旧调用默认 false，超时语义逐字不变。
+    bool        m_noTimeout = false;
 };
 
 // 执行结果

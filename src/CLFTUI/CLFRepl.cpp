@@ -22,6 +22,7 @@
 #include "CLFTUI/CLFScrollView.hpp"
 #include "CLFTUI/CLFTerminal.hpp"
 #include "CLFCore/CLFAgentLoop.hpp"
+#include "CLFCore/CLFBackgroundShellManager.hpp"
 #include "CLFCore/CLFComputerUsePrompt.hpp"
 #include "CLFCore/CLFConfigLoader.hpp"
 #include "CLFCore/CLFLogger.hpp"
@@ -108,15 +109,18 @@ std::vector<CLFTodoPanelLine> buildTodoPanelLines(
 
 CLFRepl::CLFRepl(CLF::CLFCore::CLFAgentLoop& agent, const std::string& historyDir,
                  CLF::CLFTypes::ICLFOutput* output,
-                 CLF::CLFCore::CLFPluginManager* pluginManager)
+                 CLF::CLFCore::CLFPluginManager* pluginManager,
+                 CLF::CLFCore::CLFBackgroundShellManager* backgroundShell)
     : m_agent(agent)
     , m_output(output)
     , m_historyDir(historyDir)
     , m_dispatcher(std::make_unique<CLFCommandDispatcher>(
           agent, historyDir, output, nullptr, pluginManager))
-    , m_passerby(m_output) {
+    , m_passerby(m_output)
+    , m_backgroundShell(backgroundShell) {
     // J3: jsonl 会话文件目录注入（beginSessionFile 建文件用，设计 §3.9）
     m_agent.setHistoryDir(historyDir);
+    if (m_dispatcher) m_dispatcher->setBackgroundShellManager(backgroundShell);
     // 事件化重构装配（分册 1 §3.4 + 分册 2 §2.3）：
     // bus 创建 → adapter 订阅 → writer 落库订阅（产生就存盘）→ agent 注入
     // （双轨发射）。writer 经门面 lambda 查询活动文件——不暴露内部
@@ -215,7 +219,19 @@ int CLFRepl::run() {
         CLFAsyncSubmit  asyncSubmit;
         // 2.2c：busy 判定注入（/plugin unload/reload 的 quiesce 依据——
         // asyncSubmit 是 run() 局部对象，经 setter 延迟绑定，同 onExit 模式）
-        m_dispatcher->setBusyChecker([&asyncSubmit] { return asyncSubmit.busy(); });
+        m_dispatcher->setBusyChecker([this, &asyncSubmit] {
+            return asyncSubmit.busy()
+                || (m_backgroundShell && m_backgroundShell->activeCount() > 0);
+        });
+        if (m_backgroundShell) {
+            m_backgroundShell->setWakeCallback([this, &screen] {
+                m_bgWakePending.store(true);
+                screen.PostEvent(ftxui::Event::Custom);
+            });
+        }
+        asyncSubmit.setOnIdle([this, &screen] {
+            if (hasBackgroundWakeWork()) screen.PostEvent(ftxui::Event::Custom);
+        });
         // 粘贴合并器：窗满定时线程经 PostEvent(Custom) 唤醒主循环消费
         CLFPasteCoalescer pasteCoalescer(
             [&] { screen.PostEvent(ftxui::Event::Custom); });
@@ -227,6 +243,8 @@ int CLFRepl::run() {
             std::chrono::milliseconds(50), [&] {
                 if (m_dragAutoScroll.load(std::memory_order_relaxed))
                     screen.PostEvent(dragTickEvent());
+                if (hasBackgroundWakeWork())
+                    screen.PostEvent(ftxui::Event::Custom);
             });
 
         ftxui::InputOption inputOpt;
@@ -301,7 +319,11 @@ int CLFRepl::run() {
         // 应用直接退出）。清除后 Ctrl+C 以 0x03 字符事件到达 CatchEvent
         CLF::CLFCore::CLFPlatform::setRawInputMode();
         screen.Loop(handler);
+        if (m_backgroundShell) m_backgroundShell->setWakeCallback(nullptr);
+        asyncSubmit.setOnIdle(nullptr);
         asyncSubmit.join();
+        if (m_backgroundShell) m_backgroundShell->cancelAllAndJoin("exit");
+        clearBackgroundQueues();
         if (terminal) terminal->setScreen(nullptr);
 
     } catch (const std::exception& e) {
@@ -382,6 +404,90 @@ std::string replTurnOutputText(const CLFCore::CLFTurnOutcome& outcome, bool stre
     return std::string();
 }
 
+bool CLFRepl::hasBackgroundWakeWork() const {
+    if (!m_backgroundShell) return false;
+    if (m_bgWakePending.load()) return true;
+    if (m_backgroundShell->hasCompletions()) return true;
+    return m_backgroundShell->autoWake() && m_bgNotices.hasPending();
+}
+
+void CLFRepl::clearBackgroundQueues() {
+    m_bgWakePending.store(false);
+    m_bgNotices.clear();
+}
+
+bool CLFRepl::pollBackgroundWake(CLFAsyncSubmit& asyncSubmit) {
+    if (!m_backgroundShell) return false;
+    if (asyncSubmit.busy()) return false;   // 防御：调用方应只在 idle 调用
+    auto batch = m_backgroundShell->takeCompletions();
+    std::vector<CLFBackgroundJobNotice> converted;
+    const bool autoWakeOn = m_backgroundShell->autoWake();
+    for (auto& c : batch) {
+        const std::string text =
+            formatBackgroundJobNotice(c, m_backgroundShell->options().m_noticeMaxChars);
+        if (text.empty()) continue;   // Cancelled 等不通知
+        converted.push_back(CLFBackgroundJobNotice{c.m_info.m_taskId, text});
+        if (!autoWakeOn) {
+            if (m_output) {
+                const std::string label = c.m_info.m_label.empty() ? c.m_info.m_taskId
+                                                                   : c.m_info.m_label;
+                const char* statusText =
+                    c.m_info.m_status == CLFAsyncTaskStatus::Completed ? "已完成" : "失败";
+                try {
+                    m_output->emitContent("⤷ 后台任务 " + c.m_info.m_taskId + " " + label + " "
+                                          + statusText + "（结果将在下次输入时提供）\n");
+                } catch (...) {}
+            }
+        }
+    }
+    if (!converted.empty()) m_bgNotices.addPending(std::move(converted));
+    m_bgWakePending.store(false);
+    if (!autoWakeOn) return false;
+    if (!m_bgNotices.hasPending()) return false;
+    CLFCore::CLFTurnInput input;
+    input.m_text.clear();
+    input.m_jobNotices = m_bgNotices.beginTurn();
+    if (input.m_jobNotices.empty()) return false;
+    asyncSubmit.launch([this, input = std::move(input)]() mutable {
+        submitBackgroundTurn(input);
+    });
+    return true;
+}
+
+void CLFRepl::submitBackgroundTurn(const CLFCore::CLFTurnInput& input) {
+    try {
+        if (m_agent.getActiveSessionFile().empty()) {
+            m_agent.beginTurnSession("后台任务");
+        }
+        const CLFCore::CLFTurnOutcome outcome = m_agent.runTurnEx(input);
+        const std::string response =
+            replTurnOutputText(outcome, m_agent.getConfig().m_stream);
+        if (!response.empty()) {
+            try {
+                if (m_output) m_output->emitContent(response + "\n");
+            } catch (...) {}
+        }
+        const auto end = m_bgNotices.completeTurn(outcome.m_inputCommitted);
+        if (end == CLFCore::CLFBackgroundNoticeQueue::TurnEnd::Dropped) {
+            CLFLogger::instance().warn(
+                "[BackgroundShell] notice dropped after 2 uncommitted retries");
+        }
+    } catch (const std::exception& e) {
+        CLFLogger::instance().error(
+            std::string("[BackgroundShell] synthetic turn exception: ") + e.what());
+        const auto end = m_bgNotices.completeTurn(false);
+        if (end == CLFCore::CLFBackgroundNoticeQueue::TurnEnd::Dropped) {
+            CLFLogger::instance().warn(
+                "[BackgroundShell] notice dropped after 2 uncommitted retries");
+        }
+    }
+    m_passerby.onTurnFinished();
+    try {
+        if (m_output) m_output->setStatus("");
+        if (m_output) m_output->emitContent("\n");
+    } catch (...) {}
+}
+
 void CLFRepl::submit(const std::string& input) {
     CLFLogger::instance().info("[Submit] entry, input="
         + (input.size() > 60 ? input.substr(0, 60) + "..." : input));
@@ -413,6 +519,7 @@ void CLFRepl::submit(const std::string& input) {
 
     // 命令分发（/exit 须在此处执行 save，不能因渲染异常而跳过）
     bool handled = false;
+    const std::string activeBeforeCommand = m_agent.getActiveSessionFile();
     try {
         handled = m_dispatcher->handle(input);
     } catch (const std::exception& e) {
@@ -420,6 +527,32 @@ void CLFRepl::submit(const std::string& input) {
     }
 
     if (handled) {
+        auto startsWithCommand = [&input](const char* cmd) {
+            const std::string c(cmd);
+            if (input.compare(0, c.size(), c) != 0) return false;
+            return input.size() == c.size() || input[c.size()] == ' '
+                || input[c.size()] == '\t';
+        };
+        if (startsWithCommand("/clear") || startsWithCommand("/exit")) {
+            clearBackgroundQueues();
+        } else if (startsWithCommand("/resume")
+                   && input.size() > std::string("/resume").size()) {
+            // 带参数 /resume：成功恢复后取走 manager 的 deferred notices → pending（不自动唤醒）
+            const bool restoredAnother = m_agent.getActiveSessionFile() != activeBeforeCommand;
+            std::vector<CLFCore::CLFBackgroundJobNotice> recovered;
+            if (m_backgroundShell) recovered = m_backgroundShell->takeRecoveredNotices();
+            if (restoredAnother || !recovered.empty()) {
+                clearBackgroundQueues();
+                if (!recovered.empty()) {
+                    for (const auto& n : recovered) {
+                        try {
+                            if (m_output) m_output->emitContent("⤷ 后台任务通知：" + n.m_text + "\n");
+                        } catch (...) {}
+                    }
+                    m_bgNotices.addPending(std::move(recovered));
+                }
+            }
+        }
         try {
             if (m_output) m_output->setStatus("");
         } catch (...) {}
@@ -439,6 +572,9 @@ void CLFRepl::submit(const std::string& input) {
     try {
         CLFCore::CLFTurnInput turnInput;
         turnInput.m_text = input;
+        if (m_backgroundShell) {
+            turnInput.m_jobNotices = m_bgNotices.beginTurn();
+        }
         const CLFCore::CLFTurnOutcome outcome = m_agent.runTurnEx(turnInput);
         const std::string response =
             replTurnOutputText(outcome, m_agent.getConfig().m_stream);
@@ -447,7 +583,15 @@ void CLFRepl::submit(const std::string& input) {
                 if (m_output) m_output->emitContent(response + "\n");
             } catch (...) {}
         }
+        if (m_backgroundShell) {
+            const auto end = m_bgNotices.completeTurn(outcome.m_inputCommitted);
+            if (end == CLFCore::CLFBackgroundNoticeQueue::TurnEnd::Dropped) {
+                CLFLogger::instance().warn(
+                    "[BackgroundShell] notice dropped after 2 uncommitted retries");
+            }
+        }
     } catch (const std::exception& e) {
+        if (m_backgroundShell) (void)m_bgNotices.completeTurn(false);
         CLFLogger::instance().error(std::string("Fatal: ") + e.what());
         try {
             if (m_output) m_output->emitContent(

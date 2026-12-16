@@ -23,7 +23,20 @@ void CLFAsyncSubmit::launch(std::function<void()> task) {
                 "[AsyncSubmit] Uncaught unknown exception — thread rescued from std::terminate");
         }
         m_submitting = false;
+        std::function<void()> onIdle;
+        {
+            std::lock_guard<std::mutex> lk(m_callbackMutex);
+            onIdle = m_onIdle;
+        }
+        if (onIdle) {
+            try { onIdle(); } catch (...) {}
+        }
     });
+}
+
+void CLFAsyncSubmit::setOnIdle(std::function<void()> cb) {
+    std::lock_guard<std::mutex> lk(m_callbackMutex);
+    m_onIdle = std::move(cb);
 }
 
 void CLFAsyncSubmit::join() {

@@ -637,6 +637,86 @@ const boost::ut::suite<"CLFTurnOutcome"> tests = [] {
         expect(CLF::CLFTUI::replTurnOutputText(o, false).empty());
         expect(CLF::CLFTUI::replTurnOutputText(o, true).empty());
     };
+
+    "BN-01/02 jobNotices：subagent→job→user 顺序、subtype/taskId、TurnStarted 一致、请求体不带内部来源；空文本合成无空 user"_test = [] {
+        {
+            TurnHarness h(baseConfig(false));
+            h.m_mock->pushSync(stopBody("ack-bg"));
+            CLFTurnInput input;
+            input.m_text = "user after jobs";
+            input.m_notices = {{"sub-aaaaaaaa", "sub-notice-text"}};
+            input.m_jobNotices = {{"job-11111111", "job-notice-one"}, {"job-22222222", "job-notice-two"}};
+            const CLFTurnOutcome r = h.run(input);
+            expect(r.m_status == CLFTurnOutcome::Status::Completed);
+            expect(r.m_inputCommitted);
+            const auto msgs = nonSystemMessages(*h.m_agent);
+            expect(msgs.size() == 5_ul);   // sub + job1 + job2 + user + assistant
+            if (msgs.size() == 5_ul) {
+                expect(msgs[0].m_subtype == std::string("subagent-notice"));
+                expect(msgs[0].m_taskId == std::string("sub-aaaaaaaa"));
+                expect(msgs[1].m_role == std::string("user"));
+                expect(msgs[1].m_content == std::string("job-notice-one"));
+                expect(msgs[1].m_subtype == std::string("background-job-notice"));
+                expect(msgs[1].m_taskId == std::string("job-11111111"));
+                expect(msgs[2].m_content == std::string("job-notice-two"));
+                expect(msgs[2].m_subtype == std::string("background-job-notice"));
+                expect(msgs[2].m_taskId == std::string("job-22222222"));
+                expect(msgs[3].m_role == std::string("user"));
+                expect(msgs[3].m_content == std::string("user after jobs"));
+                expect(msgs[3].m_subtype.empty());
+                expect(msgs[4].m_role == std::string("assistant"));
+                expect(msgs[4].m_content == std::string("ack-bg"));
+            }
+            const CLFAgentEvent* started = h.findEvent(CLFEventType::TurnStarted);
+            expect(started != nullptr);
+            if (started) {
+                expect(started->m_text == std::string("user after jobs"));
+                expect(started->m_notices.size() == 1_ul);
+                expect(started->m_jobNotices.size() == 2_ul);
+                if (started->m_jobNotices.size() == 2_ul) {
+                    expect(started->m_jobNotices[0].m_taskId == std::string("job-11111111"));
+                    expect(started->m_jobNotices[0].m_text == std::string("job-notice-one"));
+                    expect(started->m_jobNotices[1].m_taskId == std::string("job-22222222"));
+                }
+            }
+            expect(!h.m_mock->m_lastBodies.empty());
+            if (!h.m_mock->m_lastBodies.empty()) {
+                const std::string& body = h.m_mock->m_lastBodies.back();
+                expect(body.find("job-notice-one") != std::string::npos);
+                expect(body.find("background-job-notice") == std::string::npos);
+                expect(body.find("job-11111111") == std::string::npos);
+                expect(body.find("\"subtype\"") == std::string::npos);
+                expect(body.find("\"taskId\"") == std::string::npos);
+            }
+        }
+        {
+            // 空文本合成回合：仅 job 通知，不产生空 user
+            TurnHarness h(baseConfig(false));
+            h.m_mock->pushSync(stopBody("synthetic-bg"));
+            CLFTurnInput input;
+            input.m_text = "";
+            input.m_jobNotices = {{"job-33333333", "only-job-notice"}};
+            const CLFTurnOutcome r = h.run(input);
+            expect(r.m_status == CLFTurnOutcome::Status::Completed);
+            expect(r.m_inputCommitted);
+            const auto msgs = nonSystemMessages(*h.m_agent);
+            expect(msgs.size() == 2_ul);   // job notice + assistant
+            if (msgs.size() == 2_ul) {
+                expect(msgs[0].m_role == std::string("user"));
+                expect(msgs[0].m_content == std::string("only-job-notice"));
+                expect(msgs[0].m_subtype == std::string("background-job-notice"));
+                expect(msgs[0].m_taskId == std::string("job-33333333"));
+                expect(msgs[1].m_role == std::string("assistant"));
+                expect(msgs[1].m_content == std::string("synthetic-bg"));
+            }
+            const CLFAgentEvent* started = h.findEvent(CLFEventType::TurnStarted);
+            expect(started != nullptr);
+            if (started) {
+                expect(started->m_text.empty());
+                expect(started->m_jobNotices.size() == 1_ul);
+            }
+        }
+    };
 };
 
 int main() {}

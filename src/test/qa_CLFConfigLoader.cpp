@@ -272,6 +272,60 @@ const boost::ut::suite<"CLFConfigLoader"> tests = [] {
             fs::remove(log, ec);
         }
     };
+
+    "BC-05 后台 shell 五键：缺省默认/显式解析/类型不符保持默认"_test = [] {
+        CLFAgentConfig defaults;
+        expect(defaults.m_backgroundCommandMaxActive == 4);
+        expect(defaults.m_backgroundCommandAutoWake);
+        expect(defaults.m_backgroundCommandMaxRuntimeSec == 0);
+        expect(defaults.m_backgroundCommandMaxOutputBytes == 262144);
+        expect(defaults.m_backgroundCommandResultMaxChars == 4000);
+
+        const std::string path = writeConfigFile(R"({
+            "agent": {
+                "background_command_max_active": 7,
+                "background_command_auto_wake": false,
+                "background_command_max_runtime_sec": 120,
+                "background_command_max_output_bytes": 50000,
+                "background_command_result_max_chars": 2000
+            }
+        })");
+        CLFAgentConfig cfg;
+        expect(CLFConfigLoader::loadFromFile(path, cfg));
+        expect(cfg.m_backgroundCommandMaxActive == 7);
+        expect(!cfg.m_backgroundCommandAutoWake);
+        expect(cfg.m_backgroundCommandMaxRuntimeSec == 120);
+        expect(cfg.m_backgroundCommandMaxOutputBytes == 50000);
+        expect(cfg.m_backgroundCommandResultMaxChars == 2000);
+        fs::remove(fs::u8path(path));
+
+        const std::string bad = writeConfigFile(R"({
+            "agent": {
+                "background_command_max_active": "7",
+                "background_command_auto_wake": 1,
+                "background_command_max_runtime_sec": "120",
+                "background_command_max_output_bytes": null,
+                "background_command_result_max_chars": "2000"
+            }
+        })");
+        CLFAgentConfig cfg2;
+        expect(CLFConfigLoader::loadFromFile(bad, cfg2));
+        expect(cfg2.m_backgroundCommandMaxActive == 4);
+        expect(cfg2.m_backgroundCommandAutoWake);
+        expect(cfg2.m_backgroundCommandMaxRuntimeSec == 0);
+        expect(cfg2.m_backgroundCommandMaxOutputBytes == 262144);
+        expect(cfg2.m_backgroundCommandResultMaxChars == 4000);
+        fs::remove(fs::u8path(bad));
+
+        // 旧配置缺五键：默认保持
+        const std::string old = writeConfigFile(R"({"agent": {"security_mode": "edit"}})");
+        CLFAgentConfig cfg3;
+        expect(CLFConfigLoader::loadFromFile(old, cfg3));
+        expect(cfg3.m_backgroundCommandMaxActive == 4);
+        expect(cfg3.m_backgroundCommandAutoWake);
+        expect(cfg3.m_backgroundCommandMaxRuntimeSec == 0);
+        fs::remove(fs::u8path(old));
+    };
 };
 
 int main() {}

@@ -367,6 +367,38 @@ std::string CLFMessageCodec::serializeEventLog(const std::string& turnId,
     return dumpLine(line);
 }
 
+std::string CLFMessageCodec::serializeBackgroundJobLaunchLine(const std::string& taskId,
+                                                              const std::string& label,
+                                                              const std::string& command,
+                                                              const std::string& cwd,
+                                                              const std::string& ts) {
+    nlohmann::json line;
+    line["type"]    = JsonlType::kBackgroundJobLaunch;
+    line["ts"]      = ts;
+    line["taskId"]  = taskId;
+    line["label"]   = label;
+    line["command"] = command;
+    line["cwd"]     = cwd;
+    return dumpLine(line);
+}
+
+std::string CLFMessageCodec::serializeBackgroundJobFinishLine(const std::string& taskId,
+                                                              const std::string& status,
+                                                              int exitCode,
+                                                              long long durationMs,
+                                                              const std::string& detail,
+                                                              const std::string& ts) {
+    nlohmann::json line;
+    line["type"]       = JsonlType::kBackgroundJobFinish;
+    line["ts"]         = ts;
+    line["taskId"]     = taskId;
+    line["status"]     = status;
+    line["exitCode"]   = exitCode;
+    line["durationMs"] = durationMs;
+    line["detail"]     = detail;
+    return dumpLine(line);
+}
+
 std::string CLFMessageCodec::serializeTodoSnapshot(const std::vector<CLFTodoItem>& todos,
                                                    const std::string& ts) {
     nlohmann::json line;

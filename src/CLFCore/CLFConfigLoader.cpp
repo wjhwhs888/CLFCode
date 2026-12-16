@@ -86,6 +86,12 @@ constexpr ConfigField kConfigFields[] = {
     {"agent", "image_history_rounds",     ConfigFieldType::Int, nullptr, &CLFAgentConfig::m_imageHistoryRounds},
     // —— CUA 电脑自动操作（设计 v1.1 §八）——
     {"computer_use", "enabled",           ConfigFieldType::Bool, nullptr, nullptr, nullptr, &CLFAgentConfig::m_computerUseEnabled},
+    // —— B 后台 shell（设计-共享异步任务底座与后台 shell §七）——
+    {"agent", "background_command_max_active",      ConfigFieldType::Int, nullptr, &CLFAgentConfig::m_backgroundCommandMaxActive},
+    {"agent", "background_command_auto_wake",       ConfigFieldType::Bool, nullptr, nullptr, nullptr, &CLFAgentConfig::m_backgroundCommandAutoWake},
+    {"agent", "background_command_max_runtime_sec", ConfigFieldType::Int, nullptr, &CLFAgentConfig::m_backgroundCommandMaxRuntimeSec},
+    {"agent", "background_command_max_output_bytes", ConfigFieldType::Int, nullptr, &CLFAgentConfig::m_backgroundCommandMaxOutputBytes},
+    {"agent", "background_command_result_max_chars", ConfigFieldType::Int, nullptr, &CLFAgentConfig::m_backgroundCommandResultMaxChars},
     // —— logging（日志配置）——
     {"logging", "level",   ConfigFieldType::String, &CLFAgentConfig::m_logLevel},
     {"logging", "file",    ConfigFieldType::String, &CLFAgentConfig::m_logFile},

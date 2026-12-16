@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <functional>
+#include <mutex>
 #include <thread>
 
 namespace CLF::CLFTUI {
@@ -22,9 +23,14 @@ public:
     // 是否有任务正在运行
     bool busy() const { return m_submitting; }
 
+    // B：worker 将 m_submitting=false 之后调用（异常隔离；可为空）
+    void setOnIdle(std::function<void()> cb);
+
 private:
     std::thread       m_thread;
     std::atomic<bool> m_submitting{false};
+    std::mutex        m_callbackMutex;
+    std::function<void()> m_onIdle;
 };
 
 } // namespace CLF::CLFTUI

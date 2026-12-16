@@ -1,11 +1,11 @@
-状态：draft
+状态：已批准
 
 # 测试-共享异步任务底座与后台 shell
 
 - **日期**：2026-12-16
 - **被测设计**：`.dsh/plans/design/设计-共享异步任务底座与后台shell.md`（**已批准 2026-12-16**，用户“继续”；冻结 `e930a59` + 自审 `f3520c6`）
 - **上游分析**：`.dsh/plans/analysis/分析-共享异步任务底座与后台shell.md`（已批准）
-- **测试基线**：master `f3520c6`，S0 后 Debug 全量 ctest **61/61 passed**、`--version` v0.11.0。本方案是待批准草案；批准前不写实现代码。
+- **测试基线**：master `f3520c6`，S0 后 Debug 全量 ctest **61/61 passed**、`--version` v0.11.0。本方案已获用户 **“批准”**（2026-12-16），可进入 B1/B2 实现与验证；实现结果另落报告，未执行的用例不写 PASS。
 - **范围**：B1 `CLFAsyncTaskManager`、B2 `CLFBackgroundShellManager`、后台 shell 工具/安全/配置/命令、通知注入与 writer/codec/replayer、落盘/对账、Repl 唤醒状态逻辑、真实 Windows 进程取消/清理、旧回归。**不含** UI 活动条/F2/`/tasks` 实现、完整日志文件、subagent S1、S4b 非交互、POSIX 验证。
 - **判定原则**：以确定性断言/真实进程句柄/真实写入文件为证；不用固定长 sleep 判通过（等待用条件变量或 ≤2s 有界轮询）；SKIP/BLOCKED/未执行不写成 PASS；每个用例记录实际断言数/耗时/退出码；测试失败先回退或明确保留证据，不修改产品语义“凑绿”。
 

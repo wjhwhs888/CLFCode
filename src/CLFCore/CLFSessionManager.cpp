@@ -58,14 +58,18 @@ std::string sanitizeFilename(const std::string& input) {
 
 // 追加一行：锁 → ios::app 打开 → 写 → flush → 关闭（每次独立打开，不缓存流对象）
 // tag 仅用于日志定位（header/turn/todo_snapshot/complete/summary）
+std::mutex& sessionAppendMutex() {
+    static std::mutex appendMutex;
+    return appendMutex;
+}
+
 bool appendLine(const std::string& jsonlPath, const std::string& line, const char* tag) {
     if (jsonlPath.empty() || line.empty()) return false;
     // jsonl 追加互斥（防御性，设计-会话追加式保存.jsonl §3.8）：
     // 当前接线全在 asyncSubmit 工作线程串行，不依赖此锁的正确性；防未来并发调用方。
     // ⚠️ 必须函数内 magic static 而非文件级对象——boost::ut 在静态析构阶段运行测试，
     // 文件级 std::mutex 跨 TU 析构顺序未定义（S2-4 项目级教训，第三次踩坑）
-    static std::mutex appendMutex;
-    std::lock_guard<std::mutex> lock(appendMutex);
+    std::lock_guard<std::mutex> lock(sessionAppendMutex());
 
     std::error_code ec;
     fs::path p = fs::u8path(jsonlPath);
@@ -159,6 +163,8 @@ std::string CLFSessionManager::makeNewSessionPath(const std::string& dirPath,
 }
 
 bool CLFSessionManager::copyLines(const std::string& srcPath, const std::string& dstPath) {
+    // B 设计 §6.1：与 appendLine 共用同一把锁，防后台 finish 写入与续写复制交错撕裂。
+    std::lock_guard<std::mutex> appendLock(sessionAppendMutex());
     // 逐行复制（resume 续写：源文件冻结快照 → 新续写文件；header 原样，session_id 延续）
     std::ifstream src(fs::u8path(srcPath), std::ios::binary);
     if (!src.is_open()) {
@@ -450,6 +456,14 @@ bool CLFSessionManager::appendSummary(const std::string& jsonlPath, const std::s
 
 bool CLFSessionManager::appendEventLog(const std::string& jsonlPath, const std::string& line) {
     return appendLine(jsonlPath, line, "event_log");
+}
+
+bool CLFSessionManager::appendBackgroundJobLaunch(const std::string& jsonlPath, const std::string& line) {
+    return appendLine(jsonlPath, line, "background_job_launch");
+}
+
+bool CLFSessionManager::appendBackgroundJobFinish(const std::string& jsonlPath, const std::string& line) {
+    return appendLine(jsonlPath, line, "background_job_finish");
 }
 
 bool CLFSessionManager::loadJsonl(const std::string& filePath,

@@ -430,6 +430,32 @@ const boost::ut::suite<"CLFTerminalEventAdapter"> tests = [] {
         expect(out.foldedLines[0] == std::string("  ↳ read_file 4 lines"));
         expect(out.foldedLines[1] == std::string("   ⎿ 图片: C:/tmp/resume.png (2.0 MB)"));
     };
+
+    "BN-05b HistoryUser background-job-notice → 弱化后台通知历史行，不冒充普通用户"_test = [] {
+        CLFEventBus bus(false);
+        RenderMockOutput out;
+        CLF::CLFCore::CLFTimerLabels labels;
+        CLFTerminalEventAdapter adapter(&bus, &out, &labels, /*render=*/true);
+        CLFAgentEvent user;
+        user.m_type = CLFEventType::HistoryUser;
+        user.m_text = "后台任务通知正文";
+        user.m_origin = "background-job-notice";
+        bus.publish(user);
+        CLFAgentEvent normal;
+        normal.m_type = CLFEventType::HistoryUser;
+        normal.m_text = "普通用户历史";
+        bus.publish(normal);
+        CLFAgentEvent done;
+        done.m_type = CLFEventType::ResumeDone;
+        bus.publish(done);
+        bus.drainAll();
+        expect(out.foldedLines.size() == 2_u);
+        if (out.foldedLines.size() == 2_u) {
+            expect(out.foldedLines[0].find("后台任务通知（历史）") != std::string::npos);
+            expect(out.foldedLines[0].find("● 用户") == std::string::npos);
+            expect(out.foldedLines[1].find("● 用户 普通用户历史") != std::string::npos);
+        }
+    };
 };
 
 int main() {}

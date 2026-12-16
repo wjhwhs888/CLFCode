@@ -179,6 +179,8 @@ struct CLFAgentEvent {
     bool        m_inputCommitted{true};
     // TurnFailed：错误诊断（落库/日志）
     std::string m_errorText;
+    // B 后台 shell：TurnStarted 本回合注入的后台任务通知（先于用户消息进上下文）
+    std::vector<CLFCore::CLFBackgroundJobNotice> m_jobNotices;
 };
 
 } // namespace CLF::CLFTypes

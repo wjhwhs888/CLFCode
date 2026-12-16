@@ -92,6 +92,12 @@ struct CLFSubagentNotice {
     std::string m_text;     // 通知全文（已按 subagent_result_max_chars 截断）
 };
 
+// B 后台 shell 完成通知（S0 的 CLFSubagentNotice 语义不变；type 末尾追加）
+struct CLFBackgroundJobNotice {
+    std::string m_taskId;   // "job-3f7a1c09"
+    std::string m_text;     // 注入模型的完整通知文本
+};
+
 // ============================================================================
 // 工具调用统计
 // ============================================================================
@@ -168,6 +174,13 @@ struct CLFAgentConfig {
     std::string m_logLevel   = "info";
     std::string m_logFile    = "clf_agent.log";
     bool        m_logConsole = false;
+
+    // —— B 后台 shell（设计-共享异步任务底座与后台 shell §七；末尾追加）——
+    int  m_backgroundCommandMaxActive      = 4;       // clamp [1,16]
+    bool m_backgroundCommandAutoWake       = true;
+    int  m_backgroundCommandMaxRuntimeSec  = 0;       // 0=不自动超时；1..3600
+    int  m_backgroundCommandMaxOutputBytes = 262144;  // 每流上限；clamp [4KiB,1MiB]
+    int  m_backgroundCommandResultMaxChars = 4000;    // 通知正文上限
 };
 
 // ============================================================================

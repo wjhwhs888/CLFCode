@@ -161,7 +161,11 @@ void CLFTerminalEventAdapter::onEvent(const CLF::CLFTypes::CLFAgentEvent& ev) {
     }
     case CLFEventType::HistoryUser: {
         std::lock_guard<std::mutex> lk(m_mutex);
-        m_historyLines.push_back("● 用户 " + ev.m_text);
+        if (ev.m_origin == "background-job-notice") {
+            m_historyLines.push_back("⤷ 后台任务通知（历史） " + ev.m_text);
+        } else {
+            m_historyLines.push_back("● 用户 " + ev.m_text);
+        }
         break;
     }
     case CLFEventType::HistoryAssistant: {

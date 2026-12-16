@@ -548,6 +548,106 @@ expect(writer.pumpOnce() == 40_u);   // 全量处理不丢
             }
         }
     };
+
+    "W11 B jobNotices：subagent→job→user→assistant 落库；仅 job 空终态也写；uncommitted 清空不串下一轮"_test = [] {
+        CLFTest::CLFTestTempDir dir{"clf_writer_w11_"};
+        CLFSessionFileCtx ctx;
+        ctx.setHistoryDir(dir.string());
+        const std::string path = ctx.beginSessionFile("后台通知落库", "m", {});
+
+        CLFEventBus bus(false);
+        CLFSessionWriter writer(&bus,
+                                [&ctx] { return ctx.getActiveSessionFile(); },
+                                /*startThread=*/false);
+        // turn-1: sub + job + user + assistant
+        CLFAgentEvent s = makeEvent(CLFEventType::TurnStarted);
+        s.m_turnId = "turn-bg-1";
+        s.m_text = "问题";
+        s.m_notices = {{"sub-aaaaaaaa", "sub-text"}};
+        s.m_jobNotices = {{"job-11111111", "job-text"}};
+        bus.publish(s);
+        CLFAgentEvent f = makeEvent(CLFEventType::TurnFinished);
+        f.m_turnId = "turn-bg-1";
+        f.m_text = "回答";
+        bus.publish(f);
+        bus.drainAll();
+        expect(writer.pumpOnce() == 2_u);
+        auto lines = readLines(path);
+        expect(lines.size() == 2_u);
+        if (lines.size() == 2_u) {
+            const auto& msgs = lines[1]["messages"];
+            expect(msgs.size() == 4_u);
+            if (msgs.size() == 4_u) {
+                expect(msgs[0]["subtype"] == "subagent-notice");
+                expect(msgs[0]["taskId"] == "sub-aaaaaaaa");
+                expect(msgs[1]["role"] == "user");
+                expect(msgs[1]["content"] == "job-text");
+                expect(msgs[1]["subtype"] == "background-job-notice");
+                expect(msgs[1]["taskId"] == "job-11111111");
+                expect(msgs[2]["role"] == "user");
+                expect(msgs[2]["content"] == "问题");
+                expect(msgs[3]["role"] == "assistant");
+                expect(msgs[3]["content"] == "回答");
+            }
+        }
+        // turn-2: 仅 job notice、空 TurnFinished → messages 非空 → 必须写
+        CLFAgentEvent s2 = makeEvent(CLFEventType::TurnStarted);
+        s2.m_turnId = "turn-bg-2";
+        s2.m_text = "";
+        s2.m_jobNotices = {{"job-22222222", "only-job"}};
+        bus.publish(s2);
+        CLFAgentEvent f2 = makeEvent(CLFEventType::TurnFinished);
+        f2.m_turnId = "turn-bg-2";
+        f2.m_text = "";
+        bus.publish(f2);
+        bus.drainAll();
+        expect(writer.pumpOnce() == 2_u);
+        lines = readLines(path);
+        expect(lines.size() == 3_u);
+        if (lines.size() == 3_u) {
+            const auto& msgs = lines[2]["messages"];
+            expect(msgs.size() == 1_u);
+            if (msgs.size() == 1_u) {
+                expect(msgs[0]["subtype"] == "background-job-notice");
+                expect(msgs[0]["taskId"] == "job-22222222");
+                expect(msgs[0]["content"] == "only-job");
+            }
+        }
+        // turn-3: uncommitted Interrupted 带 job notices → 不写，清理
+        CLFAgentEvent s3 = makeEvent(CLFEventType::TurnStarted);
+        s3.m_turnId = "turn-bg-3";
+        s3.m_text = "被打断";
+        s3.m_jobNotices = {{"job-33333333", "should-not-land"}};
+        bus.publish(s3);
+        CLFAgentEvent i3 = makeEvent(CLFEventType::Interrupted);
+        i3.m_turnId = "turn-bg-3";
+        i3.m_inputCommitted = false;
+        bus.publish(i3);
+        bus.drainAll();
+        writer.pumpOnce();
+        expect(readLines(path).size() == 3_u);
+        // turn-4: 普通回合，不带旧 job notice
+        CLFAgentEvent s4 = makeEvent(CLFEventType::TurnStarted);
+        s4.m_turnId = "turn-bg-4";
+        s4.m_text = "继续";
+        bus.publish(s4);
+        CLFAgentEvent f4 = makeEvent(CLFEventType::TurnFinished);
+        f4.m_turnId = "turn-bg-4";
+        f4.m_text = "好";
+        bus.publish(f4);
+        bus.drainAll();
+        expect(writer.pumpOnce() == 2_u);
+        lines = readLines(path);
+        expect(lines.size() == 4_u);
+        if (lines.size() == 4_u) {
+            const auto& msgs = lines[3]["messages"];
+            expect(msgs.size() == 2_u);
+            if (msgs.size() == 2_u) {
+                expect(msgs[0]["content"] == "继续");
+                expect(msgs[1]["content"] == "好");
+            }
+        }
+    };
 };
 
 int main() {}

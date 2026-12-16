@@ -182,6 +182,28 @@ const boost::ut::suite<"CLFSessionReplayer"> tests = [] {
         expect(users.size() == 1_u);
         expect(users[0].m_turnId.find("resume-turn-") == 0);   // 临时 id
     };
+
+    "BN-05 Replayer history origin：background-job-notice 的 HistoryUser.m_origin 保留，普通 user 为空"_test = [] {
+        CLFTest::CLFTestTempDir dir{"clf_replay_bn05_"};
+        const std::string path = writeJsonl(dir, "bn05.jsonl", {
+            R"({"type":"header","title":"t","session_id":"s","timestamp":"2026-12-16 10:00:00","model":"m","skills":[]})",
+            R"({"type":"turn","turnId":"turn-1","messages":[{"role":"user","content":"job notice text","subtype":"background-job-notice","taskId":"job-11111111"},{"role":"user","content":"normal user"},{"role":"assistant","content":"answer"}]})",
+        });
+        CLFEventBus bus(false);
+        EventCollector col;
+        bus.subscribe([&](const CLFAgentEvent& ev) { col.on(ev); },
+                      CLF::CLFTypes::ChannelPolicy::Lossless);
+        (void)CLFSessionReplayer::replay(path, &bus);
+        bus.drainAll();
+        const auto users = col.of(CLFEventType::HistoryUser);
+        expect(users.size() == 2_u);
+        if (users.size() == 2_u) {
+            expect(users[0].m_origin == std::string("background-job-notice"));
+            expect(users[0].m_text == std::string("job notice text"));
+            expect(users[1].m_origin.empty());
+            expect(users[1].m_text == std::string("normal user"));
+        }
+    };
 };
 
 int main() {}

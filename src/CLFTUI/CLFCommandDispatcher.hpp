@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-namespace CLF::CLFCore { class CLFAgentLoop; class CLFPluginManager; }
+namespace CLF::CLFCore { class CLFAgentLoop; class CLFPluginManager; class CLFBackgroundShellManager; }
 namespace CLF::CLFTypes { class ICLFOutput; }
 
 namespace CLF::CLFTUI {
@@ -72,6 +72,14 @@ public:
     CLF::CLFCore::CLFPluginManager* pluginManager() const { return m_pluginManager; }
     bool busy() const { return m_isBusy ? m_isBusy() : false; }
 
+    // B：后台 shell manager（非拥有，可空）；/background 与 /clear/resume/exit 生命周期用
+    void setBackgroundShellManager(CLF::CLFCore::CLFBackgroundShellManager* manager) {
+        m_backgroundShell = manager;
+    }
+    CLF::CLFCore::CLFBackgroundShellManager* backgroundShellManager() const {
+        return m_backgroundShell;
+    }
+
 private:
     CLF::CLFCore::CLFAgentLoop& m_agent;
     std::string m_historyDir;
@@ -79,6 +87,7 @@ private:
     std::function<void()> m_onExit;
     CLF::CLFCore::CLFPluginManager* m_pluginManager;   // 非拥有（可空）
     std::function<bool()> m_isBusy;
+    CLF::CLFCore::CLFBackgroundShellManager* m_backgroundShell = nullptr;
 
     std::vector<CLFCommand> m_commands;  // 注册表（线性搜索，11 个命令性能充足）
 };

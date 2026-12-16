@@ -39,6 +39,7 @@ class CLFComputerUseAttempt;
 struct CLFTurnInput {
     std::string                        m_text;     // 用户输入（合成回合可为空）
     std::vector<CLFSubagentNotice>     m_notices;  // 在 m_text 之前注入（subtype=subagent-notice）
+    std::vector<CLFBackgroundJobNotice> m_jobNotices;  // B：后台任务通知（subtype=background-job-notice）
 };
 
 struct CLFTurnOutcome {

@@ -67,6 +67,13 @@ bool CLFInputHandler::handle(ftxui::Event e) {
     auto& m_justInterrupted = m_repl.m_justInterrupted;
     auto& m_dispatcher = m_repl.m_dispatcher;
 
+    // B：仅 Event::Custom 泵后台完成（不吞用户 Return；busy/确认栏不 poll）。
+    if (e == ftxui::Event::Custom && m_repl.hasBackgroundWakeWork()
+        && !asyncSubmit.busy()
+        && !(terminal && terminal->isConfirmActive())) {
+        if (m_repl.pollBackgroundWake(asyncSubmit)) return true;
+    }
+
     // B3（2026-09-23）：中断 UI 收尾统一——ESC 与 Ctrl+C 共用同一套
     // （状态行"⏹ 中断中…"+hold / 输入框恢复守卫 / CPR 残留剥离 / 冷却）
     auto doInterruptCleanup = [&](bool wasBusy) {

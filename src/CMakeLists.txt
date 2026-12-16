@@ -133,6 +133,8 @@ endif()
 add_library(clf_core STATIC
     CLFCore/CLFAgentLoop.cpp
     CLFCore/CLFArgParser.cpp
+    CLFCore/CLFAsyncTaskManager.cpp
+    CLFCore/CLFBackgroundShellManager.cpp
     CLFCore/CLFComputerUseClientBackend.cpp
     CLFCore/CLFComputerUseManager.cpp
     CLFCore/CLFComputerUsePrompt.cpp
@@ -206,6 +208,7 @@ target_include_directories(clf_tui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # ============================================================================
 add_library(clf_tools STATIC
     CLFTools/CLFBuiltinTools.cpp
+    CLFTools/CLFBackgroundShellTool.cpp
     CLFTools/CLFComputerUseTools.cpp
     CLFTools/CLFCommandExec.cpp
     CLFTools/CLFCommandToolHandler.cpp

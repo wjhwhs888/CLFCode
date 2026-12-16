@@ -30,6 +30,9 @@ inline constexpr const char* kSummary      = "summary";
 // 回合末随 turn 落盘，恢复时完整重建"当时执行了什么"（用户痛点根治）。
 // 老文件无此行 = 兼容跳过（既有"未知类型静默跳过"安全网）
 inline constexpr const char* kEventLog     = "event_log";
+// B 后台 shell：父会话文件的启动/终态意图行（先落盘再通知；对账见 CLFBackgroundShellManager）
+inline constexpr const char* kBackgroundJobLaunch = "background_job_launch";
+inline constexpr const char* kBackgroundJobFinish = "background_job_finish";
 } // namespace JsonlType
 
 class CLFMessageCodec {
@@ -92,6 +95,18 @@ public:
                                          const std::string& summary,
                                          uint64_t seq,
                                          const std::vector<CLFImageRef>& images = {});
+    // B 后台 shell 意图行（§六）：finish 不落 stdout/stderr 全文
+    static std::string serializeBackgroundJobLaunchLine(const std::string& taskId,
+                                                        const std::string& label,
+                                                        const std::string& command,
+                                                        const std::string& cwd,
+                                                        const std::string& ts);
+    static std::string serializeBackgroundJobFinishLine(const std::string& taskId,
+                                                        const std::string& status,
+                                                        int exitCode,
+                                                        long long durationMs,
+                                                        const std::string& detail,
+                                                        const std::string& ts);
 
     // 多模态 v2.4 §4.6：图片引用四持久字段往返。绝不序列化/恢复 transient tag。
     static nlohmann::json imagesToJson(const std::vector<CLFImageRef>& images);

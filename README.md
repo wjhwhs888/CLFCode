@@ -94,6 +94,14 @@ ctest --test-dir build --output-on-failure -j6
 | 滚动内容 | 鼠标滚轮 / `PgUp` / `PgDn` / `Home` / `End` |
 | 确认弹窗 | `← →` 选择 / `Enter` 确认或返回 / `Esc` 返回 |
 
+## 后台命令（后台 shell）
+
+模型可用 `run_command_background({"command":"…","cwd":"…"})` 启动 dev server、watch、长构建等后台命令：工具立即返回 `job-xxxxxxxx`，不阻塞当前回合；原前台 `execute_command` 行为不变。后台命令仍是 `Command` 风险，走与前台相同的安全模式/确认/cwd 边界。
+
+- 完成或失败后默认自动唤醒一个新回合处理结果通知；`/background off` 暂停自动唤醒（结果排队到下次用户输入），`/background on` 恢复，`/background list` 查看运行中任务，`/background kill <id|all>` 取消。`Esc` 只中断当前回合，不杀后台任务；`/clear`、`/resume`、`/exit` 会级联取消/清理。
+- 后台任务独立于单次命令超时（`agent.background_command_max_runtime_sec`，默认 `0` 不自动超时）；并发上限、输出上限、通知上限与自动唤醒默认见 `config/README.md` 的 `background_command_*` 配置。
+- 任务结束后输出按上限保留头尾摘要用于模型通知；完整 stdout/stderr 不写入会话文件。启动/结束记录写入父会话 jsonl；崩溃后 `/resume` 会提示运行期中断的任务结果不可信，已交付通知不会重复注入。
+
 ## 设计文档
 
 详见 `.claude/plans/设计/`。
