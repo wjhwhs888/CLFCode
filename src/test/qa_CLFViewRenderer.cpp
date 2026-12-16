@@ -1,0 +1,264 @@
+// qa_CLFViewRenderer.cpp — UI V1-C 纯文本视图渲染器（紧凑/详细/宽度/ASCII/tone）
+// 覆盖设计 §3.1–§3.4/§13.7 的布局纯函数；尚未接 Repl/FTXUI/Ctrl+O/活动条。
+
+#include <boost/ut.hpp>
+
+#include <string>
+#include <vector>
+
+#include "CLFTUI/CLFViewRenderer.hpp"
+#include "CLFTUI/CLFViewStore.hpp"
+#include "CLFTypes/CLFEvents.hpp"
+#include "CLFView/CLFUiProjector.hpp"
+#include "CLFView/CLFViewText.hpp"
+
+using namespace boost::ut;
+using CLF::CLFTUI::CLFViewRenderer;
+using CLF::CLFTUI::CLFViewRenderOptions;
+using CLF::CLFTUI::CLFViewRenderedLine;
+using CLF::CLFTUI::CLFViewStore;
+using CLF::CLFView::CLFUiProjector;
+using CLF::CLFView::CLFViewBlock;
+using CLF::CLFView::CLFViewBlockKind;
+using CLF::CLFView::CLFViewBlockStatus;
+using CLF::CLFView::CLFViewEvent;
+using CLF::CLFView::CLFViewLine;
+using CLF::CLFView::CLFViewTone;
+using CLF::CLFView::CLFViewText;
+using CLF::CLFTypes::CLFAgentEvent;
+using CLF::CLFTypes::CLFEventType;
+using CLF::CLFTypes::CLFToolOutcome;
+using CLF::CLFTypes::CLFToolOutcomeMeta;
+
+namespace {
+
+std::string joinLines(const std::vector<CLFViewRenderedLine>& lines) {
+    std::string s;
+    for (const auto& l : lines) s += l.m_text + "\n";
+    return s;
+}
+
+CLFAgentEvent turnStarted(const std::string& turnId, const std::string& text) {
+    CLFAgentEvent ev; ev.m_type = CLFEventType::TurnStarted; ev.m_turnId = turnId; ev.m_text = text;
+    return ev;
+}
+CLFAgentEvent contentDelta(const std::string& turnId, const std::string& text) {
+    CLFAgentEvent ev; ev.m_type = CLFEventType::ContentDelta; ev.m_turnId = turnId; ev.m_text = text;
+    return ev;
+}
+CLFAgentEvent turnFinished(const std::string& turnId, const std::string& text) {
+    CLFAgentEvent ev; ev.m_type = CLFEventType::TurnFinished; ev.m_turnId = turnId; ev.m_text = text;
+    return ev;
+}
+CLFAgentEvent turnFailed(const std::string& turnId, const std::string& errorText) {
+    CLFAgentEvent ev; ev.m_type = CLFEventType::TurnFailed; ev.m_turnId = turnId; ev.m_errorText = errorText;
+    return ev;
+}
+CLFAgentEvent toolStarted(const std::string& turnId, const std::string& callId,
+                          const std::string& name, const std::string& preview) {
+    CLFAgentEvent ev; ev.m_type = CLFEventType::ToolStarted; ev.m_turnId = turnId; ev.m_callId = callId;
+    ev.m_name = name; ev.m_argsPreview = preview;
+    return ev;
+}
+CLFAgentEvent toolFinished(const std::string& turnId, const std::string& callId,
+                           const std::string& name, CLFToolOutcome outcome,
+                           const std::string& reason = std::string()) {
+    CLFAgentEvent ev; ev.m_type = CLFEventType::ToolFinished; ev.m_turnId = turnId; ev.m_callId = callId;
+    ev.m_name = name; ev.m_ok = outcome == CLFToolOutcome::Success;
+    CLFToolOutcomeMeta meta; meta.m_outcome = outcome; meta.m_durationMs = 5;
+    if (!reason.empty()) meta.m_reason = reason;
+    ev.m_toolOutcome = meta;
+    return ev;
+}
+
+void projectInto(CLFViewStore& store, CLFUiProjector& p, const CLFAgentEvent& ev) {
+    for (const auto& e : p.project(ev)) expect(store.apply(e));
+}
+
+} // anonymous namespace
+
+const boost::ut::suite<"CLFViewRenderer"> tests = [] {
+    "空视图 → 无行"_test = [] {
+        CLFViewStore store;
+        CLFViewRenderOptions opt;
+        expect(CLFViewRenderer::render(store, opt).empty());
+        expect(CLFViewRenderer::render(std::vector<CLFViewBlock>{}, opt).empty());
+    };
+
+    "用户/助手/工具卡纯文本布局：❯ 前缀、正文原样、工具标题+附加行缩进、tone"_test = [] {
+        CLFViewStore store;
+        CLFUiProjector p;
+        projectInto(store, p, turnStarted("t1", "你好"));
+        projectInto(store, p, contentDelta("t1", "回答"));
+        projectInto(store, p, turnFinished("t1", "回答\n第二行"));
+        auto v = CLFViewRenderer::render(store, CLFViewRenderOptions{80, false, false});
+        expect(v.size() == 3_ul);
+        expect(v[0].m_text == std::string("❯ 你好"));
+        expect(v[0].m_tone == CLFViewTone::Normal);
+        expect(v[1].m_text == std::string("回答"));
+        expect(v[2].m_text == std::string("第二行"));
+        expect(v[1].m_tone == CLFViewTone::Normal);
+
+        // 工具成功（typed read_file 摘要）+ 失败（typed reason 附加行缩进两格）
+        CLFViewStore s2;
+        CLFUiProjector p2;
+        p2.project(toolStarted("t2", "c1", "read_file", "a.txt"));
+        CLFAgentEvent done = toolFinished("t2", "c1", "read_file", CLFToolOutcome::Success);
+        done.m_toolOutcome->m_readStartLine = 1;
+        done.m_toolOutcome->m_readEndLine = 2;
+        done.m_toolOutcome->m_readReturnedLineCount = 2;
+        done.m_toolOutcome->m_readSizeBytes = 10;
+        for (const auto& e : p2.project(done)) expect(s2.apply(e));
+        auto tv = CLFViewRenderer::render(s2, CLFViewRenderOptions{80, false, false});
+        expect(tv.size() == 1_ul);
+        expect(tv[0].m_text == std::string("✓ read_file a.txt:1-2 · 2 行 · 10 B"));
+        expect(tv[0].m_tone == CLFViewTone::Success);
+
+        CLFViewStore s3;
+        CLFUiProjector p3;
+        p3.project(toolStarted("t3", "c2", "some_tool", "target"));
+        for (const auto& e : p3.project(
+                 toolFinished("t3", "c2", "some_tool", CLFToolOutcome::Failure, "boom\nsecond"))) {
+            expect(s3.apply(e));
+        }
+        auto fv = CLFViewRenderer::render(s3, CLFViewRenderOptions{80, false, false});
+        expect(fv.size() == 3_ul);
+        expect(fv[0].m_tone == CLFViewTone::Error);
+        expect(fv[1].m_text == std::string("  boom"));
+        expect(fv[2].m_text == std::string("  second"));
+        expect(fv[1].m_tone == CLFViewTone::Error && fv[2].m_tone == CLFViewTone::Error);
+    };
+
+    "状态→tone 与 ASCII fallback：✓→[OK] ✗→[FAIL] ⏹→[STOP] ↗→[sent-unverified] ◐→[partial]"_test = [] {
+        auto make = [](CLFViewBlockStatus status, const std::string& title) {
+            CLFViewBlock b;
+            b.m_kind = CLFViewBlockKind::ToolInvocation;
+            b.m_status = status;
+            b.m_title = title;
+            return std::vector<CLFViewBlock>{b};
+        };
+        CLFViewRenderOptions opt; opt.m_width = 80; opt.m_asciiSymbols = true;
+        auto ok = CLFViewRenderer::render(make(CLFViewBlockStatus::Ok, "✓ done"), opt);
+        expect(ok.size() == 1_ul && ok[0].m_text == std::string("[OK] done"));
+        expect(ok[0].m_tone == CLFViewTone::Success);
+        auto fail = CLFViewRenderer::render(make(CLFViewBlockStatus::Failed, "✗ boom"), opt);
+        expect(fail.size() == 1_ul && fail[0].m_text == std::string("[FAIL] boom"));
+        expect(fail[0].m_tone == CLFViewTone::Error);
+        auto stop = CLFViewRenderer::render(make(CLFViewBlockStatus::Cancelled, "⏹ stop"), opt);
+        expect(stop.size() == 1_ul && stop[0].m_text == std::string("[STOP] stop"));
+        expect(stop[0].m_tone == CLFViewTone::Warning);
+        auto sent = CLFViewRenderer::render(make(CLFViewBlockStatus::DispatchedUnverified, "↗ sent"), opt);
+        expect(sent.size() == 1_ul && sent[0].m_text == std::string("[sent-unverified] sent"));
+        expect(sent[0].m_tone == CLFViewTone::Warning);
+        auto part = CLFViewRenderer::render(make(CLFViewBlockStatus::Partial, "◐ part"), opt);
+        expect(part.size() == 1_ul && part[0].m_text == std::string("[partial] part"));
+        expect(part[0].m_tone == CLFViewTone::Warning);
+        auto unc = CLFViewRenderer::render(make(CLFViewBlockStatus::Uncertain, "? uncertain"), opt);
+        expect(unc.size() == 1_ul && unc[0].m_text == std::string("? uncertain"));
+        expect(unc[0].m_tone == CLFViewTone::Warning);
+        auto run = CLFViewRenderer::render(make(CLFViewBlockStatus::Running, "⋯ running"), opt);
+        expect(run.size() == 1_ul && run[0].m_tone == CLFViewTone::Normal);
+
+        // Unicode 模式保留 glyph；用户 ASCII 前缀 > 
+        CLFViewRenderOptions unicode; unicode.m_width = 80;
+        auto uok = CLFViewRenderer::render(make(CLFViewBlockStatus::Ok, "✓ done"), unicode);
+        expect(uok.size() == 1_ul && uok[0].m_text == std::string("✓ done"));
+
+        CLFViewBlock user;
+        user.m_kind = CLFViewBlockKind::User; user.m_status = CLFViewBlockStatus::Ok;
+        user.m_lines.push_back(CLFViewLine{"hi", CLFViewTone::Normal});
+        auto uv = CLFViewRenderer::render(std::vector<CLFViewBlock>{user}, opt);
+        expect(uv.size() == 1_ul && uv[0].m_text == std::string("> hi"));
+        CLFViewRenderOptions uniUser = unicode;
+        uv = CLFViewRenderer::render(std::vector<CLFViewBlock>{user}, uniUser);
+        expect(uv.size() == 1_ul && uv[0].m_text == std::string("❯ hi"));
+    };
+
+    "紧凑单行宽度 20/40/80：用户/助手/工具/失败行 displayWidth≤宽、截断不劈 UTF-8"_test = [] {
+        CLFViewStore store;
+        CLFUiProjector p;
+        projectInto(store, p, turnStarted("tw", "abcdefghijklmnopqrstuvwxyz0123456789 中文中文中文"));
+        projectInto(store, p, contentDelta("tw", "中文很长的回答abcdefghijklmnopqrstuvwxyz0123456789"));
+        projectInto(store, p, toolStarted("tw", "cw", "execute_command", "echo abcdefghijklmnopqrstuvwxyz0123456789"));
+        for (const auto& e : p.project(turnFailed("tw", "err-abcdefghijklmnopqrstuvwxyz0123456789"))) {
+            expect(store.apply(e));
+        }
+        for (int w : {20, 40, 80}) {
+            CLFViewRenderOptions opt; opt.m_width = w; opt.m_detailed = false;
+            auto lines = CLFViewRenderer::render(store, opt);
+            expect(!lines.empty());
+            for (const auto& line : lines) {
+                expect(CLFViewText::displayWidth(line.m_text) <= w);
+            }
+            // 截断使用省略号（长内容）
+            bool sawEllipsis = false;
+            for (const auto& line : lines) {
+                if (line.m_text.find("…") != std::string::npos) sawEllipsis = true;
+            }
+            if (w <= 40) expect(sawEllipsis);
+        }
+    };
+
+    "详细模式：按宽度硬换行不丢内容、续行缩进对齐、每行≤宽；工具 copyText 仅详细展开"_test = [] {
+        const std::string longAnswer = "0123456789abcdefghij中文中文0123456789ABCDEFGHIJ";
+        CLFViewStore store;
+        CLFUiProjector p;
+        projectInto(store, p, turnStarted("td", "u"));
+        projectInto(store, p, contentDelta("td", longAnswer));
+        projectInto(store, p, turnFinished("td", longAnswer));
+
+        CLFViewRenderOptions compact; compact.m_width = 20; compact.m_detailed = false;
+        const auto cv = CLFViewRenderer::render(store, compact);
+        const std::string compactAssistant = cv.size() > 1 ? cv[1].m_text : std::string();
+        expect(compactAssistant.size() < longAnswer.size());
+        expect(CLFViewText::displayWidth(compactAssistant) <= 20);
+
+        CLFViewRenderOptions detailed; detailed.m_width = 20; detailed.m_detailed = true;
+        const auto dv = CLFViewRenderer::render(store, detailed);
+        std::string joined;
+        bool foundAnswerLine = false;
+        for (const auto& line : dv) {
+            expect(CLFViewText::displayWidth(line.m_text) <= 20);
+            if (line.m_text.rfind("❯", 0) == 0) continue;
+            if (line.m_tone == CLFViewTone::Normal && line.m_text.rfind("  ", 0) != 0) {
+                joined += line.m_text;
+                foundAnswerLine = true;
+            }
+        }
+        expect(foundAnswerLine);
+        expect(joined == longAnswer);   // final 全文替换流式预览后仅一份，换行拼接无损
+        expect(joined.find("ABCDEFGHIJ") != std::string::npos);
+
+        // 用户详细换行：续行前缀空格与 ❯ 前缀同宽
+        CLFViewStore us;
+        CLFViewBlock ub; ub.m_kind = CLFViewBlockKind::User; ub.m_status = CLFViewBlockStatus::Ok;
+        ub.m_blockId = "user:td"; ub.m_turnId = "td";
+        ub.m_lines.push_back(CLFViewLine{"abcdefghijklmnopqrstuvwxyz", CLFViewTone::Normal});
+        us.apply(CLFViewEvent{1, 1, CLF::CLFView::CLFViewEventKind::BlockClosed, ub});
+        const auto uv = CLFViewRenderer::render(us, detailed);
+        expect(uv.size() >= 2_ul);
+        expect(uv[0].m_text.rfind("❯ ", 0) == 0);
+        expect(uv[1].m_text.rfind("  ", 0) == 0);
+        for (const auto& line : uv) expect(CLFViewText::displayWidth(line.m_text) <= 20);
+
+        // 工具 copyText：紧凑不出现；详细以缩进 Muted 行显示
+        CLFViewStore ts;
+        CLFViewBlock tb;
+        tb.m_kind = CLFViewBlockKind::ToolInvocation;
+        tb.m_status = CLFViewBlockStatus::Ok;
+        tb.m_blockId = "tool:ct"; tb.m_turnId = "tt"; tb.m_callId = "ct";
+        tb.m_title = "✓ tool x";
+        tb.m_copyText = "raw copy line";
+        tb.m_lines.push_back(CLFViewLine{"summary line", CLFViewTone::Normal});
+        ts.apply(CLFViewEvent{1, 1, CLF::CLFView::CLFViewEventKind::BlockClosed, tb});
+        const auto tc = CLFViewRenderer::render(ts, CLFViewRenderOptions{80, false, false});
+        expect(joinLines(tc).find("raw copy line") == std::string::npos);
+        const auto td = CLFViewRenderer::render(ts, CLFViewRenderOptions{80, true, false});
+        expect(joinLines(td).find("  raw copy line") != std::string::npos);
+        bool muted = false;
+        for (const auto& line : td) if (line.m_text == "  raw copy line" && line.m_tone == CLFViewTone::Muted) muted = true;
+        expect(muted);
+    };
+};
+
+int main() {}

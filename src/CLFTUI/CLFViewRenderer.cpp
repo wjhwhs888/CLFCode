@@ -1,0 +1,167 @@
+// CLFViewRenderer.cpp — 类型化视图块 → 带语义 tone 的纯文本行实现
+
+#include "CLFTUI/CLFViewRenderer.hpp"
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+#include "CLFTUI/CLFViewStore.hpp"
+#include "CLFView/CLFViewText.hpp"
+#include "CLFView/CLFViewToolOutcome.hpp"
+
+namespace CLF::CLFTUI {
+
+using namespace CLF::CLFView;
+
+namespace {
+
+CLFViewTone toneForStatus(CLFViewBlockStatus status) {
+    switch (status) {
+        case CLFViewBlockStatus::Ok:
+            return CLFViewTone::Success;
+        case CLFViewBlockStatus::Failed:
+            return CLFViewTone::Error;
+        case CLFViewBlockStatus::Cancelled:
+        case CLFViewBlockStatus::Interrupted:
+        case CLFViewBlockStatus::Uncertain:
+        case CLFViewBlockStatus::DispatchedUnverified:
+        case CLFViewBlockStatus::Partial:
+            return CLFViewTone::Warning;
+        case CLFViewBlockStatus::Notice:
+            return CLFViewTone::Muted;
+        case CLFViewBlockStatus::Streaming:
+        case CLFViewBlockStatus::Running:
+            return CLFViewTone::Normal;
+    }
+    return CLFViewTone::Normal;
+}
+
+std::string asciiizeTitle(const std::string& title) {
+    struct Mapping { const char* glyph; const char* ascii; };
+    static const Mapping kMappings[] = {
+        {"✓", "[OK]"},
+        {"✗", "[FAIL]"},
+        {"⏹", "[STOP]"},
+        {"↗", "[sent-unverified]"},
+        {"◐", "[partial]"}
+    };
+    for (const auto& m : kMappings) {
+        const std::string g(m.glyph);
+        if (title.rfind(g, 0) == 0) {
+            return std::string(m.ascii) + title.substr(g.size());
+        }
+    }
+    return title;
+}
+
+std::vector<std::string> splitRawLines(const std::string& text) {
+    std::vector<std::string> out;
+    if (text.empty()) return out;
+    std::size_t pos = 0;
+    while (pos <= text.size()) {
+        const std::size_t nl = text.find('\n', pos);
+        const std::size_t end = nl == std::string::npos ? text.size() : nl;
+        out.push_back(text.substr(pos, end - pos));
+        if (nl == std::string::npos) break;
+        pos = nl + 1;
+    }
+    return out;
+}
+
+std::string spacesOfWidth(int width) {
+    return width > 0 ? std::string(static_cast<std::size_t>(width), ' ') : std::string();
+}
+
+void appendStyled(std::vector<CLFViewRenderedLine>& out, const std::string& rawContent,
+                  const std::string& firstPrefix, CLFViewTone tone,
+                  const CLFViewRenderOptions& options) {
+    const int width = options.m_width > 0 ? options.m_width : 80;
+    const int prefixW = CLFViewText::displayWidth(firstPrefix);
+    const int avail = std::max(1, width - prefixW);
+
+    if (!options.m_detailed) {
+        const std::string body = CLFViewText::truncateToWidth(rawContent, avail);
+        out.push_back(CLFViewRenderedLine{firstPrefix + body, tone});
+        return;
+    }
+
+    if (rawContent.empty()) {
+        out.push_back(CLFViewRenderedLine{firstPrefix, tone});
+        return;
+    }
+    const std::vector<std::string> wrapped = CLFViewText::wrapToWidth(rawContent, avail);
+    const std::string contPrefix = spacesOfWidth(prefixW);
+    for (std::size_t i = 0; i < wrapped.size(); ++i) {
+        out.push_back(CLFViewRenderedLine{
+            (i == 0 ? firstPrefix : contPrefix) + wrapped[i], tone});
+    }
+}
+
+// 把一段已经是纯文本的安全内容按行追加（用户/助手正文用）。
+void appendBodyLines(std::vector<CLFViewRenderedLine>& out,
+                     const std::vector<CLFViewLine>& lines,
+                     const std::string& fallbackText,
+                     const std::string& prefix,
+                     CLFViewTone defaultTone,
+                     const CLFViewRenderOptions& options) {
+    if (!lines.empty()) {
+        for (const auto& line : lines) {
+            appendStyled(out, line.m_text, prefix, line.m_tone == CLFViewTone::Normal ? defaultTone : line.m_tone, options);
+        }
+        return;
+    }
+    for (const auto& raw : splitRawLines(fallbackText)) {
+        appendStyled(out, raw, prefix, defaultTone, options);
+    }
+}
+
+} // namespace
+
+std::vector<CLFViewRenderedLine> CLFViewRenderer::render(
+    const std::vector<CLFViewBlock>& blocks, const CLFViewRenderOptions& options) {
+    std::vector<CLFViewRenderedLine> out;
+    for (const auto& block : blocks) {
+        switch (block.m_kind) {
+            case CLFViewBlockKind::User: {
+                const std::string prefix = options.m_asciiSymbols ? "> " : "❯ ";
+                appendBodyLines(out, block.m_lines, block.m_copyText, prefix,
+                                CLFViewTone::Normal, options);
+                break;
+            }
+            case CLFViewBlockKind::Assistant: {
+                appendBodyLines(out, block.m_lines, block.m_copyText, "",
+                                CLFViewTone::Normal, options);
+                break;
+            }
+            default: {
+                const CLFViewTone mainTone = toneForStatus(block.m_status);
+                if (!block.m_title.empty()) {
+                    std::string title = block.m_title;
+                    if (options.m_asciiSymbols) title = asciiizeTitle(title);
+                    appendStyled(out, title, "", mainTone, options);
+                }
+                for (const auto& line : block.m_lines) {
+                    appendStyled(out, line.m_text, "  ", line.m_tone, options);
+                }
+                if (options.m_detailed && !block.m_copyText.empty()
+                    && block.m_kind != CLFViewBlockKind::Assistant
+                    && block.m_kind != CLFViewBlockKind::User) {
+                    // 详细视图展示已保留的干净 copyText（仍受宽度硬换行约束）。
+                    for (const auto& raw : splitRawLines(block.m_copyText)) {
+                        appendStyled(out, raw, "  ", CLFViewTone::Muted, options);
+                    }
+                }
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+std::vector<CLFViewRenderedLine> CLFViewRenderer::render(
+    const CLFViewStore& store, const CLFViewRenderOptions& options) {
+    return render(store.blocks(), options);
+}
+
+} // namespace CLF::CLFTUI
