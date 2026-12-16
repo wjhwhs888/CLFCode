@@ -3,6 +3,7 @@
 #include "CLFView/CLFUiProjector.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <string>
 #include <utility>
 #include <vector>
@@ -98,6 +99,15 @@ std::string toSingleStatusLine(const std::string& safe) {
         out.push_back(ch);
     }
     return out;
+}
+
+// §13.1 字节大小：1024 进制；<1024 显示 "N B"，否则一位小数 "X.Y KB"。
+std::string formatByteSize(long long bytes) {
+    if (bytes < 0) return std::string();
+    if (bytes < 1024) return std::to_string(bytes) + " B";
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%.1f KB", static_cast<double>(bytes) / 1024.0);
+    return std::string(buf);
 }
 
 std::string makeToolTitle(const char* prefix, const std::string& nameRaw,
@@ -355,6 +365,20 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
                        && meta.m_failureKind == CLFToolFailureKind::ProcessExit
                        && meta.m_processExitCode.has_value()) {
                 b.m_title += " · 退出 " + std::to_string(*meta.m_processExitCode);
+            }
+        }
+
+        // read_file 正式摘要（§13.1）：实际范围（非请求上限）、实际返回行数、
+        // 1024 进制大小；缺失/未知字段直接省略，不猜总数也不输出文件正文。
+        if (name == "read_file" && meta.m_outcome == CLFToolOutcome::Success
+            && meta.m_readReturnedLineCount >= 0) {
+            if (meta.m_readStartLine > 0 && meta.m_readEndLine >= meta.m_readStartLine) {
+                b.m_title += ":" + std::to_string(meta.m_readStartLine)
+                           + "-" + std::to_string(meta.m_readEndLine);
+            }
+            b.m_title += " · " + std::to_string(meta.m_readReturnedLineCount) + " 行";
+            if (meta.m_readSizeBytes >= 0) {
+                b.m_title += " · " + formatByteSize(meta.m_readSizeBytes);
             }
         }
 

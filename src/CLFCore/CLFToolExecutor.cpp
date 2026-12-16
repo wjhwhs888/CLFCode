@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <nlohmann/json.hpp>
 
 #include "CLFCapabilities/FileOps/CLFDiff.hpp"
@@ -1220,6 +1221,68 @@ CLF::CLFTypes::CLFToolOutcomeMeta buildHandlerOutcomeMeta(
     return m;
 }
 
+// read_file 实际返回行数：与 CLFTextUtil::sliceLines 的 getline 行语义一致
+// （尾随换行不额外产生空行；空内容 0 行）。
+int countGetlineLines(const std::string& text) {
+    int count = 0;
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+        ++count;
+        const std::size_t nl = text.find('\n', pos);
+        if (nl == std::string::npos) break;
+        pos = nl + 1;
+    }
+    return count;
+}
+
+// §13.1 read_file 事实：从原始 args（offset/limit）+ 已返回的 content 推导实际范围，
+// 不修改 handler 返回文本/模型可见内容。仅完整读取（offset<=0 && limit<=0）能
+// 可靠得到 totalLineCount；局部读取 total 保持 -1（不猜）。图片结果不算行文本。
+void enrichReadFileFacts(CLF::CLFTypes::CLFToolOutcomeMeta& meta,
+                         const std::string& argsJson,
+                         const std::string& resultContent,
+                         bool hasImages) {
+    if (meta.m_outcome != CLF::CLFTypes::CLFToolOutcome::Success || hasImages) return;
+    try {
+        const auto args = nlohmann::json::parse(argsJson);
+        const auto res = nlohmann::json::parse(resultContent);
+        if (!args.is_object() || !res.is_object()) return;
+        if (!res.contains("content") || !res["content"].is_string()) return;
+        int offset = 0;
+        int limit = 0;
+        if (args.contains("offset") && args["offset"].is_number_integer())
+            offset = args["offset"].get<int>();
+        if (args.contains("limit") && args["limit"].is_number_integer())
+            limit = args["limit"].get<int>();
+
+        const std::string content = res["content"].get<std::string>();
+        const int returned = countGetlineLines(content);
+        const int startIdx = offset > 0 ? offset : 0;
+        meta.m_readReturnedLineCount = returned;
+        if (returned > 0) {
+            meta.m_readStartLine = startIdx + 1;
+            meta.m_readEndLine = startIdx + returned;
+        } else {
+            meta.m_readStartLine = 0;
+            meta.m_readEndLine = 0;
+        }
+        if (offset <= 0 && limit <= 0) {
+            meta.m_readTotalLineCount = returned;
+        }
+        meta.m_readTruncated = offset > 0
+            || (meta.m_readTotalLineCount >= 0 && returned < meta.m_readTotalLineCount);
+
+        const std::string path = args.value("path", std::string());
+        if (!path.empty()) {
+            std::error_code ec;
+            const auto size = std::filesystem::file_size(std::filesystem::u8path(path), ec);
+            if (!ec) meta.m_readSizeBytes = static_cast<long long>(size);
+        }
+    } catch (...) {
+        // 事实解析失败保持缺省（-1/0/false），不改变工具结果/outcome。
+    }
+}
+
 } // namespace
 
 // finalize — 提交游标内（模型序串行）：结果格式化 + 统计/详情行 +
@@ -1258,10 +1321,12 @@ CLFToolExecutor::FinalizeOutcome CLFToolExecutor::finalize(
         std::string displayResult;
         const auto cuaView = pc.isCuaTool ? classifyComputerUseResult(out.result.m_content)
                                           : CLFToolExecutor::CuaResultView{};
-        const CLF::CLFTypes::CLFToolOutcomeMeta outcomeMeta =
+        CLF::CLFTypes::CLFToolOutcomeMeta outcomeMeta =
             buildHandlerOutcomeMeta(raw, cuaView,
                                     pc.isCuaTool && !cuaView.status.empty(),
                                     out.result.m_content, call.m_name);
+        enrichReadFileFacts(outcomeMeta, call.m_arguments, out.result.m_content,
+                            !out.result.m_images.empty());
         if (pc.isCuaTool && !cuaView.status.empty()) {
             const std::string tail = "(" + pc.keyParam + ")";
             if (cuaView.status == "captured") {

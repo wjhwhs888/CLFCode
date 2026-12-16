@@ -5,6 +5,9 @@
 #include <boost/ut.hpp>
 
 #include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -543,7 +546,8 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
             std::vector<CLF::CLFCore::CLFToolResult> results;
         };
         auto runTool = [](const std::string& name, const std::string& resultJson,
-                          bool throws) -> Captured {
+                          bool throws,
+                          const std::string& argsJson = R"({"path":"note.txt"})") -> Captured {
             std::vector<CLFTool> tools;
             CLFTool t;
             t.m_name = name;
@@ -569,7 +573,7 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
             CLF::CLFCore::CLFToolCall call;
             call.m_id = "call-ui";
             call.m_name = name;
-            call.m_arguments = R"({"path":"note.txt"})";
+            call.m_arguments = argsJson;
             cap.results = h.execute({call});
             h.bus.drainAll();
             sub.unsubscribe();
@@ -592,6 +596,12 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                     expect(m.m_durationMs >= 0);
                     expect(!m.m_notExecuted);
                     expect(!m.m_blocked);
+                    // read_file 事实：完整读取 "data" 一行（note.txt 不一定存在→size 未知不猜）
+                    expect(m.m_readReturnedLineCount == 1);
+                    expect(m.m_readStartLine == 1);
+                    expect(m.m_readEndLine == 1);
+                    expect(m.m_readTotalLineCount == 1);
+                    expect(!m.m_readTruncated);
                 }
                 expect(ev.m_toolInvocation.has_value());
                 if (ev.m_toolInvocation) {
@@ -606,6 +616,85 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                 expect(c.started[0].m_toolInvocation->m_safeName == std::string("read_file"));
                 expect(c.started[0].m_toolInvocation->m_safeTarget == std::string("note.txt"));
             }
+        }
+
+        // read_file 事实：真实临时文件大小/完整读取/局部 offset+limit/越界返回0；
+        // 不改变模型可见的 handler result JSON（事实由 ToolExecutor 根据原始 args+content 推导）。
+        {
+            namespace fs = std::filesystem;
+            const fs::path tmp = fs::temp_directory_path()
+                / ("clf_qa_ui_readfacts_" + std::to_string(
+                       std::chrono::steady_clock::now().time_since_epoch().count()) + ".txt");
+            const std::string fileContent = "line1\nline2\nline3\nline4\nline5\n";
+            {
+                std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+                f << fileContent;
+            }
+            const std::string path = tmp.string();
+            const std::string fullJson = nlohmann::json{{"success", true}, {"content", fileContent}}.dump();
+            const std::string sliceJson = nlohmann::json{{"success", true}, {"content", "line2\nline3\n"}}.dump();
+            const std::string emptyJson = nlohmann::json{{"success", true}, {"content", ""}}.dump();
+
+            // 完整读取：total/returned/范围/大小已知，未截断
+            Captured c = runTool("read_file", fullJson, false,
+                                 nlohmann::json{{"path", path}}.dump());
+            expect(c.finished.size() == 1_ul && c.finished[0].m_toolOutcome.has_value());
+            if (!c.finished.empty() && c.finished[0].m_toolOutcome) {
+                const auto& m = *c.finished[0].m_toolOutcome;
+                expect(m.m_readReturnedLineCount == 5);
+                expect(m.m_readStartLine == 1);
+                expect(m.m_readEndLine == 5);
+                expect(m.m_readTotalLineCount == 5);
+                expect(m.m_readSizeBytes == static_cast<long long>(fileContent.size()));
+                expect(!m.m_readTruncated);
+            }
+            // 模型可见 tool result 内容保持 handler JSON 原样（无 meta 字段混入）
+            expect(c.results.size() == 1_ul && c.results[0].m_content == fullJson);
+
+            // 局部读取 offset=1 limit=2（实际返回第2-3行）：total 未知=-1，truncated=true
+            Captured sl = runTool("read_file", sliceJson, false,
+                                  nlohmann::json{{"path", path}, {"offset", 1}, {"limit", 2}}.dump());
+            expect(sl.finished.size() == 1_ul && sl.finished[0].m_toolOutcome.has_value());
+            if (!sl.finished.empty() && sl.finished[0].m_toolOutcome) {
+                const auto& m = *sl.finished[0].m_toolOutcome;
+                expect(m.m_readReturnedLineCount == 2);
+                expect(m.m_readStartLine == 2);
+                expect(m.m_readEndLine == 3);
+                expect(m.m_readTotalLineCount == -1);
+                expect(m.m_readSizeBytes == static_cast<long long>(fileContent.size()));
+                expect(m.m_readTruncated);
+            }
+
+            // 越界 offset：返回0行/无范围，truncated=true，size 仍真实
+            Captured ov = runTool("read_file", emptyJson, false,
+                                  nlohmann::json{{"path", path}, {"offset", 10}, {"limit", 2}}.dump());
+            expect(ov.finished.size() == 1_ul && ov.finished[0].m_toolOutcome.has_value());
+            if (!ov.finished.empty() && ov.finished[0].m_toolOutcome) {
+                const auto& m = *ov.finished[0].m_toolOutcome;
+                expect(m.m_readReturnedLineCount == 0);
+                expect(m.m_readStartLine == 0);
+                expect(m.m_readEndLine == 0);
+                expect(m.m_readTotalLineCount == -1);
+                expect(m.m_readTruncated);
+            }
+
+            // 路径不存在：size 保持 -1（未知不造），行数仍可由返回内容得出
+            const fs::path missing = fs::temp_directory_path()
+                / ("clf_qa_ui_readfacts_missing_" + std::to_string(
+                       std::chrono::steady_clock::now().time_since_epoch().count()) + ".txt");
+            const std::string oneLineJson = nlohmann::json{{"success", true}, {"content", "only\n"}}.dump();
+            Captured miss = runTool("read_file", oneLineJson, false,
+                                    nlohmann::json{{"path", missing.string()}}.dump());
+            expect(miss.finished.size() == 1_ul && miss.finished[0].m_toolOutcome.has_value());
+            if (!miss.finished.empty() && miss.finished[0].m_toolOutcome) {
+                const auto& m = *miss.finished[0].m_toolOutcome;
+                expect(m.m_readReturnedLineCount == 1);
+                expect(m.m_readTotalLineCount == 1);
+                expect(m.m_readSizeBytes == -1);
+            }
+
+            std::error_code ec;
+            fs::remove(tmp, ec);
         }
 
         // 进程退出 0：Success + processExitCode=0

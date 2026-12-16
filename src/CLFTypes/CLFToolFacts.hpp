@@ -94,6 +94,14 @@ struct CLFToolOutcomeMeta {
     std::string m_stderr;                     // 原始 stderr 事实
     int m_stdoutLineCount = -1;               // CRLF/CR 归一 LF 后的非空行数；-1=未知
     int m_stderrLineCount = -1;
+
+    // —— read_file 专属（§13.1；缺失/未知保持 0/-1/false，不补造）——
+    int m_readStartLine = 0;                  // 实际返回起始行（1-based；0=无范围/未知）
+    int m_readEndLine = 0;                    // 实际返回结束行（含端点）
+    int m_readReturnedLineCount = -1;         // 实际返回行数；-1=未知
+    int m_readTotalLineCount = -1;            // 文件总行数（仅可靠时给出）；-1=未知
+    long long m_readSizeBytes = -1;           // 文件字节大小；-1=未知
+    bool m_readTruncated = false;             // 返回内容只是文件的一部分
 };
 
 } // namespace CLF::CLFTypes

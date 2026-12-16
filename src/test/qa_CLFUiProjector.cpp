@@ -693,6 +693,62 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
         expect(b.m_lines.size() == 1_ul && b.m_lines[0].m_text == std::string("\\x1B[31mred"));
         expect(b.m_lines.size() == 1_ul && b.m_lines[0].m_text.find('\x1B') == std::string::npos);
     };
+
+    "read_file 正式摘要：实际范围/返回行数/1024进制大小；缺失字段省略；不输出正文"_test = [] {
+        using CLF::CLFTypes::CLFToolOutcome;
+        using CLF::CLFTypes::CLFToolFailureKind;
+        auto produce = [](const std::string& target,
+                          int start, int end, int returned, int total,
+                          long long sizeBytes, bool truncated) -> CLFViewBlock {
+            CLFUiProjector p;
+            p.project(toolStarted("t-read", "c-read", "read_file", target));
+            CLFAgentEvent ev = toolFinished("t-read", "c-read", "read_file", true);
+            CLF::CLFTypes::CLFToolOutcomeMeta m;
+            m.m_outcome = CLFToolOutcome::Success;
+            m.m_failureKind = CLFToolFailureKind::None;
+            m.m_durationMs = 12;
+            m.m_readStartLine = start;
+            m.m_readEndLine = end;
+            m.m_readReturnedLineCount = returned;
+            m.m_readTotalLineCount = total;
+            m.m_readSizeBytes = sizeBytes;
+            m.m_readTruncated = truncated;
+            ev.m_toolOutcome = m;
+            ev.m_summary = R"({"success":true,"content":"SECRET-BODY-MUST-NOT-IN-COMPACT"})";
+            auto out = p.project(ev);
+            expect(out.size() == 1_ul);
+            return out.empty() ? CLFViewBlock{} : out[0].m_block;
+        };
+
+        // 完整读取 20 行/1200B：路径范围、返回行数、1.2 KB；正文绝不进 compact lines
+        CLFViewBlock b = produce("src/a.cpp", 1, 20, 20, 100, 1200, false);
+        expect(b.m_status == CLFViewBlockStatus::Ok);
+        expect(b.m_title == std::string("✓ read_file src/a.cpp:1-20 · 20 行 · 1.2 KB"));
+        expect(b.m_lines.empty());   // compact 不包含正文数据行
+
+        // 局部实际范围（请求上限不冒充实测）：5-8 行，大小 <1024 → B
+        b = produce("src/b.cpp", 5, 8, 4, -1, 512, true);
+        expect(b.m_title == std::string("✓ read_file src/b.cpp:5-8 · 4 行 · 512 B"));
+
+        // 0 行返回：不显示 0-0 范围，但显示 0 行 + 真实大小
+        b = produce("src/empty.cpp", 0, 0, 0, 0, 0, false);
+        expect(b.m_title == std::string("✓ read_file src/empty.cpp · 0 行 · 0 B"));
+
+        // size 未知：省略大小；total 未知/已知不影响返回行数与范围
+        b = produce("src/unknown.cpp", 1, 3, 3, -1, -1, false);
+        expect(b.m_title == std::string("✓ read_file src/unknown.cpp:1-3 · 3 行"));
+
+        // returnedLineCount 未知(-1)：不造行数/范围/大小，只保留基础安全标题
+        b = produce("src/old.cpp", 0, 0, -1, -1, -1, false);
+        expect(b.m_title == std::string("✓ read_file src/old.cpp"));
+        expect(b.m_lines.empty());
+
+        // 1024 进制边界：1023 B → "1023 B"；1024 B → "1.0 KB"
+        b = produce("src/b1.cpp", 1, 1, 1, 1, 1023, false);
+        expect(b.m_title == std::string("✓ read_file src/b1.cpp:1-1 · 1 行 · 1023 B"));
+        b = produce("src/b2.cpp", 1, 1, 1, 1, 1024, false);
+        expect(b.m_title == std::string("✓ read_file src/b2.cpp:1-1 · 1 行 · 1.0 KB"));
+    };
 };
 
 int main() {}
