@@ -13,6 +13,11 @@
 专用证据 `testCLFCode/subagent_test/results/cua-M04-20261216/`。CUA 启动真实 TUI 并派发子任务 `exit-ping`（`sub-f6ad461d`）运行 `ping -n 60 127.0.0.1`。运行期外部记录：`ping`=1，`CLFCode` PID=12076（`01-child-running.png`）。随后输入 `/exit` → 界面「会话已保存。再见 — CLFCode」并回到 PowerShell（`02-after-exit.png`，脚本等待 3024ms 内已返回）。日志：`12:29:14 [Submit] entry, input=/exit` 同秒 `[Turn] interrupted`；无超时挂住。退出后外部 `ping`=0、`CLFCode`=0，无残留。父 jsonl：`subagent_launch=1,subagent_finish=1`；finish `taskId=sub-f6ad461d,status=cancelled,cancelSource=exit,durationMs=12603,textLen=0`。**CUA 初步判定 PASS**（最终用户签认）。
 
 ## 其余 M（待逐项实测）
+### M07 插件 quiesce — PASS
+
+专用证据 `testCLFCode/subagent_test/results/cua-M07-20261216/`。CUA 启动真实 TUI，派发 `quiesce-ping`（`sub-ae74afda`）运行 `ping -n 15 127.0.0.1`。子任务运行中 `01b-unload-busy.png`：输入 `/plugin unload tools.fileops` →「✗ 对话进行中—回合结束后再执行 /plugin unload」（quiesce 拒绝，未卸载）。等待 22s 后 `02-after-finish.png`：子任务 completed（15s · 5998 tok）并自动唤醒父级汇报 ping 全部收到；随后再输入 `/plugin unload tools.fileops` → `03-unload-idle.png`「✓ 已 unload: tools.fileops」，无 DLL 卸载崩溃；`04-exit.png` 正常退出。外部 `ping`=0、`CLFCode`=0。父 jsonl：launch=1/finish=1 completed tokens=5998，turn=2（原回合+自动唤醒汇报）。**CUA 初步判定 PASS**（最终用户签认）。
+
+## 其余 M（待逐项实测）
 - **M02 `/subagent` 四形态（部分 PASS，尚缺 kill all CUA）**：为补齐“最近完成”显示，Manager 增 `listRecent()`（终态 onTerminal 保留最近20，含 Completed/Failed/Cancelled、durationMs、tokens）；`/subagent list` 现在分 Running 与「最近完成」两段。CUA 实测（证据 `testCLFCode/subagent_test/results/cua-M02-20261216/`，专用工作区）：
   - `01-dispatched.png`：真实派发子任务 `sub-87692e6b long-ping`，子代理进入长命令；
   - `02-list-running.png`：输入 `/subagent` 显示 `sub-87692e6b · long-ping · Running · depth 1 · 10s`；
@@ -24,4 +29,4 @@
 ### M02 补充：运行中 `/subagent kill all` — PASS（最终 M02=PASS）
 专用证据 `testCLFCode/subagent_test/results/cua-M02b-20261216/`。CUA 输入提示派两个并行长命令子代理，真实模型 `subagent` 两次：`sub-f2665df3 long-a`、`sub-f4af3609 long-b`，运行期外部 `Get-Process ping`=2（`01-two-running.png`）。随后输入 `/subagent kill all` → 界面「已请求取消 2 个子任务」（`02c-kill-all-success.png`），再做 `/exit` 正常退出（`03-exit.png`）。退出后结构化证据：父 jsonl `subagent_launch=2, subagent_finish=2`，两条 finish 均 `status=cancelled, cancelSource=kill, durationMs=35135`；外部 `ping`=0、`CLFCode`=0。结合 M01/M02 的 off/on、Running 列表、kill id 与最近完成显示，**M02 四形态整体 PASS**（CUA 输入时 pressKey Enter 偶尔未提交，改用点击输入区 + typeText('\n') 可提交，属验收输入适配不是产品问题）。
 
-- 结论：L3/M 目前 **M01 PASS、M02 PASS、M04 PASS**；M03、M05–M11 未全部完成，不能宣称最终验收或签认。
+- 结论：L3/M 目前 **M01 PASS、M02 PASS、M04 PASS、M07 PASS**；M03、M05、M06、M08–M11 未全部完成，不能宣称最终验收或签认。
