@@ -72,6 +72,9 @@ public:
     int  run();
     void submit(const std::string& input);
     void cycleMode();
+    // Ctrl+O：rich 视图全局 compact/detailed 切换（同一 store 重渲染；返回是否已处理）。
+    // legacy/plain 无 view adapter 时返回 false（不吞普通输入路径）。
+    bool toggleDetailedView();
     // B：后台完成唤醒泵（InputHandler 在 Event::Custom + idle 时调用；qa 直接驱动）
     bool pollBackgroundWake(CLFAsyncSubmit& asyncSubmit);
     // S4：子任务完成唤醒泵（InputHandler idle 时在主线程调用；qa 可直接驱动）

@@ -192,6 +192,53 @@ const boost::ut::suite<"CLFViewTerminalAdapter"> tests = [] {
         expect(legacySnap.lines.size() == 1_ul
                && legacySnap.lines[0] == std::string("● thought legacy summary"));
     };
+
+    "Ctrl+O detailed 投影：同一 store 重渲染（块数/revision 不变），长文完整可见；再次切回 compact"_test = [] {
+        CLFEventBus bus{false};
+        CLFTerminal terminal;
+        CLFViewTerminalAdapter adapter(&bus, &terminal, false);
+
+        std::string longAnswer(1000, 'A');
+        longAnswer += "ZZZTAIL";
+        send(bus, started("td", "hi"));
+        send(bus, finished("td", longAnswer));
+        const std::vector<std::string> compactLines = terminal.contentSnapshot().lines;
+        expect(compactLines.size() == 2_ul);
+        const std::string compactJoined = compactLines.empty() ? "" :
+            [&] { std::string s; for (const auto& l : compactLines) s += l + "\n"; return s; }();
+        expect(compactJoined.find("ZZZTAIL") == std::string::npos);   // 紧凑截断隐藏长尾
+        const std::size_t blocksBefore = adapter.store().blockCount();
+        const auto revBefore = adapter.store().revision();
+        expect(blocksBefore == 2_ul);
+
+        expect(adapter.toggleDetailed());
+        expect(adapter.isDetailed());
+        auto detailed = terminal.contentSnapshot().lines;
+        expect(detailed.size() > compactLines.size());   // 硬换行展开多行
+        std::string detailedJoined;
+        for (const auto& l : detailed) detailedJoined += l + "\n";
+        expect(detailedJoined.find("ZZZTAIL") != std::string::npos);   // 不丢尾
+        expect(detailedJoined.find("AAAAA") != std::string::npos);
+        expect(adapter.store().blockCount() == blocksBefore);   // 同一 store，不产生第二套块
+        expect(adapter.store().revision() == revBefore);
+
+        // 再切回 compact：恢复同样行集合，store 未变
+        expect(!adapter.toggleDetailed());
+        expect(!adapter.isDetailed());
+        expect(terminal.contentSnapshot().lines == compactLines);
+        expect(adapter.store().blockCount() == blocksBefore);
+        expect(adapter.store().revision() == revBefore);
+
+        // detailed 状态下新事件仍按 detailed 重渲染（状态不丢）
+        expect(adapter.toggleDetailed());
+        send(bus, started("td2", "next"));
+        auto after = terminal.contentSnapshot().lines;
+        expect(after.size() > detailed.size());   // 新增 user 行在 detailed 视图
+        expect(adapter.isDetailed());
+        adapter.setDetailed(false);
+        expect(!adapter.isDetailed());
+        expect(terminal.contentSnapshot().lines.size() == compactLines.size() + 1u);
+    };
 };
 
 int main() {}

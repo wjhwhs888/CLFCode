@@ -795,6 +795,12 @@ void CLFRepl::submit(const std::string& input) {
 // 分册 2 块 1（设计 5.2）：confirmDialog 删除——confirm 走总线路径
 // （ConfirmRequested → 适配器 → Terminal::confirm → ConfirmResponse）
 
+bool CLFRepl::toggleDetailedView() {
+    if (!m_viewAdapter) return false;
+    m_viewAdapter->toggleDetailed();
+    return true;
+}
+
 void CLFRepl::cycleMode() {
     auto next = CLFSecurityPolicy::nextMode(
         CLFSecurityPolicy::modeFromString(m_agent.getSecurityModeName()));

@@ -354,6 +354,15 @@ bool CLFInputHandler::handle(ftxui::Event e) {
         return true;
     }
 
+    // Ctrl+O：rich 视图全局详细 transcript 切换（只读；不插字/不取消回合/
+    // 不清输入）。确认栏激活分支此前已拦截（确认键优先）；拖选态在此前
+    // 已消费（拖选优先原语义）；legacy/plain 无 view adapter → 返回 false
+    // 放行原路径（no-op/原按键语义）。
+    if (e == ftxui::Event::CtrlO) {
+        if (m_repl.toggleDetailedView()) return true;
+        return false;
+    }
+
     // Ctrl+T: 切换思考过程显示/隐藏
     if (e == ftxui::Event::CtrlT) {
         m_showThinking = !m_showThinking;

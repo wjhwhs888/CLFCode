@@ -43,6 +43,12 @@ public:
     void reset();
     const CLFViewStore& store() const noexcept { return m_store; }
 
+    // Ctrl+O：切整个 transcript 的 compact/detailed 投影（同一 store，不另建块）。
+    // 返回切换后的 detailed 状态；可在流式/busy 时调用（mutex 与事件串行）。
+    bool toggleDetailed();
+    void setDetailed(bool detailed);
+    bool isDetailed() const;
+
 private:
     void onEvent(const CLF::CLFTypes::CLFAgentEvent& ev);
     void rerenderLocked();
@@ -50,6 +56,7 @@ private:
     CLF::CLFTypes::CLFEventBus* m_bus = nullptr;
     CLFTerminal* m_terminal = nullptr;
     bool m_colorEnabled = false;
+    bool m_detailed = false;   // Ctrl+O 投影（同一 store，不产生第二套块）
     CLF::CLFView::CLFUiProjector m_projector;
     CLFViewStore m_store;
     mutable std::mutex m_mutex;

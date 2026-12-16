@@ -75,7 +75,7 @@ void CLFViewTerminalAdapter::onEvent(const CLFAgentEvent& ev) {
 void CLFViewTerminalAdapter::rerenderLocked() {
     CLFViewRenderOptions options;
     options.m_width = currentTerminalWidth();
-    options.m_detailed = false;             // Ctrl+O 详细视图后续批次接线
+    options.m_detailed = m_detailed;        // Ctrl+O 全局详细投影（同 store 重渲染）
     options.m_asciiSymbols = !m_colorEnabled;
 
     const auto rendered = CLFViewRenderer::render(m_store, options);
@@ -92,6 +92,25 @@ void CLFViewTerminalAdapter::reset() {
     m_projector.reset();
     m_store.reset();
     if (m_terminal) m_terminal->clearViewTranscript();
+}
+
+bool CLFViewTerminalAdapter::toggleDetailed() {
+    std::lock_guard<std::mutex> lk(m_mutex);
+    m_detailed = !m_detailed;
+    if (m_terminal) rerenderLocked();
+    return m_detailed;
+}
+
+void CLFViewTerminalAdapter::setDetailed(bool detailed) {
+    std::lock_guard<std::mutex> lk(m_mutex);
+    if (m_detailed == detailed) return;
+    m_detailed = detailed;
+    if (m_terminal) rerenderLocked();
+}
+
+bool CLFViewTerminalAdapter::isDetailed() const {
+    std::lock_guard<std::mutex> lk(m_mutex);
+    return m_detailed;
 }
 
 } // namespace CLF::CLFTUI
