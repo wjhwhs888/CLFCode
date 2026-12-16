@@ -259,6 +259,53 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         for (const auto& line : td) if (line.m_text == "  raw copy line" && line.m_tone == CLFViewTone::Muted) muted = true;
         expect(muted);
     };
+
+    "ui.verbose：工具 copyText 实时内联（硬换行完整）但助手仍紧凑；与 detailed 同开不重复"_test = [] {
+        CLFViewBlock assistant;
+        assistant.m_blockId = "assistant:t"; assistant.m_turnId = "t";
+        assistant.m_kind = CLFViewBlockKind::Assistant;
+        assistant.m_status = CLFViewBlockStatus::Ok;
+        const std::string longText = std::string(120, 'A') + "ASSTAIL";
+        assistant.m_lines.push_back(CLFViewLine{longText, CLFViewTone::Normal});
+
+        CLFViewBlock tool;
+        tool.m_blockId = "tool:c"; tool.m_turnId = "t"; tool.m_callId = "c";
+        tool.m_kind = CLFViewBlockKind::ToolInvocation;
+        tool.m_status = CLFViewBlockStatus::Ok;
+        tool.m_title = "✓ tool x";
+        tool.m_lines.push_back(CLFViewLine{"summary line", CLFViewTone::Normal});
+        tool.m_copyText = std::string("RAWCOPY") + std::string(100, 'B') + "VVTAIL";
+        const std::vector<CLFViewBlock> blocks{assistant, tool};
+
+        auto compact = CLFViewRenderer::render(blocks, CLFViewRenderOptions{40, false, false, false});
+        const std::string cj = joinLines(compact);
+        expect(cj.find("ASSTAIL") == std::string::npos);   // 助手紧凑截断
+        expect(cj.find("RAWCOPY") == std::string::npos);   // 默认不展开工具 copyText
+
+        CLFViewRenderOptions verboseOpt; verboseOpt.m_width = 40; verboseOpt.m_verbose = true;
+        auto verbose = CLFViewRenderer::render(blocks, verboseOpt);
+        const std::string vj = joinLines(verbose);
+        expect(vj.find("RAWCOPY") != std::string::npos);   // verbose 内联工具明细
+        expect(vj.find("VVTAIL") != std::string::npos);    // 硬换行不丢尾
+        expect(vj.find("ASSTAIL") == std::string::npos);   // 助手仍是紧凑投影（非全局详细）
+        int rawCount = 0;
+        for (const auto& line : verbose) {
+            if (line.m_text.find("RAWCOPY") != std::string::npos
+                && line.m_tone == CLFViewTone::Muted) ++rawCount;
+        }
+        expect(rawCount == 1);
+        // verbose 的工具明细续行也遵守宽度
+        for (const auto& line : verbose) expect(CLFViewText::displayWidth(line.m_text) <= 40);
+
+        CLFViewRenderOptions both = verboseOpt; both.m_detailed = true;
+        auto bothLines = CLFViewRenderer::render(blocks, both);
+        int bothCount = 0;
+        for (const auto& line : bothLines) {
+            if (line.m_text.find("RAWCOPY") != std::string::npos) ++bothCount;
+        }
+        expect(bothCount == 1);                            // detailed+verbose 不重复展开
+        expect(joinLines(bothLines).find("ASSTAIL") != std::string::npos);   // detailed 全局换行
+    };
 };
 
 int main() {}

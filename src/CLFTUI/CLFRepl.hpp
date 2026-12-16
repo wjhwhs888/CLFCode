@@ -66,7 +66,8 @@ public:
             // UI 设计 v1.2 V1-C：rich 视图接线（默认 false=旧 FTXUI 转录路径，
             // 既有 qa 不受影响；main 按 resolveUi 的有效 render_mode 传入）。
             bool richView = false,
-            bool colorEnabled = false);
+            bool colorEnabled = false,
+            bool verboseUi = false);
     ~CLFRepl();
 
     int  run();

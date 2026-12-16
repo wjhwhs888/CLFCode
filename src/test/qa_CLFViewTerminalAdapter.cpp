@@ -239,6 +239,32 @@ const boost::ut::suite<"CLFViewTerminalAdapter"> tests = [] {
         expect(!adapter.isDetailed());
         expect(terminal.contentSnapshot().lines.size() == compactLines.size() + 1u);
     };
+
+    "adapter verbose 启动期 bool：工具 copyText 实时内联；默认 compact 不显示"_test = [] {
+        CLFEventBus bus{false};
+        CLFTerminal terminal;
+        CLFViewTerminalAdapter adapter(&bus, &terminal, false, /*verbose=*/true);
+        send(bus, started("tv", "hi"));
+        CLFAgentEvent ts;
+        ts.m_type = CLFEventType::ToolStarted; ts.m_turnId = "tv"; ts.m_callId = "cv";
+        ts.m_name = "probe_tool"; ts.m_argsPreview = "target";
+        send(bus, ts);
+        CLFAgentEvent tf;
+        tf.m_type = CLFEventType::ToolFinished; tf.m_turnId = "tv"; tf.m_callId = "cv";
+        tf.m_name = "probe_tool"; tf.m_ok = true; tf.m_summary = "RAWCOPY-VERBOSE-DATA";
+        CLFToolOutcomeMeta meta; meta.m_outcome = CLFToolOutcome::Success;
+        tf.m_toolOutcome = meta;
+        send(bus, tf);
+        auto snap = terminal.contentSnapshot().lines;
+        bool sawInline = false;
+        for (const auto& l : snap) if (l == std::string("  RAWCOPY-VERBOSE-DATA")) sawInline = true;
+        expect(sawInline);   // verbose：工具标题行后实时内联缩进 copyText
+        adapter.setDetailed(true);
+        int count = 0;
+        for (const auto& l : terminal.contentSnapshot().lines)
+            if (l.find("RAWCOPY-VERBOSE-DATA") != std::string::npos) ++count;
+        expect(count == 1);  // detailed+verbose 不重复
+    };
 };
 
 int main() {}

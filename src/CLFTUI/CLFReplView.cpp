@@ -78,6 +78,8 @@ ftxui::Element buildStyledLine(const std::string& plain,
         auto el = ftxui::text(s.text);
         switch (s.fg) {
         case 31: el = el | ftxui::color(ftxui::Color::Red); break;
+        case 32: el = el | ftxui::color(ftxui::Color::Green); break;      // rich tone Success/Added
+        case 33: el = el | ftxui::color(ftxui::Color::Yellow); break;     // rich tone Warning
         case 36: el = el | ftxui::color(ftxui::Color::Cyan); break;
         case 90: el = el | ftxui::color(ftxui::Color::GrayDark); break;
         case 96: el = el | ftxui::color(ftxui::Color::CyanLight); break;

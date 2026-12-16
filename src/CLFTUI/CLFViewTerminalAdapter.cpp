@@ -45,8 +45,8 @@ int currentTerminalWidth() {
 } // namespace
 
 CLFViewTerminalAdapter::CLFViewTerminalAdapter(CLFEventBus* bus, CLFTerminal* terminal,
-                                               bool colorEnabled)
-    : m_bus(bus), m_terminal(terminal), m_colorEnabled(colorEnabled) {
+                                               bool colorEnabled, bool verbose)
+    : m_bus(bus), m_terminal(terminal), m_colorEnabled(colorEnabled), m_verbose(verbose) {
     if (m_terminal) m_terminal->setRichViewEnabled(true);
     if (!m_bus) return;
     m_semanticSub = m_bus->subscribe(
@@ -76,6 +76,7 @@ void CLFViewTerminalAdapter::rerenderLocked() {
     CLFViewRenderOptions options;
     options.m_width = currentTerminalWidth();
     options.m_detailed = m_detailed;        // Ctrl+O 全局详细投影（同 store 重渲染）
+    options.m_verbose = m_verbose;          // ui.verbose：工具明细实时内联（启动期 bool）
     options.m_asciiSymbols = !m_colorEnabled;
 
     const auto rendered = CLFViewRenderer::render(m_store, options);

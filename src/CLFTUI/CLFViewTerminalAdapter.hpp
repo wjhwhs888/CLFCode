@@ -33,7 +33,8 @@ class CLFViewTerminalAdapter {
 public:
     CLFViewTerminalAdapter(CLF::CLFTypes::CLFEventBus* bus,
                            CLFTerminal* terminal,
-                           bool colorEnabled);
+                           bool colorEnabled,
+                           bool verbose = false);
     ~CLFViewTerminalAdapter();
 
     CLFViewTerminalAdapter(const CLFViewTerminalAdapter&) = delete;
@@ -57,6 +58,7 @@ private:
     CLFTerminal* m_terminal = nullptr;
     bool m_colorEnabled = false;
     bool m_detailed = false;   // Ctrl+O 投影（同一 store，不产生第二套块）
+    bool m_verbose = false;    // ui.verbose 启动期 bool：工具安全 copyText 实时内联（仅 rich）
     CLF::CLFView::CLFUiProjector m_projector;
     CLFViewStore m_store;
     mutable std::mutex m_mutex;

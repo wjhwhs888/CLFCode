@@ -330,6 +330,7 @@ int main(int argc, char* argv[]) {
                               backgroundShell.get(), subagentManager.get(),
                               uiResolution.m_renderMode
                                   == CLF::CLFCore::CLFUiRenderMode::Rich,
-                              uiResolution.m_colorEnabled);
+                              uiResolution.m_colorEnabled,
+                              config.m_ui.m_verbose);
     return repl.run();
 }

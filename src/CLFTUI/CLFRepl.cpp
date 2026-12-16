@@ -114,7 +114,7 @@ CLFRepl::CLFRepl(CLF::CLFCore::CLFAgentLoop& agent, const std::string& historyDi
                  CLF::CLFCore::CLFPluginManager* pluginManager,
                  CLF::CLFCore::CLFBackgroundShellManager* backgroundShell,
                  CLF::CLFCore::CLFSubagentManager* subagents,
-                 bool richView, bool colorEnabled)
+                 bool richView, bool colorEnabled, bool verboseUi)
     : m_agent(agent)
     , m_output(output)
     , m_historyDir(historyDir)
@@ -143,7 +143,7 @@ CLFRepl::CLFRepl(CLF::CLFCore::CLFAgentLoop& agent, const std::string& historyDi
         /*suppressTranscript=*/useRichView);
     if (useRichView) {
         m_viewAdapter = std::make_unique<CLFViewTerminalAdapter>(
-            m_eventBus.get(), richTerminal, colorEnabled);
+            m_eventBus.get(), richTerminal, colorEnabled, verboseUi);
     }
     m_sessionWriter = std::make_unique<CLF::CLFCore::CLFSessionWriter>(
         m_eventBus.get(),

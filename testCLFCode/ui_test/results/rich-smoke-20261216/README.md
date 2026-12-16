@@ -8,6 +8,7 @@
 - **证据截图**：
   - `rich-reply.png`：第1轮，用户 `> 只回复OK，不要调用工具`；助手正文 `OK`（同一 rich 视图转录层）；底部状态栏正常。
   - `rich-read_file-tool.png`：第2轮，用户 `> 请用 read_file 工具读取 VERSION 文件，并只回复文件内容。`；工具卡 `[OK] read_file VERSION:1-1 · 1 行 · 9 B`（无障碍色下 ASCII `[OK]` 对应 ✓）；助手最终回复 `v0.13.1`。
+  - `color-on-read_file.png`：后续颜色路径冒烟窗口 `CLFCodeColorSmoke`（子进程移除 `NO_COLOR`；日志 `UI display policy resolved: render_mode=rich color=on ...`）：同一 read_file 单轮显示 `> …`、绿色 `✓ read_file VERSION:1-1 · 1 行 · 9 B`、`v0.13.1`。发现并修正 `buildStyledLine` 原只映射 31/36/90/96、缺 32/33 → 首轮 color=on 仍无色；补 32→Green、33→Yellow 后复测成功。
   - `ctrl-o-detailed.png`：第三次窗口 `CLFCode UI smoke3`，read_file 单轮完成后按 `Ctrl+O`：rich transcript 切到 detailed——工具卡下出现缩进的 copyText（当前为原始 summary JSON `{"content":"v0.13.1\n","success":true}`，尚未美化成分区详情）。
   - `ctrl-o-compact-restored.png`：再按 `Ctrl+O` 恢复 compact（截图哈希与切换前 `805b1441…` 相同）：`[OK] read_file VERSION:1-1 · 1 行 · 9 B` 与 `v0.13.1`，无重复块。
   - `rich-order-fixed.png`：后续修复后的新窗口（`CLFCode UI smoke2`）单轮 read_file 请求：只显示 `> 请用 read_file…`、`[OK] read_file VERSION:1-1 · 1 行 · 9 B`、`v0.13.1` 与底部折叠思考摘要；不再出现 legacy `● thought … / ↳ read_file(VERSION)` 行，时序正常。

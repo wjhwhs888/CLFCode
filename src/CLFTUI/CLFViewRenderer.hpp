@@ -22,9 +22,10 @@ namespace CLF::CLFTUI {
 class CLFViewStore;
 
 struct CLFViewRenderOptions {
-    int  m_width = 80;          // 目标显示宽度（列）
-    bool m_detailed = false;    // Ctrl+O 全局详细视图
+    int  m_width = 80;           // 目标显示宽度（列）
+    bool m_detailed = false;     // Ctrl+O 全局详细视图
     bool m_asciiSymbols = false; // 无色/ASCII 兜底标题前缀
+    bool m_verbose = false;      // ui.verbose 调试：工具块实时内联完整安全 copyText
 };
 
 struct CLFViewRenderedLine {

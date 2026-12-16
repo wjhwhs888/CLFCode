@@ -144,12 +144,16 @@ std::vector<CLFViewRenderedLine> CLFViewRenderer::render(
                 for (const auto& line : block.m_lines) {
                     appendStyled(out, line.m_text, "  ", line.m_tone, options);
                 }
-                if (options.m_detailed && !block.m_copyText.empty()
+                if ((options.m_detailed || options.m_verbose) && !block.m_copyText.empty()
                     && block.m_kind != CLFViewBlockKind::Assistant
                     && block.m_kind != CLFViewBlockKind::User) {
-                    // 详细视图展示已保留的干净 copyText（仍受宽度硬换行约束）。
+                    // 详细视图（Ctrl+O）与 ui.verbose 调试模式都内联已保留的干净
+                    // copyText；verbose 不改变助手/用户行的紧凑投影，但工具明细
+                    // 仍按可用宽度硬换行完整显示（不截断丢内容）。同一块只展开一次。
+                    CLFViewRenderOptions copyOptions = options;
+                    copyOptions.m_detailed = true;
                     for (const auto& raw : splitRawLines(block.m_copyText)) {
-                        appendStyled(out, raw, "  ", CLFViewTone::Muted, options);
+                        appendStyled(out, raw, "  ", CLFViewTone::Muted, copyOptions);
                     }
                 }
                 break;
