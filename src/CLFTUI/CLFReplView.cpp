@@ -12,6 +12,8 @@
 #include "CLFTUI/CLFSelectionModel.hpp"
 #include "CLFTUI/CLFTerminal.hpp"
 #include "CLFTUI/CLFTipsBar.hpp"
+#include "CLFView/CLFActivityPanel.hpp"
+#include "CLFView/CLFActivityText.hpp"
 #include "CLFCore/CLFAgentLoop.hpp"
 #include "CLFCore/CLFConfigLoader.hpp"
 #include "CLFTypes/CLFTextUtil.hpp"   // A2：utf8SafeHead
@@ -415,9 +417,38 @@ ftxui::Element CLFReplView::render() {
     }
     auto todoPanel = ftxui::vbox(std::move(todoPanelElements));
 
+    // V2a：ActivityBar（仅 rich + 配置 activity_bar；仅 active 非空时占一行）。
+    ftxui::Element activityBar = ftxui::emptyElement();
+    ftxui::Element activityPanel = ftxui::emptyElement();
+    if (m_repl.m_viewAdapter) {
+        const auto activeItems = m_repl.m_activityHub.currentItems();
+        const std::string summary = CLF::CLFView::formatActivitySummary(activeItems);
+        if (m_repl.m_activityBarEnabled && !summary.empty()) {
+            activityBar = ftxui::text("  ⚡ " + summary + "  F2 查看")
+                        | ftxui::color(ftxui::Color::CyanLight);
+        }
+        if (m_repl.m_activityPanelOpen) {
+            ftxui::Elements rows;
+            rows.push_back(ftxui::text("  ● 活动任务（F2 关闭）") | ftxui::bold);
+            if (activeItems.empty()) {
+                rows.push_back(ftxui::text(std::string("  ") + CLF::CLFView::kActivityEmptyText)
+                              | ftxui::dim);
+            } else {
+                const auto panel = CLF::CLFView::buildActivityPanel(
+                    activeItems, static_cast<long long>(nowMs));
+                for (const auto& line : panel.m_lines) {
+                    rows.push_back(ftxui::text("  " + line) | ftxui::dim);
+                }
+            }
+            activityPanel = ftxui::vbox(std::move(rows));
+        }
+    }
+
     return ftxui::vbox({
         contentArea,
         todoPanel,
+        activityBar,
+        activityPanel,
         ftxui::vbox(std::move(progressElements)),
         statusLine,
         // A5：Tips 行——仅请求处理中显示（busy），空闲自动空 Element；

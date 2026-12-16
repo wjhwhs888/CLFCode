@@ -114,7 +114,7 @@ CLFRepl::CLFRepl(CLF::CLFCore::CLFAgentLoop& agent, const std::string& historyDi
                  CLF::CLFCore::CLFPluginManager* pluginManager,
                  CLF::CLFCore::CLFBackgroundShellManager* backgroundShell,
                  CLF::CLFCore::CLFSubagentManager* subagents,
-                 bool richView, bool colorEnabled, bool verboseUi)
+                 bool richView, bool colorEnabled, bool verboseUi, bool activityBar)
     : m_agent(agent)
     , m_output(output)
     , m_historyDir(historyDir)
@@ -132,6 +132,15 @@ CLFRepl::CLFRepl(CLF::CLFCore::CLFAgentLoop& agent, const std::string& historyDi
     // （双轨发射）。writer 经门面 lambda 查询活动文件——不暴露内部
     // CLFSessionFileCtx
     m_eventBus = std::make_unique<CLF::CLFTypes::CLFEventBus>();
+    m_activityBarEnabled = activityBar;
+    if (m_subagents) {
+        // 非拥有别名：main 保证 SubagentManager 长于 Repl；析构先注销再释放其他成员。
+        std::shared_ptr<CLF::CLFTypes::ICLFActivitySource> src(
+            static_cast<CLF::CLFTypes::ICLFActivitySource*>(m_subagents),
+            [](CLF::CLFTypes::ICLFActivitySource*) {});
+        m_activitySourceId = m_activityHub.registerSource(std::move(src));
+        m_activityHub.pump();   // 接受初始空快照
+    }
     // UI 设计 v1.2 V1-C：rich 视图只在显式请求且输出是真实 CLFTerminal 时启用；
     // mock/旧测试（richView=false）保持 legacy 输出完全不变。
     CLFTerminal* richTerminal = richView ? dynamic_cast<CLFTerminal*>(m_output) : nullptr;
@@ -211,7 +220,22 @@ CLFRepl::CLFRepl(CLF::CLFCore::CLFAgentLoop& agent, const std::string& historyDi
                                              m_eventBus.get());
 }
 
-CLFRepl::~CLFRepl() = default;
+CLFRepl::~CLFRepl() {
+    // 先断开 Subagent 通知并注销源（Manager 仍由 main 拥有且更长命）。
+    if (m_subagents) m_subagents->setActivityChangedNotifier(nullptr);
+    m_activityHub.clearDirtyNotifier();
+    if (m_activitySourceId != 0) {
+        m_activityHub.unregisterSource(m_activitySourceId);
+        m_activitySourceId = 0;
+    }
+}
+
+bool CLFRepl::toggleActivityPanel() {
+    // 仅 rich 新视图启用；legacy/plain 不吞 F2 原路径。
+    if (!m_viewAdapter) return false;
+    m_activityPanelOpen = !m_activityPanelOpen;
+    return true;
+}
 
 // ============================================================================
 // run() — FTXUI 主循环（A1 瘦壳：编排 + 装配 + 生命周期收尾）
@@ -273,7 +297,15 @@ int CLFRepl::run() {
                 m_subWakePending.store(true);
                 screen.PostEvent(ftxui::Event::Custom);
             });
+            // V2a：Manager 每次发布新活动快照后锁外通知 Hub dirty；Hub 的
+            // 唤醒只 PostEvent，真正 current()/pump 在 UI 主线程 render 前做。
+            m_subagents->setActivityChangedNotifier([this] {
+                m_activityHub.notifyChanged(m_activitySourceId);
+            });
         }
+        m_activityHub.setDirtyNotifier([&screen] {
+            screen.PostEvent(ftxui::Event::Custom);
+        });
         asyncSubmit.setOnIdle([this, &screen] {
             if (hasBackgroundWakeWork()) screen.PostEvent(ftxui::Event::Custom);
         });
@@ -347,7 +379,11 @@ int CLFRepl::run() {
         // ---- A1 拆分装配：Renderer → CLFReplView / CatchEvent → CLFInputHandler ----
         CLFReplView view(*this, terminal, inputText, input, confirmBar,
                          asyncSubmit, dbgEvt, escDbg);
-        auto ui = ftxui::Renderer(root, [&] { return view.render(); });
+        auto ui = ftxui::Renderer(root, [&] {
+            // UI 主/渲染线程唯一泵：只拉原子快照/小向量，不等 Manager 锁。
+            if (m_activityHub.isDirty()) m_activityHub.pump();
+            return view.render();
+        });
         CLFInputHandler inputHandler(*this, terminal, view, inputText, cursorPos,
                                      input, &screen, asyncSubmit, pasteCoalescer,
                                      dbgEvt, escDbg);
@@ -364,6 +400,8 @@ int CLFRepl::run() {
         // 应用直接退出）。清除后 Ctrl+C 以 0x03 字符事件到达 CatchEvent
         CLF::CLFCore::CLFPlatform::setRawInputMode();
         screen.Loop(handler);
+        if (m_subagents) m_subagents->setActivityChangedNotifier(nullptr);
+        m_activityHub.clearDirtyNotifier();
         if (m_backgroundShell) m_backgroundShell->setWakeCallback(nullptr);
         if (m_subagents) m_subagents->setWakeCallback(nullptr);
         asyncSubmit.setOnIdle(nullptr);

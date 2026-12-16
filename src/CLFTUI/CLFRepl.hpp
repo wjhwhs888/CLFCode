@@ -19,6 +19,7 @@
 #include "CLFTUI/CLFSelectionModel.hpp"
 #include "CLFTUI/CLFTerminal.hpp"   // ContentSnapshot 值成员需要完整类型
 #include "CLFTUI/CLFTipsBar.hpp"    // A5：Tips 行（unique_ptr 成员）
+#include "CLFView/CLFActivityHub.hpp" // V2a 活动源聚合（值成员）
 #include "CLFTUI/CLFTerminalEventAdapter.hpp"  // 事件化重构装配（unique_ptr 成员）
 #include "CLFCore/CLFPasserby.hpp" // 会话节奏观察器（值成员）
 #include "CLFCore/CLFBackgroundNoticeQueue.hpp"   // B：后台完成通知 pending/inflight/retry
@@ -67,7 +68,8 @@ public:
             // 既有 qa 不受影响；main 按 resolveUi 的有效 render_mode 传入）。
             bool richView = false,
             bool colorEnabled = false,
-            bool verboseUi = false);
+            bool verboseUi = false,
+            bool activityBar = true);
     ~CLFRepl();
 
     int  run();
@@ -76,6 +78,9 @@ public:
     // Ctrl+O：rich 视图全局 compact/detailed 切换（同一 store 重渲染；返回是否已处理）。
     // legacy/plain 无 view adapter 时返回 false（不吞普通输入路径）。
     bool toggleDetailedView();
+    // F2：rich 视图展开/关闭 active 任务面板（只读 Hub 快照；不打断输入/确认）。
+    bool toggleActivityPanel();
+    bool activityPanelOpen() const { return m_activityPanelOpen; }
     // B：后台完成唤醒泵（InputHandler 在 Event::Custom + idle 时调用；qa 直接驱动）
     bool pollBackgroundWake(CLFAsyncSubmit& asyncSubmit);
     // S4：子任务完成唤醒泵（InputHandler idle 时在主线程调用；qa 可直接驱动）
@@ -123,6 +128,13 @@ private:
     CLF::CLFCore::CLFSubagentManager* m_subagents = nullptr;   // 非拥有（可空）
     CLF::CLFCore::CLFSubagentNoticeQueue m_subNotices;
     std::atomic<bool> m_subWakePending{false};
+
+    // V2a Activity：SubagentManager 只读源注册到 Hub（构造注册/析构注销）；
+    // F2 面板状态与 ActivityBar 开关仅影响 rich 视图。泵只在 UI 主线程/render 调用。
+    CLF::CLFView::CLFActivityHub m_activityHub;
+    CLF::CLFView::CLFActivityHub::SourceId m_activitySourceId = 0;
+    bool m_activityBarEnabled = true;
+    bool m_activityPanelOpen = false;
 
     // 快捷键状态
     std::chrono::steady_clock::time_point m_lastEscTime;   // 双击退出计时

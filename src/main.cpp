@@ -331,6 +331,7 @@ int main(int argc, char* argv[]) {
                               uiResolution.m_renderMode
                                   == CLF::CLFCore::CLFUiRenderMode::Rich,
                               uiResolution.m_colorEnabled,
-                              config.m_ui.m_verbose);
+                              config.m_ui.m_verbose,
+                              config.m_ui.m_activityBar);
     return repl.run();
 }

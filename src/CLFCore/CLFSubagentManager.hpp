@@ -108,6 +108,9 @@ public:
     // 快照；Manager 在 launch 成功/任务终态后锁外发布新 revision（新 Manager 新 epoch）。
     // subagent v3 目前只映射 Running + 无进度（不造 Queued/Finishing/步数/tokens）。
     std::shared_ptr<const CLF::CLFTypes::CLFActivitySnapshot> current() const override;
+    // 可选只读变化通知（Hub/UI 注入）：每次新快照原子发布后锁外调用；只做
+    // dirty/线程安全唤醒，异常吞掉；不传状态、不重入任务状态机。
+    void setActivityChangedNotifier(std::function<void()> cb);
     long long totalChildTokens() const;
     bool hasPendingWork() const;   // activeCount()>0 || hasCompletions()
     void waitForIdle();            // activeCount()==0（有界日志由底座给）
@@ -141,6 +144,8 @@ private:
     std::uint64_t m_activityRevision = 0;
     std::mutex m_activityPublishMutex;
     mutable std::shared_ptr<const CLF::CLFTypes::CLFActivitySnapshot> m_activityPublished;
+    std::mutex m_activityNotifierMutex;
+    std::function<void()> m_activityChangedNotifier;
 };
 
 } // namespace CLF::CLFCore

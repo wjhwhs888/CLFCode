@@ -195,6 +195,44 @@ const boost::ut::suite<"CLFSubagentActivitySource"> tests = [] {
         expect(hub.pump());
         expect(hub.activeCount() == 0_ul);
     };
+
+    "Activity 外部通知：发布后锁外 notifier→Hub dirty；异常吞掉不影响任务/快照"_test = [] {
+        std::atomic<bool> release{false}, started{false};
+        std::atomic<int> interrupts{0};
+        CLFSubagentManager mgr(baseCfg(), [&](const CLFSubagentSpec&) -> std::unique_ptr<ICLFSubagentChild> {
+            return std::make_unique<BlockingChild>(release, started, interrupts);
+        });
+        CLFActivityHub hub;
+        const auto id = hub.registerSource(aliasOf(mgr));
+        std::atomic<int> notes{0};
+        mgr.setActivityChangedNotifier([&] {
+            ++notes;
+            hub.notifyChanged(id);
+        });
+        expect(hub.pump());                 // initial empty accepted; dirty cleared
+        expect(!hub.isDirty());
+        std::string taskId, err;
+        expect(mgr.launch("notify", "notify hub dirty", "tn", taskId, err));
+        expect(waitUntil([&] { return started.load(); }));
+        expect(notes.load() >= 1);
+        expect(hub.isDirty());              // Manager 发布后锁外 notifier 已置 dirty
+        expect(hub.pump());
+        expect(hub.activeCount() == 1_ul);
+        expect(!hub.isDirty());
+
+        // 回调抛异常：Manager 吞掉，不让任务线程/终态移除失败；快照仍会发布。
+        mgr.setActivityChangedNotifier([&] { throw std::runtime_error("notify boom"); });
+        release.store(true);
+        expect(waitUntil([&] {
+            auto s = mgr.current();
+            return s && s->m_items.empty();
+        }));
+        expect(mgr.activeCount() == 0);
+        expect(hub.pump());                 // 即使 dirty 未置，显式拉取仍见终态移除
+        expect(hub.activeCount() == 0_ul);
+        auto completions = mgr.takeCompletions();
+        expect(completions.size() == 1_ul);
+    };
 };
 
 int main() {}

@@ -132,6 +132,7 @@ CLFSubagentManager::CLFSubagentManager(const CLFAgentConfig& parentConfig, Child
 }
 
 CLFSubagentManager::~CLFSubagentManager() {
+    setActivityChangedNotifier(nullptr);
     m_tasks.setActivityChangedCallback(nullptr);
     m_tasks.setWakeCallback(nullptr);
     cancelAllAndJoin("exit");
@@ -142,8 +143,15 @@ CLFSubagentManager::current() const {
     return std::atomic_load(&m_activityPublished);
 }
 
+void CLFSubagentManager::setActivityChangedNotifier(std::function<void()> cb) {
+    std::lock_guard<std::mutex> lk(m_activityNotifierMutex);
+    m_activityChangedNotifier = std::move(cb);
+}
+
 void CLFSubagentManager::publishActivitySnapshot() {
     using namespace CLF::CLFTypes;
+    std::shared_ptr<const CLFActivitySnapshot> published;
+    {
     std::lock_guard<std::mutex> publishLock(m_activityPublishMutex);
     auto snap = std::make_shared<CLFActivitySnapshot>();
     snap->m_epoch = m_activityEpoch;
@@ -163,8 +171,18 @@ void CLFSubagentManager::publishActivitySnapshot() {
         item.m_progress = std::nullopt;                // 无 observer 前不造进度
         snap->m_items.push_back(std::move(item));
     }
-    std::atomic_store(&m_activityPublished,
-                      std::shared_ptr<const CLFActivitySnapshot>(std::move(snap)));
+    published = std::shared_ptr<const CLFActivitySnapshot>(std::move(snap));
+    std::atomic_store(&m_activityPublished, published);
+    }
+    // 发布后锁外通知（不持 publish/AsyncTask 锁；回调异常不影响任务/快照）。
+    std::function<void()> notifier;
+    {
+        std::lock_guard<std::mutex> lk(m_activityNotifierMutex);
+        notifier = m_activityChangedNotifier;
+    }
+    if (notifier) {
+        try { notifier(); } catch (...) {}
+    }
 }
 
 void CLFSubagentManager::setParentSessionFileGetter(std::function<std::string()> getter) {

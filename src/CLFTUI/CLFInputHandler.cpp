@@ -202,6 +202,13 @@ bool CLFInputHandler::handle(ftxui::Event e) {
         return true;
     }
 
+    // F2：rich 视图 active 任务面板（只读 Hub 快照）；确认栏激活时已被上方
+    // 分支拦截（确认键优先），F12 始终最高；与 Ctrl+O 独立；legacy/plain no-op。
+    if (e == ftxui::Event::F2) {
+        if (m_repl.toggleActivityPanel()) return true;
+        return false;
+    }
+
     // === 1.4 选区态事件接管（验收收敛：仅鼠标拖选，松手自动复制） ===
     // 交互定稿（用户决策）：放弃 Ctrl+S 键盘选区与 Ctrl+C/Enter 复制；
     // Shift+拖选+右键为终端原生路径（事件从未到达应用，日志实证 btn=2 为零），
