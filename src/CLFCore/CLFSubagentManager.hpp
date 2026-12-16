@@ -95,6 +95,7 @@ public:
     // 前端（UI 主线程 / 无头 drain）
     std::vector<CLFSubagentCompletion> takeCompletions();  // 只搬队列，不 join
     std::vector<CLFSubagentTaskInfo>   listTasks() const;
+    std::vector<CLFSubagentCompletion> listRecent() const; // 最近终态（含 cancelled，供 /subagent list）
     bool cancel(const std::string& taskId, const char* source = "kill"); // 受理取消（CAS 立即终态）
     void cancelAll(const char* source = "kill");
     void cancelAllAndJoin(const char* source = "exit");
@@ -124,6 +125,8 @@ private:
     int m_maxResultChars = 4000;
     mutable std::mutex m_recoveredMutex;
     std::vector<CLFSubagentNotice> m_recovered;
+    mutable std::mutex m_recentMutex;
+    std::vector<CLFSubagentCompletion> m_recent;
 };
 
 } // namespace CLF::CLFCore

@@ -675,13 +675,28 @@ bool cmdSubagent(const std::string&, const std::string& args,
     while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.pop_back();
     if (s.empty() || s == "list") {
         const auto tasks = subagents->listTasks();
-        if (tasks.empty()) { emit("没有正在运行的子任务\n"); return true; }
-        const auto now = std::chrono::steady_clock::now();
-        for (const auto& t : tasks) {
-            const long long secs = std::chrono::duration_cast<std::chrono::seconds>(
-                now - t.m_startedAt).count();
-            emit("▶ " + t.m_taskId + " · " + t.m_name + " · Running · depth "
-                 + std::to_string(t.m_depth) + " · " + std::to_string(secs < 0 ? 0 : secs) + "s\n");
+        const auto recent = subagents->listRecent();
+        if (tasks.empty() && recent.empty()) { emit("没有正在运行或最近完成的子任务\n"); return true; }
+        if (!tasks.empty()) {
+            const auto now = std::chrono::steady_clock::now();
+            for (const auto& t : tasks) {
+                const long long secs = std::chrono::duration_cast<std::chrono::seconds>(
+                    now - t.m_startedAt).count();
+                emit("▶ " + t.m_taskId + " · " + t.m_name + " · Running · depth "
+                     + std::to_string(t.m_depth) + " · " + std::to_string(secs < 0 ? 0 : secs) + "s\n");
+            }
+        }
+        if (!recent.empty()) {
+            emit("● 最近完成（最多显示最近 10 条）\n");
+            const size_t start = recent.size() > 10 ? recent.size() - 10 : 0;
+            for (size_t i = start; i < recent.size(); ++i) {
+                const auto& c = recent[i];
+                const char* st = c.m_info.m_status == CLFSubagentStatus::Completed ? "Completed"
+                               : c.m_info.m_status == CLFSubagentStatus::Cancelled ? "Cancelled" : "Failed";
+                emit(std::string("✓ ") + c.m_info.m_taskId + " · " + c.m_info.m_name + " · " + st
+                     + " · " + std::to_string(c.m_durationMs) + "ms · "
+                     + std::to_string(c.m_info.m_tokens) + " tok\n");
+            }
         }
         return true;
     }

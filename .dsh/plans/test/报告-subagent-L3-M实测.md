@@ -9,6 +9,12 @@
 结构化证据（workspace/doc/contextHistory 父 jsonl）：`header=1,event_log=1,subagent_launch=1,subagent_finish=1,turn=2`；finish=completed/task `sub-fee1cfe0`；turn1 是原始用户请求+assistant/tool；turn2 消息=`user:subagent-notice:sub-fee1cfe0`, `user:刚才的子任务结果是什么？`, `assistant`；通知 taskId 唯一出现 1 次、通知正文长度 573；没有自动产生的额外 turn。CUA 初步判定 **PASS**；最终签认待用户。
 
 ## 其余 M（待逐项实测）
-- M02 `/subagent` 四形态：CUA 已测 list/off/on，但按代码检查 `cmdSubagent list` 当前仅列 `listTasks()`（运行中），未保留“最近完成”条目（含耗时/tokens），与 M02 第1步验收口径有差距，待实测确认并修复；kill <id>/all 已由 qa_CLFSubagentCommands 单测覆盖，尚需 CUA + 进程表实机证据。
+- **M02 `/subagent` 四形态（部分 PASS，尚缺 kill all CUA）**：为补齐“最近完成”显示，Manager 增 `listRecent()`（终态 onTerminal 保留最近20，含 Completed/Failed/Cancelled、durationMs、tokens）；`/subagent list` 现在分 Running 与「最近完成」两段。CUA 实测（证据 `testCLFCode/subagent_test/results/cua-M02-20261216/`，专用工作区）：
+  - `01-dispatched.png`：真实派发子任务 `sub-87692e6b long-ping`，子代理进入长命令；
+  - `02-list-running.png`：输入 `/subagent` 显示 `sub-87692e6b · long-ping · Running · depth 1 · 10s`；
+  - `03-kill.png`：输入 `/subagent kill sub-87692e6b` →「已请求取消 sub-87692e6b」；log 命令提交 12:26:54 同秒 `[Turn] interrupted`，finish durationMs=33882（从 12:26:21 起算）→ kill 生效 <1s；外部 `Get-Process ping`=0、`CLFCode`=0；
+  - `04-list-recent.png`：再 `/subagent` 显示 `✓ sub-87692e6b · long-ping · Cancelled · 33882ms · 0 tok`，列表字段与落盘一致；
+  - `05-exit.png`：`/exit` 正常退出。
+  - 结构化：父 jsonl `header=1,event_log=1,subagent_launch=1,subagent_finish=1,turn=1`；finish `taskId=sub-87692e6b,status=cancelled,cancelSource=kill,durationMs=33882,tokens=0,textLen=0`。CUA 输入粘贴后首次 Enter 曾未提交（需点击输入区后 Enter），属终端输入焦点非产品缺陷；未形成子任务进程残留。`off/on` 已在前次 CUA 与 M01 实测；`kill all` 仍仅 qa_CLFSubagentCommands 单测覆盖（空表安全），**尚未做运行中批量取消的 CUA+进程表实机证据，M02 不整体宣称 PASS**。
 - M03 ESC / M04 退出级联长命令 / M05 强杀孤儿+resume幂等 / M06 观感（含 busy Enter 提示） / M07 插件 quiesce / M08 摘要期中断 / M09 写冲突观察 / M10 流式交错 / M11 视觉继承：**尚未逐项完成，未回填 PASS**。
-- 结论：L3/M 未全部完成，不能宣称最终验收或签认。
+- 结论：L3/M 目前 M01 PASS、M02 部分 PASS；其余未全部完成，不能宣称最终验收或签认。

@@ -317,7 +317,6 @@ bool CLFSubagentManager::launch(const std::string& name, const std::string& brie
     taskSpec.m_onTerminal = [this, state](const CLFAsyncTaskInfo& info, const CLFAsyncTaskResult* raw) {
         const auto* r = dynamic_cast<const CLFSubagentResult*>(raw);
         if (r && r->m_tokens > 0) m_totalChildTokens.fetch_add(r->m_tokens);
-        if (state->m_parentFile.empty()) return;
         std::string status = "failed";
         switch (info.m_status) {
         case CLFAsyncTaskStatus::Completed: status = "completed"; break;
@@ -328,6 +327,25 @@ bool CLFSubagentManager::launch(const std::string& name, const std::string& brie
         std::string text = r ? r->m_text : std::string();
         if (status == "failed" && text.empty() && r) text = r->m_diagnostic;
         const std::string cancelSrc = r ? r->m_cancelSource : std::string();
+        {
+            CLFSubagentCompletion rec;
+            rec.m_info.m_taskId = info.m_taskId;
+            rec.m_info.m_name = info.m_label;
+            rec.m_info.m_status = info.m_status == CLFAsyncTaskStatus::Completed ? CLFSubagentStatus::Completed
+                                  : info.m_status == CLFAsyncTaskStatus::Cancelled ? CLFSubagentStatus::Cancelled
+                                  : CLFSubagentStatus::Failed;
+            rec.m_info.m_depth = r ? r->m_depth : 1;
+            rec.m_info.m_tokens = r ? r->m_tokens : 0;
+            rec.m_info.m_startedAt = info.m_startedAt;
+            rec.m_text = text;
+            rec.m_diagnostic = r ? r->m_diagnostic : info.m_detail;
+            rec.m_durationMs = info.m_durationMs;
+            rec.m_cancelSource = cancelSrc;
+            std::lock_guard<std::mutex> lk(m_recentMutex);
+            m_recent.push_back(std::move(rec));
+            if (m_recent.size() > 20) m_recent.erase(m_recent.begin());
+        }
+        if (state->m_parentFile.empty()) return;
         const std::string line = CLFMessageCodec::serializeSubagentFinishLine(
             info.m_taskId, info.m_label, status, text, r ? r->m_tokens : 0,
             info.m_durationMs, cancelSrc, CLFTextUtil::localNow("%Y-%m-%d %H:%M:%S"));
@@ -389,6 +407,11 @@ std::vector<CLFSubagentTaskInfo> CLFSubagentManager::listTasks() const {
         out.push_back(std::move(t));
     }
     return out;
+}
+
+std::vector<CLFSubagentCompletion> CLFSubagentManager::listRecent() const {
+    std::lock_guard<std::mutex> lk(m_recentMutex);
+    return m_recent;
 }
 
 bool CLFSubagentManager::cancel(const std::string& taskId, const char* source) {
