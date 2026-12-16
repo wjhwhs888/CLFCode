@@ -92,6 +92,11 @@ constexpr ConfigField kConfigFields[] = {
     {"agent", "background_command_max_runtime_sec", ConfigFieldType::Int, nullptr, &CLFAgentConfig::m_backgroundCommandMaxRuntimeSec},
     {"agent", "background_command_max_output_bytes", ConfigFieldType::Int, nullptr, &CLFAgentConfig::m_backgroundCommandMaxOutputBytes},
     {"agent", "background_command_result_max_chars", ConfigFieldType::Int, nullptr, &CLFAgentConfig::m_backgroundCommandResultMaxChars},
+    // —— subagent（设计 v3 §3.5 / S7）——
+    {"agent", "subagent_max_active",      ConfigFieldType::Int, nullptr, &CLFAgentConfig::m_subagentMaxActive},
+    {"agent", "subagent_max_depth",       ConfigFieldType::Int, nullptr, &CLFAgentConfig::m_subagentMaxDepth},
+    {"agent", "subagent_auto_wake",       ConfigFieldType::Bool, nullptr, nullptr, nullptr, &CLFAgentConfig::m_subagentAutoWake},
+    {"agent", "subagent_result_max_chars", ConfigFieldType::Int, nullptr, &CLFAgentConfig::m_subagentResultMaxChars},
     // —— logging（日志配置）——
     {"logging", "level",   ConfigFieldType::String, &CLFAgentConfig::m_logLevel},
     {"logging", "file",    ConfigFieldType::String, &CLFAgentConfig::m_logFile},
