@@ -210,17 +210,39 @@ void CLFTerminalEventAdapter::onEvent(const CLF::CLFTypes::CLFAgentEvent& ev) {
         // 无超时版确认条挂起不消失、模型已按拒绝继续）；应答经 publish 路由
         // 回等待表（publishRequestAndWait 在 AgentLoop 线程唤醒）
         if (m_output) {
-            bool accepted = false;
+            CLF::CLFCore::CLFInteractionPrompt prompt;
+            prompt.m_question = ev.m_isQuestion;
+            prompt.m_prompt = ev.m_prompt;
+            prompt.m_allowSession = ev.m_confirmAllowSession;
+            prompt.m_header = ev.m_questionHeader;
+            for (std::size_t i = 0; i < ev.m_questionOptions.size(); ++i) {
+                CLF::CLFCore::CLFQuestionOption option;
+                option.m_label = ev.m_questionOptions[i];
+                if (i < ev.m_questionDescriptions.size())
+                    option.m_description = ev.m_questionDescriptions[i];
+                prompt.m_options.push_back(std::move(option));
+            }
+            prompt.m_multiSelect = ev.m_questionMultiSelect;
+            prompt.m_allowFreeText = ev.m_questionAllowFreeText;
+            CLF::CLFCore::CLFInteractionResult result;
             if (auto* term = dynamic_cast<CLFTerminal*>(m_output)) {
-                accepted = term->confirmWithTimeout(
-                    ev.m_prompt, std::chrono::seconds(59));
+                // 权限确认保持 59s 默认拒绝；模型提问留给用户更充分时间（300s 测试钉住）
+                result = term->interactWithTimeout(prompt, ev.m_isQuestion
+                    ? std::chrono::seconds(300) : std::chrono::seconds(59));
             } else {
-                accepted = m_output->confirm(ev.m_prompt);   // Mock 等窄实现
+                const bool accepted = m_output->confirm(ev.m_prompt);   // Mock 等窄实现
+                result.m_choice = accepted ? CLF::CLFCore::CLFInteractionChoice::AllowOnce
+                                           : CLF::CLFCore::CLFInteractionChoice::Deny;
             }
             CLFAgentEvent reply;
             reply.m_type = CLFEventType::ConfirmResponse;
             reply.m_requestId = ev.m_requestId;
-            reply.m_accepted = accepted;
+            reply.m_accepted = result.m_choice == CLF::CLFCore::CLFInteractionChoice::AllowOnce ||
+                               result.m_choice == CLF::CLFCore::CLFInteractionChoice::AllowSession;
+            reply.m_isQuestion = ev.m_isQuestion;
+            reply.m_confirmChoice = CLF::CLFCore::clfChoiceToString(result.m_choice);
+            reply.m_questionAnswer = result.m_answer;
+            reply.m_questionSelected = result.m_selected;
             m_bus->publish(reply);
         }
         break;

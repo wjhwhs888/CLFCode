@@ -148,7 +148,7 @@ bool CLFInputHandler::handle(ftxui::Event e) {
         // C4：结果写入/唤醒经 CLFTerminal::submitConfirm 收敛（锁序保真）
         auto cancelWithInterrupt = [&] {
             terminal->interruptFromUi();    // 先中断再唤醒 worker
-            terminal->submitConfirm(false);
+            terminal->submitInteraction(CLF::CLFCore::CLFInteractionChoice::Cancel);
         };
 
         if (e == ftxui::Event::F12) {
@@ -159,27 +159,31 @@ bool CLFInputHandler::handle(ftxui::Event e) {
             auto* cuaManager = m_repl.m_agent.getComputerUseManager();
             if (cuaManager && cuaManager->inputConfirmationPending())
                 m_repl.m_cuaConfirmCancelRequested.store(true, std::memory_order_release);
-            terminal->submitConfirm(false);
+            terminal->submitInteraction(CLF::CLFCore::CLFInteractionChoice::Cancel);
             return true;
         }
 
-        if (e == ftxui::Event::Return) {
-            if (terminal->confirmSelection() == 0) {
-                // "确认" → 同意执行
-                terminal->submitConfirm(true);
+        if (e == ftxui::Event::Escape && terminal->isQuestionActive()) {
+            if (terminal->isQuestionTyping()) {
+                terminal->leaveQuestionTyping(); // 有 options：退出文本输入回选项；纯输入框：保持 typing → 取消
+                if (terminal->isQuestionTyping())
+                    terminal->submitInteraction(CLF::CLFCore::CLFInteractionChoice::Cancel);
             } else {
-                // "返回" → 中断
-                cancelWithInterrupt();
+                terminal->submitInteraction(CLF::CLFCore::CLFInteractionChoice::Cancel);
             }
             return true;
         }
-        if (e == ftxui::Event::Escape || e == ftxui::Event::CtrlC) {
+        if (e == ftxui::Event::Escape) {
             cancelWithInterrupt();
             return true;
         }
-        if (e == ftxui::Event::ArrowLeft || e == ftxui::Event::ArrowRight) {
-            // 两选项切换: 0↔1
-            terminal->cycleConfirmSelection();
+        if (e == ftxui::Event::CtrlC) {
+            if (terminal->isQuestionActive()) {
+                terminal->interruptFromUi();
+                terminal->submitInteraction(CLF::CLFCore::CLFInteractionChoice::Cancel);
+            } else {
+                cancelWithInterrupt();
+            }
             return true;
         }
         // Shift+Tab: 确认栏期间仍可切换安全模式
@@ -187,6 +191,7 @@ bool CLFInputHandler::handle(ftxui::Event e) {
             m_repl.cycleMode();
             return true;
         }
+        if (terminal->handleInteractionKey(e)) return true;
         return true;  // 屏蔽其他所有按键
     }
 

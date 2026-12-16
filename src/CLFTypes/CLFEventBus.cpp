@@ -101,6 +101,7 @@ void CLFEventBus::publish(CLFAgentEvent ev) {
         if (it != m_pending.end()) {
             std::lock_guard<std::mutex> rlk(*it->second.mutex);
             *it->second.acceptedPtr = ev.m_accepted;
+            if (it->second.responsePtr) *it->second.responsePtr = ev;
             *it->second.repliedPtr = true;
             it->second.cv->notify_all();
         }
@@ -146,11 +147,13 @@ void CLFEventBus::publish(CLFAgentEvent ev) {
 }
 
 CLFRequestWaitResult CLFEventBus::publishRequestAndWaitResult(CLFAgentEvent request,
-                                                               std::chrono::milliseconds timeout) {
+                                                               std::chrono::milliseconds timeout,
+                                                               CLFAgentEvent* response) {
     std::mutex replyMutex;
     std::condition_variable replyCv;
     bool replied = false;
     bool accepted = false;
+    CLFAgentEvent reply;
 
     {
         std::lock_guard<std::mutex> lk(m_mutex);
@@ -159,6 +162,7 @@ CLFRequestWaitResult CLFEventBus::publishRequestAndWaitResult(CLFAgentEvent requ
         slot.mutex = &replyMutex;
         slot.repliedPtr = &replied;
         slot.acceptedPtr = &accepted;
+        slot.responsePtr = &reply;
     }
     publish(std::move(request));
     bool gotReply = false;
@@ -171,6 +175,7 @@ CLFRequestWaitResult CLFEventBus::publishRequestAndWaitResult(CLFAgentEvent requ
         m_pending.erase(request.m_requestId);
     }
     if (!gotReply) return CLFRequestWaitResult::TimedOut;
+    if (response) *response = std::move(reply);
     return accepted ? CLFRequestWaitResult::Accepted : CLFRequestWaitResult::Rejected;
 }
 

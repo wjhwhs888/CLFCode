@@ -200,9 +200,28 @@ const char* cuaObservationName(CLFComputerUseObservationState state) {
     return "unknown";
 }
 
-// C-high CMD：/computer 只管理会话开关/状态；每个截图与输入动作仍逐次确认。
+// /computer：会话开关/状态 + 按类型会话授权查看（trusts）/撤销（reset）。
 bool cmdComputer(const std::string&, const std::string& args,
                  CLFAgentLoop& agent, const std::string&, ICLFOutput* output) {
+    if (args == "reset") {
+        agent.getConsentManager().clearAll("computer reset");
+        if (output) output->emitContent("✓ 已清空本会话全部确认授权；CUA 状态未改变，下次触发重新确认\n");
+        return true;
+    }
+    if (args == "trusts") {
+        const auto grants = agent.getConsentManager().listGrants();
+        if (output) {
+            std::string text = "\n● 本会话确认授权（仅内存，随关闭/清空/恢复/退出失效）\n";
+            if (grants.empty()) text += "  ⎿ （无）\n";
+            for (const auto& g : grants) {
+                text += "  ⎿ " + g.m_actionType;
+                if (!g.m_scopeDigest.empty()) text += "  " + g.m_scopeDigest;
+                text += "\n";
+            }
+            output->emitContent(text);
+        }
+        return true;
+    }
     auto* manager = agent.getComputerUseManager();
     if (!manager) {
         if (output) output->emitContent(
@@ -218,8 +237,9 @@ bool cmdComputer(const std::string&, const std::string& args,
             "  ⎿ 观察: " + std::string(cuaObservationName(snap.m_observationState)) +
             " / denied " + std::to_string(snap.m_deniedCount) + "\n"
             "  ⎿ 会话开关默认关闭；仅显式 /computer on 才启动，/vision off、切换模型或回合结束会清空观察\n"
-            "  ⎿ 每个截图/输入动作仍需逐次确认；dispatched_unverified 不代表成功，须重新截图\n"
-            "  ⎿ 用法: /computer on | /computer off | /computer status\n");
+            "  ⎿ 默认每个截图/输入动作逐次确认；可用「确认，本会话此类不再询问」按类型/窗口本会话授权\n"
+            "  ⎿ dispatched_unverified 不代表成功，须重新截图；/computer trusts 查看授权，/computer reset 清空\n"
+            "  ⎿ 用法: /computer on | /computer off | /computer status | /computer trusts | /computer reset\n");
         return true;
     }
     if (args == "on") {
@@ -231,12 +251,13 @@ bool cmdComputer(const std::string&, const std::string& args,
     }
     if (args == "off") {
         const auto result = manager->requestOff();
+        agent.getConsentManager().clearAll("computer off");
         if (output) output->emitContent(result.m_ok
             ? "✓ 已关闭电脑自动操作（仅本会话）；残留观察/窗口 token 全部失效\n"
             : "✗ 关闭电脑自动操作失败: " + result.m_errorCode + " " + result.m_message + "\n");
         return true;
     }
-    if (output) output->emitContent("未知参数。用法: /computer | /computer on | /computer off | /computer status\n");
+    if (output) output->emitContent("未知参数。用法: /computer | /computer on | /computer off | /computer status | /computer trusts | /computer reset\n");
     return true;
 }
 

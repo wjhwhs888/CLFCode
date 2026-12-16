@@ -32,17 +32,24 @@ const char* actionPrompt(const std::string& action) {
 
 } // namespace
 
-std::string formatComputerUseConfirmPrompt(const CLFComputerUseConfirmRequest& request) {
+std::string formatComputerUseConfirmPrompt(const CLFComputerUseConfirmRequest& request,
+                                           bool allowSessionGrant) {
     const std::string title = safeDisplayField(request.m_title, 120);
     const std::string app = safeDisplayField(request.m_app, 80);
     std::string out;
-    out += "● 电脑自动操作确认（仅本次）\n";
+    out += allowSessionGrant ? "● 电脑自动操作确认\n" : "● 电脑自动操作确认（仅本次）\n";
     out += "  ⎿ 动作: " + std::string(actionPrompt(request.m_action)) + "\n";
     out += "  ⎿ 窗口: " + (title.empty() ? std::string("(无标题)") : title) + "\n";
     out += "  ⎿ 应用: " + (app.empty() ? std::string("(未知)") : app) +
            "  PID " + std::to_string(request.m_pid) + "\n";
-    out += "  ⎿ 允许后本次观察立即失效，后续动作须重新截图并再次确认；\n";
-    out += "    拒绝/超时会拉黑该窗口 token，直到重新列出窗口。\n";
+    if (allowSessionGrant) {
+        out += "  ⎿ 选「确认，本会话此类不再询问」仅对本窗口本会话此类动作免人工确认；\n";
+        out += "    其他动作/窗口仍确认；允许后本次观察立即失效，后续动作须重新截图。\n";
+        out += "  ⎿ 拒绝/超时会拉黑该窗口 token，直到重新列出窗口。\n";
+    } else {
+        out += "  ⎿ 允许后本次观察立即失效，后续动作须重新截图并再次确认；\n";
+        out += "    拒绝/超时会拉黑该窗口 token，直到重新列出窗口。\n";
+    }
     return out;
 }
 

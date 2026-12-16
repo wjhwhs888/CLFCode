@@ -92,7 +92,8 @@ public:
     bool publishRequestAndWait(CLFAgentEvent request,
                                std::chrono::milliseconds timeout);
     CLFRequestWaitResult publishRequestAndWaitResult(CLFAgentEvent request,
-                                                     std::chrono::milliseconds timeout);
+                                                     std::chrono::milliseconds timeout,
+                                                     CLFAgentEvent* response = nullptr);
 
     // 退订（幂等）：置该订阅停止、分发线程退出；队列保留可 drain
     void unsubscribe(int subId);
@@ -129,6 +130,7 @@ private:
         std::mutex*              mutex = nullptr;
         bool*                    repliedPtr = nullptr;
         bool*                    acceptedPtr = nullptr;
+        CLFAgentEvent*           responsePtr = nullptr;
     };
 
     static constexpr size_t kHistoryCapacity = 4096;

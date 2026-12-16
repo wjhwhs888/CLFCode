@@ -28,6 +28,11 @@ namespace CLF::CLFTools {
 void registerBuiltinTools(CLF::CLFCore::CLFAgentLoop& agent,
                           CLF::CLFCore::CLFSubagentManager* subagentManager = nullptr);
 
+// 统一确认主题：ask_user_question 只在交互根会话注册（不注册子代理/非交互）。
+void registerAskUserQuestionTool(CLF::CLFCore::CLFAgentLoop& agent);
+std::string askUserQuestionHandlerImpl(const std::string& argsJson,
+                                       CLF::CLFCore::CLFAgentLoop& agent);
+
 // 2.2b：从插件管理器收集 tool.provider 元数据装配注册。
 // handler 捕获 manager 引用、调用时经 getService 查询（不缓存服务指针——
 // 卸载后调用走兜底错误文本，分册验证点 4）

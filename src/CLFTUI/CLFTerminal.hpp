@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "CLFTypes/ICLFOutput.hpp"
+#include "CLFCore/CLFConsentManager.hpp"
 
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/screen_interactive.hpp>
@@ -56,6 +57,17 @@ public:
     // 无超时版确认条挂起不消失、模型已按拒绝继续）
     bool confirmWithTimeout(const std::string& prompt,
                             std::chrono::milliseconds timeout);
+    // 统一权限确认 / 模型提问（返回 AllowOnce/AllowSession/Deny/Cancel/Timeout/Answered）
+    CLF::CLFCore::CLFInteractionResult interactWithTimeout(
+        const CLF::CLFCore::CLFInteractionPrompt& prompt,
+        std::chrono::milliseconds timeout);
+    // 确认/提问激活时由 InputHandler 调用；处理方向键/Enter/Space/文本输入，返回 true=已消费
+    bool handleInteractionKey(const ftxui::Event& event);
+    // 键盘取消（Esc/F12/Ctrl+C）或旧接口提交：写入结果并唤醒等待者
+    void submitInteraction(CLF::CLFCore::CLFInteractionChoice choice);
+    bool isQuestionActive() const;
+    bool isQuestionTyping() const;
+    void leaveQuestionTyping();
     void onInterrupt(std::function<void()> cb) override;
     void emitError(const std::string& m) override;
 
@@ -95,6 +107,16 @@ public:
         std::string confirmPrompt;
         std::vector<std::string> confirmOpts;
         int  confirmSel = 0;
+        // 统一交互（Question）附加快照
+        bool confirmIsQuestion = false;
+        bool confirmQuestionMulti = false;
+        bool confirmQuestionTyping = false;
+        bool confirmAllowSession = false;
+        std::string confirmHeader;
+        std::string confirmTypingBuffer;
+        std::vector<std::string> confirmDescriptions;
+        std::vector<bool> confirmChecked;
+        std::string confirmHint;
         // 恢复回显折叠块（P2-1）
         std::string foldedSummary;
         std::vector<std::string> foldedLines;
@@ -155,6 +177,20 @@ private:
     int          m_confirmSel = 0;
     bool         m_confirmActive = false;
     bool         m_confirmResult = false;
+    bool         m_questionMode = false;
+    bool         m_questionMulti = false;
+    bool         m_questionAllowFreeText = false;
+    bool         m_questionTyping = false;
+    bool         m_questionHasOptions = false;
+    std::string  m_questionHeader;
+    std::string  m_questionTypingBuffer;
+    std::string  m_confirmHint;
+    std::vector<std::string> m_confirmDescriptions;
+    std::vector<bool> m_questionChecked;
+    std::vector<CLF::CLFCore::CLFInteractionChoice> m_permissionChoices;
+    CLF::CLFCore::CLFInteractionResult m_interactionResult;
+    CLF::CLFCore::CLFInteractionResult finishInteractionAndWake(
+        const CLF::CLFCore::CLFInteractionResult& result, bool lockAlreadyHeld = false);
     std::mutex   m_confirmMutex;
     std::condition_variable m_confirmCv;
     // 中断 / 刷新

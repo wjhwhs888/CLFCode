@@ -138,35 +138,58 @@ CLFRepl::CLFRepl(CLF::CLFCore::CLFAgentLoop& agent, const std::string& historyDi
         m_eventBus.get(),
         [this]() { return m_agent.getActiveSessionFile(); });
     m_agent.setEventBus(m_eventBus.get());
-    // 分册 2 块 1（设计 5.2）：confirm 切总线路径——publishRequestAndWait
-    // 阻塞等 ConfirmResponse（60s 超时默认拒绝，用户拍板参照 Claude Code）；
-    // 适配器 ConfirmRequested → Terminal::confirm（其内部 mutex+cv 等待
-    // UI 线程——跨线程安全）→ 回 ConfirmResponse。旧 confirmDialog 绑定删除
-    static std::atomic<uint64_t> s_confirmSeq{0};
-    m_agent.setConfirmCallback([bus = m_eventBus.get()](const std::string& prompt) {
+    // 统一确认/模型提问：ConsentManager 与 ask_user_question 共用底部交互；
+    // Repl 只做事件总线 UI 桥，不再自行保存授权。
+    static std::atomic<uint64_t> s_interactionSeq{0};
+    auto askUi = [bus = m_eventBus.get()](const CLF::CLFCore::CLFInteractionPrompt& prompt) {
         CLF::CLFTypes::CLFAgentEvent req;
         req.m_type = CLF::CLFTypes::CLFEventType::ConfirmRequested;
-        req.m_requestId = "confirm-" + std::to_string(++s_confirmSeq);
-        req.m_prompt = prompt;
-        return bus->publishRequestAndWait(req, std::chrono::seconds(60));
-    });
-    // C-high：CUA 逐次动作确认复用同一 ConfirmRequested/终端确认条（跨线程安全）。
-    // 提示经安全渲染：只含动作类别/脱敏标题/应用/PID，绝不含输入正文、按键或 opaque token。
+        req.m_requestId = "interaction-" + std::to_string(++s_interactionSeq);
+        req.m_prompt = prompt.m_prompt;
+        req.m_isQuestion = prompt.m_question;
+        req.m_interactionType = prompt.m_actionType;
+        req.m_confirmAllowSession = prompt.m_allowSession;
+        req.m_questionHeader = prompt.m_header;
+        for (const auto& option : prompt.m_options) {
+            req.m_questionOptions.push_back(option.m_label);
+            req.m_questionDescriptions.push_back(option.m_description);
+        }
+        req.m_questionMultiSelect = prompt.m_multiSelect;
+        req.m_questionAllowFreeText = prompt.m_allowFreeText;
+        CLF::CLFTypes::CLFAgentEvent reply;
+        const auto waitResult = bus->publishRequestAndWaitResult(req,
+            prompt.m_question ? std::chrono::seconds(305) : std::chrono::seconds(60), &reply);
+        CLF::CLFCore::CLFInteractionResult result;
+        if (waitResult == CLF::CLFTypes::CLFRequestWaitResult::TimedOut) {
+            result.m_choice = CLF::CLFCore::CLFInteractionChoice::Timeout;
+            return result;
+        }
+        if (!reply.m_confirmChoice.empty())
+            result.m_choice = CLF::CLFCore::clfChoiceFromString(reply.m_confirmChoice);
+        else
+            result.m_choice = reply.m_accepted ? CLF::CLFCore::CLFInteractionChoice::AllowOnce
+                                               : CLF::CLFCore::CLFInteractionChoice::Deny;
+        result.m_answer = reply.m_questionAnswer;
+        result.m_selected = reply.m_questionSelected;
+        return result;
+    };
+    m_agent.getConsentManager().setUiPrompter(askUi);
+    m_agent.setQuestionUiHandler(askUi);
+    // CUA 逐次动作确认走同一 ConsentManager；scope = 当前窗口 opaque token。
     if (auto* cuaManager = m_agent.getComputerUseManager()) {
-        static std::atomic<uint64_t> s_cuaConfirmSeq{0};
-        cuaManager->setConfirmHandler([this, bus = m_eventBus.get()](const CLFComputerUseConfirmRequest& request) {
-            CLF::CLFTypes::CLFAgentEvent req;
-            req.m_type = CLF::CLFTypes::CLFEventType::ConfirmRequested;
-            req.m_requestId = "cua-confirm-" + std::to_string(++s_cuaConfirmSeq);
-            req.m_prompt = CLF::CLFCore::formatComputerUseConfirmPrompt(request);
-            const auto waitResult = bus->publishRequestAndWaitResult(req, std::chrono::seconds(60));
-            if (waitResult == CLF::CLFTypes::CLFRequestWaitResult::Rejected &&
-                m_cuaConfirmCancelRequested.exchange(false))
-                return CLF::CLFCore::CLFCuaConfirmDecision::Cancel;
-            m_cuaConfirmCancelRequested.store(false, std::memory_order_release);
-            if (waitResult == CLF::CLFTypes::CLFRequestWaitResult::Accepted)
+        cuaManager->setConfirmHandler([this](const CLFComputerUseConfirmRequest& request) {
+            auto& consent = m_agent.getConsentManager();
+            const std::string type = "cua." + request.m_action;
+            const std::string prompt = CLF::CLFCore::formatComputerUseConfirmPrompt(
+                request, consent.isGrantable(type));
+            const auto choice = consent.requestPermission({type, request.m_windowToken, prompt});
+            const bool f12Cancel = m_cuaConfirmCancelRequested.exchange(false);
+            if (choice == CLF::CLFCore::CLFInteractionChoice::AllowOnce ||
+                choice == CLF::CLFCore::CLFInteractionChoice::AllowSession)
                 return CLF::CLFCore::CLFCuaConfirmDecision::Allow;
-            if (waitResult == CLF::CLFTypes::CLFRequestWaitResult::TimedOut)
+            if (choice == CLF::CLFCore::CLFInteractionChoice::Cancel && f12Cancel)
+                return CLF::CLFCore::CLFCuaConfirmDecision::Cancel;
+            if (choice == CLF::CLFCore::CLFInteractionChoice::Timeout)
                 return CLF::CLFCore::CLFCuaConfirmDecision::Timeout;
             return CLF::CLFCore::CLFCuaConfirmDecision::Deny;
         });
@@ -633,6 +656,18 @@ void CLFRepl::submit(const std::string& input) {
             return input.size() == c.size() || input[c.size()] == ' '
                 || input[c.size()] == '\t';
         };
+        auto trimmedInput = input;
+        while (!trimmedInput.empty() && (trimmedInput.back() == ' ' || trimmedInput.back() == '\t' ||
+               trimmedInput.back() == '\r' || trimmedInput.back() == '\n')) trimmedInput.pop_back();
+        auto isComputerSubcommand = [&trimmedInput](const char* sub) {
+            const std::string prefix = std::string("/computer ") + sub;
+            return trimmedInput == prefix || trimmedInput.rfind(prefix + " ", 0) == 0;
+        };
+        if (startsWithCommand("/clear") || startsWithCommand("/resume") ||
+            startsWithCommand("/exit") || isComputerSubcommand("off") ||
+            isComputerSubcommand("reset")) {
+            m_agent.getConsentManager().clearAll("session lifecycle/revoke");
+        }
         if (startsWithCommand("/clear") || startsWithCommand("/exit")) {
             clearBackgroundQueues();
             clearSubagentQueues();

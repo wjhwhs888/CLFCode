@@ -25,6 +25,7 @@
 #include "CLFCore/CLFSessionFileCtx.hpp"
 #include "CLFCore/CLFSummaryCache.hpp"
 #include "CLFCore/CLFTodoStore.hpp"
+#include "CLFCore/CLFConsentManager.hpp"
 
 namespace CLF::CLFNetwork { class ICLFHttpClient; class CLFThinkingIndicator; }
 namespace CLF::CLFPluginApi { class ICLFFileService; }
@@ -111,6 +112,13 @@ public:
     // 设置高风险工具确认回调（main.cpp 注入，返回 true 表示用户允许）
     // 回调参数为提示文本（含工具名和参数）
     void setConfirmCallback(std::function<bool(const std::string&)> callback);
+    // 统一确认/会话授权模块（每个 AgentLoop 独立；子代理不共享父实例）
+    CLFConsentManager& getConsentManager() { return m_consentManager; }
+    const CLFConsentManager& getConsentManager() const { return m_consentManager; }
+    // 模型提问 UI handler（Repl 装配；无 handler 时返回 cancelled/不可用）
+    using QuestionUiHandler = std::function<CLFInteractionResult(const CLFInteractionPrompt&)>;
+    void setQuestionUiHandler(QuestionUiHandler handler);
+    CLFInteractionResult askUserQuestion(const CLFInteractionPrompt& prompt);
 
     // —— 会话持久化 ——
 
@@ -382,6 +390,8 @@ private:
     std::unique_ptr<CLF::CLFPluginApi::ICLFFileService> m_fileServiceOwner;
     CLFProtocolAdapter                m_protocolAdapter;
     CLFSecurityPolicy                 m_securityPolicy;
+    CLFConsentManager                 m_consentManager;
+    QuestionUiHandler                 m_questionUiHandler;
     std::function<bool(const std::string&)> m_confirmCallback;
     std::vector<CLFTool>              m_tools;
     std::vector<std::string>          m_loadedSkills;

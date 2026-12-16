@@ -181,6 +181,21 @@ struct CLFAgentEvent {
     std::string m_errorText;
     // B 后台 shell：TurnStarted 本回合注入的后台任务通知（先于用户消息进上下文）
     std::vector<CLFCore::CLFBackgroundJobNotice> m_jobNotices;
+
+    // —— 统一确认/模型提问（末尾追加；旧字段语义保持）——
+    // ConfirmRequested：m_interactionType = 规范 actionType；m_allowSession 是否显示第三项；
+    // ConfirmResponse：m_confirmChoice = allow_once|allow_session|deny|cancel|timeout|answered。
+    std::string m_interactionType;
+    bool        m_confirmAllowSession{false};
+    std::string m_confirmChoice;
+    bool        m_isQuestion{false};          // Requested/Response：本次为模型提问而非权限确认
+    std::string m_questionHeader;
+    std::vector<std::string> m_questionOptions;      // label
+    std::vector<std::string> m_questionDescriptions; // 与 label 平行
+    bool        m_questionMultiSelect{false};
+    bool        m_questionAllowFreeText{false};
+    std::string m_questionAnswer;                      // Response：自由文本回答
+    std::vector<std::string> m_questionSelected;       // Response：选中的 label
 };
 
 } // namespace CLF::CLFTypes

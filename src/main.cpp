@@ -197,6 +197,7 @@ int main(int argc, char* argv[]) {
             CLF::CLFCore::backgroundShellOptionsFromConfig(config));
         backgroundShell->setSessionFileGetter([&agent] { return agent.getActiveSessionFile(); });
         CLF::CLFTools::registerBackgroundShellTools(agent, backgroundShell.get());
+        CLF::CLFTools::registerAskUserQuestionTool(agent);
     }
     if (config.m_computerUseEnabled) {
         auto backend = std::make_shared<CLF::CLFCore::CLFComputerUseClientBackend>();

@@ -138,6 +138,7 @@ add_library(clf_core STATIC
     CLFCore/CLFComputerUseClientBackend.cpp
     CLFCore/CLFComputerUseManager.cpp
     CLFCore/CLFComputerUsePrompt.cpp
+    CLFCore/CLFConsentManager.cpp
     CLFCore/CLFConfigLoader.cpp
     CLFCore/CLFContext.cpp
     CLFCore/CLFFileServiceProxy.cpp
@@ -209,6 +210,7 @@ target_include_directories(clf_tui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # ============================================================================
 add_library(clf_tools STATIC
     CLFTools/CLFBuiltinTools.cpp
+    CLFTools/CLFAskUserQuestionTool.cpp
     CLFTools/CLFBackgroundShellTool.cpp
     CLFTools/CLFComputerUseTools.cpp
     CLFTools/CLFCommandExec.cpp

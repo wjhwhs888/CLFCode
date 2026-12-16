@@ -66,6 +66,13 @@ endif()
 
 # —— clf_core ——
 clf_add_test(qa_CLFToolExecutor     clf_core clf_tui)
+clf_add_test(qa_CLFConsentManager   clf_core)
+clf_add_test(qa_CLFConsentRouting   clf_core)
+if(WIN32)
+    clf_add_test(qa_CLFAskUserQuestion clf_tools clf_core clf_network ${CLF_OPENSSL_LIBS} ws2_32 crypt32)
+else()
+    clf_add_test(qa_CLFAskUserQuestion clf_tools clf_core clf_network ${CLF_OPENSSL_LIBS})
+endif()
 clf_add_test(qa_CLFToolScheduler    clf_core)
 if(WIN32)
     clf_add_test(qa_CLFComputerUseManager clf_core clf_cua clf_tools clf_network ${CLF_OPENSSL_LIBS} ws2_32 crypt32)

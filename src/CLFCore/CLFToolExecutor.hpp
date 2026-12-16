@@ -40,6 +40,7 @@ namespace CLF::CLFCore {
 
 class CLFComputerUseManager;
 class CLFComputerUseAttempt;
+class CLFConsentManager;
 
 struct ToolStats;
 class CLFToolScheduler;
@@ -65,7 +66,8 @@ public:
                     // 传入者须保证线程安全（AgentLoop 读 atomic + 只读配置）。
                     std::function<bool()> imageInputAllowed = {},
                     CLFComputerUseManager* cuaManager = nullptr,
-                    std::function<void(std::shared_ptr<CLFComputerUseAttempt>)> cuaAttemptObserver = {});
+                    std::function<void(std::shared_ptr<CLFComputerUseAttempt>)> cuaAttemptObserver = {},
+                    CLFConsentManager* consentManager = nullptr);
     ~CLFToolExecutor();   // cpp 定义（unique_ptr<BatchProgressGuard> 需完整类型）
     CLFToolExecutor(CLFToolExecutor&&) = default;   // 引用成员可移（= 引用拷贝）；
                                                     // 拷贝构造保持删除（不可拷贝）
@@ -211,6 +213,7 @@ private:
     std::function<bool()> m_imageInputAllowed;          // 多模态图片输入门禁（默认空=不允许）
     CLFComputerUseManager* m_cuaManager = nullptr;      // 非拥有；nullptr=未装配 CUA
     std::function<void(std::shared_ptr<CLFComputerUseAttempt>)> m_cuaAttemptObserver;
+    CLFConsentManager* m_consentManager = nullptr;      // 非拥有；生产经 AgentLoop 会话授权模块
 
     // ---- 批次状态（beginBatch 重置；单线程批次假设——§3.4 提交游标/
     // 串行闸门内执行，天然串行安全）----

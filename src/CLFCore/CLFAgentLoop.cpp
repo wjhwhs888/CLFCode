@@ -524,7 +524,8 @@ CLFAgentLoop::ToolExecutionOutcome CLFAgentLoop::executeToolCalls(
                              [this](std::shared_ptr<CLFComputerUseAttempt> attempt) {
                                  std::lock_guard<std::mutex> lk(m_cuaAttemptMu);
                                  m_activeCuaAttempt = std::move(attempt);
-                             });
+                             },
+                             &m_consentManager);
     ToolExecutionOutcome outcome;
     CLFToolScheduler scheduler(executor, m_config.m_maxParallelToolCalls);
     auto r = scheduler.schedule(toolCalls);
@@ -1050,6 +1051,16 @@ const char* CLFAgentLoop::getSecurityModeName() const {
 
 void CLFAgentLoop::setConfirmCallback(std::function<bool(const std::string&)> callback) {
     m_confirmCallback = std::move(callback);
+}
+
+void CLFAgentLoop::setQuestionUiHandler(QuestionUiHandler handler) {
+    m_questionUiHandler = std::move(handler);
+}
+
+CLFInteractionResult CLFAgentLoop::askUserQuestion(const CLFInteractionPrompt& prompt) {
+    if (!m_questionUiHandler)
+        return {CLFInteractionChoice::Deny, "", {}};
+    return m_questionUiHandler(prompt);
 }
 
 // ============================================================================

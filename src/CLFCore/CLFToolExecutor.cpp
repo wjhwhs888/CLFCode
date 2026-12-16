@@ -3,6 +3,7 @@
 
 #include "CLFCore/CLFToolExecutor.hpp"
 #include "CLFCore/CLFComputerUseManager.hpp"
+#include "CLFCore/CLFConsentManager.hpp"
 #include "CLFCore/CLFToolScheduler.hpp"   // 分册 3：execute 兼容壳 = 串行调度
 #include "CLFCore/CLFLogger.hpp"
 #include "CLFTypes/CLFTextUtil.hpp"
@@ -431,7 +432,8 @@ CLFToolExecutor::CLFToolExecutor(std::vector<CLFTool>& tools,
                                  CLF::CLFTypes::CLFEventBus* eventBus,
                                  std::function<bool()> imageInputAllowed,
                                  CLFComputerUseManager* cuaManager,
-                                 std::function<void(std::shared_ptr<CLFComputerUseAttempt>)> cuaAttemptObserver)
+                                 std::function<void(std::shared_ptr<CLFComputerUseAttempt>)> cuaAttemptObserver,
+                                 CLFConsentManager* consentManager)
     : m_tools(tools)
     , m_securityPolicy(policy)
     , m_confirmCallback(std::move(confirmCallback))
@@ -445,7 +447,8 @@ CLFToolExecutor::CLFToolExecutor(std::vector<CLFTool>& tools,
     , m_eventBus(eventBus)
     , m_imageInputAllowed(std::move(imageInputAllowed))
     , m_cuaManager(cuaManager)
-    , m_cuaAttemptObserver(std::move(cuaAttemptObserver)) {
+    , m_cuaAttemptObserver(std::move(cuaAttemptObserver))
+    , m_consentManager(consentManager) {
 }
 
 // ============================================================================
@@ -834,10 +837,19 @@ CLFToolExecutor::PrepareOutcome CLFToolExecutor::prepare(
         emitDiffPreview(pc);
 
         // --- Step 4: 模式分流 ---
-        if (needConfirm && m_confirmCallback) {
+        if (needConfirm && (m_confirmCallback || (m_consentManager && m_consentManager->hasUiPrompter()))) {
             std::string prompt = "工具 [" + call.m_name + "] 将修改文件: "
                                + preview.filePath;
-            if (!m_confirmCallback(prompt)) {
+            bool allowed = false;
+            if (m_consentManager && m_consentManager->hasUiPrompter()) {
+                const CLFInteractionChoice choice = m_consentManager->requestPermission(
+                    {call.m_name == "edit_file" ? "file.edit" : "file.write", "", prompt});
+                allowed = choice == CLFInteractionChoice::AllowOnce ||
+                          choice == CLFInteractionChoice::AllowSession;
+            } else {
+                allowed = m_confirmCallback(prompt);
+            }
+            if (!allowed) {
                 out.kind = PrepareOutcome::Kind::Fallback;
                 out.fallback.m_toolCallId = call.m_id;
                 out.fallback.m_name = call.m_name;
@@ -868,10 +880,33 @@ CLFToolExecutor::PrepareOutcome CLFToolExecutor::prepare(
         }
     } else {
         // 非 Write 类工具（execute_command 等 Command risk）的确认检查
-        if (needConfirm && m_confirmCallback) {
+        if (needConfirm && (m_confirmCallback || (m_consentManager && m_consentManager->hasUiPrompter()))) {
             std::string prompt = "工具 [" + call.m_name + "] 需要执行高风险操作。\n"
                                + "参数: " + call.m_arguments;
-            if (!m_confirmCallback(prompt)) {
+            bool allowed = false;
+            if (m_consentManager && m_consentManager->hasUiPrompter()) {
+                std::string actionType = "legacy." + call.m_name;
+                if (tool.m_risk == CLFToolRisk::Command) {
+                    bool dangerous = false;
+                    try {
+                        const auto args = nlohmann::json::parse(call.m_arguments);
+                        dangerous = m_securityPolicy.isDangerousCommand(args.value("command", ""));
+                    } catch (...) {
+                        dangerous = m_securityPolicy.isDangerousCommand(call.m_arguments);
+                    }
+                    if (dangerous) actionType = "command.dangerous";
+                    else if (call.m_name == "run_command_background") actionType = "command.background";
+                    else actionType = "command.execute";
+                } else if (call.m_name == "web_fetch") {
+                    actionType = "web_fetch.post";
+                }
+                const CLFInteractionChoice choice = m_consentManager->requestPermission({actionType, "", prompt});
+                allowed = choice == CLFInteractionChoice::AllowOnce ||
+                          choice == CLFInteractionChoice::AllowSession;
+            } else {
+                allowed = m_confirmCallback(prompt);
+            }
+            if (!allowed) {
                 out.kind = PrepareOutcome::Kind::Fallback;
                 out.fallback.m_toolCallId = call.m_id;
                 out.fallback.m_name = call.m_name;

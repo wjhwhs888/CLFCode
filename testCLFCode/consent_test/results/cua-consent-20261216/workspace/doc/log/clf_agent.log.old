@@ -1,0 +1,21 @@
+[2026-12-16 13:56:41] [INFO] CLFCode starting, project root: E:\wjh_work\Project\ProjectClion\CLFCode\testCLFCode\consent_test\results\cua-consent-20261216\workspace
+[2026-12-16 13:56:41] [INFO] [Plugin] 'tools.command' loaded (v1.0.0)
+[2026-12-16 13:56:41] [INFO] [Plugin] 'tools.fileops' loaded (v1.0.0)
+[2026-12-16 13:56:41] [INFO] [Plugin] 'tools.search' loaded (v1.0.0)
+[2026-12-16 13:56:41] [INFO] [Plugin] 'tools.web' loaded (v1.0.0)
+[2026-12-16 13:56:41] [WARN] [Plugin] service 'tool.provider' provided by multiple plugins (4); using first 'tools.command'
+[2026-12-16 13:56:41] [INFO] [Plugin] registered 7 tool(s) from plugins
+[2026-12-16 13:56:44] [INFO] [Submit] entry, input=请调用 ask_user_question 问我一个问题（只调用�...
+[2026-12-16 13:56:44] [INFO] [SessionFile] created: E:\wjh_work\Project\ProjectClion\CLFCode\testCLFCode\consent_test\results\cua-consent-20261216\workspace/doc/contextHistory/2026-12-16_13-56-44_请调用 ask_user_question 问我一个问题....jsonl
+[2026-12-16 13:56:44] [INFO] [Turn] start, input=请调用 ask_user_question 问我一个问题（只调用一次并等待）：h...
+[2026-12-16 13:56:44] [INFO] [API] streaming request, iter=0, ctx_msgs=2
+[2026-12-16 13:56:45] [INFO] [API] streaming done, content=0chars, reasoning=309chars, finish=tool_calls
+[2026-12-16 13:56:45] [INFO] [ToolExec] executing: ask_user_question({"allow_free_text": true, "header": "补充说明", "mult...)
+[2026-12-16 13:57:26] [INFO] [ToolExec] ask_user_question done, ok=false, result=76 chars
+[2026-12-16 13:57:26] [WARN] [Turn] first tool failure (quiesced): ask_user_question
+[2026-12-16 13:57:26] [INFO] [API] streaming request, iter=1, ctx_msgs=4
+[2026-12-16 13:57:27] [INFO] [API] streaming done, content=427chars, reasoning=77chars, finish=stop
+[2026-12-16 13:57:27] [INFO] [Turn] done, content=427chars, tools=1
+[2026-12-16 13:57:27] [INFO] [Submit] exit, tools=1
+[2026-12-16 13:57:37] [INFO] [Submit] entry, input=/exit
+[2026-12-16 13:57:37] [INFO] [Submit] handled by dispatcher

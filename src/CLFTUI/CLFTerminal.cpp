@@ -1,5 +1,7 @@
 // CLFTerminal.cpp — ICLFOutput 实现 (FTXUI 驱动)
 #include "CLFTUI/CLFTerminal.hpp"
+#include <algorithm>
+#include <cctype>
 #include "CLFTUI/CLFAnsi.hpp"
 #include "CLFTUI/CLFAnsiParser.hpp"
 #include "CLFTypes/CLFTextUtil.hpp"
@@ -98,6 +100,11 @@ CLFTerminal::ContentSnapshot CLFTerminal::contentSnapshot() const {
     return {m_contentBuffer, m_pendingLine, std::move(stylesSnap), m_statusText, m_statusKind,
             std::move(progressSnap), std::move(thinkLines), m_thinkingActive, m_thinkingBytes,
             elapsed, m_confirmActive, m_confirmPrompt, m_confirmOpts, m_confirmSel,
+            m_questionMode, m_questionMulti, m_questionTyping,
+            m_permissionChoices.size() > 1 &&
+                m_permissionChoices[1] == CLF::CLFCore::CLFInteractionChoice::AllowSession,
+            m_questionHeader, m_questionTypingBuffer, m_confirmDescriptions,
+            m_questionChecked, m_confirmHint,
             m_foldedSummary, m_foldedLines, m_foldedExpanded};
 }
 
@@ -304,72 +311,244 @@ void CLFTerminal::finishProgress(const std::string& summary) {
 }
 
 bool CLFTerminal::confirm(const std::string& prompt) {
-    if (!m_screen) return false;
-    {
-        std::lock_guard lock(m_mutex);
-        m_confirmPrompt = prompt;
-        m_confirmOpts = {"确认", "返回"};
-        m_confirmSel   = 0;
-        m_confirmResult = false;
-        m_confirmActive = true;
-    }
-    requestRefresh();
-
-    // 同步等待主线程 (FTXUI Loop) 处理用户选择。
-    // 谓词经 m_mutex 读取激活态（锁序 confirmMutex→mutex 与 submitConfirm
-    // 一致——原实现谓词无锁读为数据竞争 UB，连续确认场景崩溃候选，
-    // 2026-10-13 实机实抓修根）
-    std::unique_lock lock(m_confirmMutex);
-    m_confirmCv.wait(lock, [this] {
-        std::lock_guard stateLock(m_mutex);
-        return !m_confirmActive;
-    });
-
-    // P2-2: 确认结束后清 prompt（防残影）
-    {
-        std::lock_guard plock(m_mutex);
-        m_confirmPrompt.clear();
-    }
-
-    return m_confirmResult;
+    CLF::CLFCore::CLFInteractionPrompt request;
+    request.m_prompt = prompt;
+    return interactWithTimeout(request, std::chrono::hours(24)).m_choice ==
+           CLF::CLFCore::CLFInteractionChoice::AllowOnce;
 }
 
 bool CLFTerminal::confirmWithTimeout(const std::string& prompt,
                                      std::chrono::milliseconds timeout) {
-    if (!m_screen) return false;
+    CLF::CLFCore::CLFInteractionPrompt request;
+    request.m_prompt = prompt;
+    return interactWithTimeout(request, timeout).m_choice ==
+           CLF::CLFCore::CLFInteractionChoice::AllowOnce;
+}
+
+CLF::CLFCore::CLFInteractionResult CLFTerminal::finishInteractionAndWake(
+    const CLF::CLFCore::CLFInteractionResult& result, bool) {
     {
-        std::lock_guard lock(m_mutex);
-        m_confirmPrompt = prompt;
-        m_confirmOpts = {"确认", "返回"};
-        m_confirmSel   = 0;
+        std::lock_guard confirmLock(m_confirmMutex);
+        std::lock_guard stateLock(m_mutex);
+        m_interactionResult = result;
+        m_confirmResult = result.m_choice == CLF::CLFCore::CLFInteractionChoice::AllowOnce ||
+                          result.m_choice == CLF::CLFCore::CLFInteractionChoice::AllowSession;
+        m_confirmActive = false;
+    }
+    m_confirmCv.notify_one();
+    requestRefresh();
+    return result;
+}
+
+CLF::CLFCore::CLFInteractionResult CLFTerminal::interactWithTimeout(
+    const CLF::CLFCore::CLFInteractionPrompt& prompt,
+    std::chrono::milliseconds timeout) {
+    std::unique_lock<std::mutex> confirmLock(m_confirmMutex);
+    if (!m_screen) return {CLF::CLFCore::CLFInteractionChoice::Deny, "", {}};
+    {
+        std::lock_guard stateLock(m_mutex);
+        m_confirmPrompt = prompt.m_prompt;
+        m_confirmOpts.clear();
+        m_confirmDescriptions.clear();
+        m_permissionChoices.clear();
+        m_confirmSel = 0;
         m_confirmResult = false;
+        m_interactionResult = {CLF::CLFCore::CLFInteractionChoice::Deny, "", {}};
+        m_questionMode = prompt.m_question;
+        m_questionMulti = prompt.m_question && prompt.m_multiSelect;
+        m_questionAllowFreeText = prompt.m_question && prompt.m_allowFreeText;
+        m_questionHeader = prompt.m_question ? prompt.m_header : "";
+        m_questionTypingBuffer.clear();
+        m_questionTyping = false;
+        m_questionHasOptions = prompt.m_question && !prompt.m_options.empty();
+        m_confirmHint.clear();
+        m_questionChecked.clear();
+        if (!prompt.m_question) {
+            m_confirmOpts.push_back("本次允许");
+            m_permissionChoices.push_back(CLF::CLFCore::CLFInteractionChoice::AllowOnce);
+            if (prompt.m_allowSession) {
+                m_confirmOpts.push_back("确认，本会话此类不再询问");
+                m_permissionChoices.push_back(CLF::CLFCore::CLFInteractionChoice::AllowSession);
+            }
+            m_confirmOpts.push_back("拒绝");
+            m_permissionChoices.push_back(CLF::CLFCore::CLFInteractionChoice::Deny);
+            m_confirmDescriptions.assign(m_confirmOpts.size(), "");
+            m_questionChecked.assign(m_confirmOpts.size(), false);
+        } else {
+            for (const auto& option : prompt.m_options) {
+                m_confirmOpts.push_back(option.m_label);
+                m_confirmDescriptions.push_back(option.m_description);
+            }
+            if (!prompt.m_options.empty() && prompt.m_allowFreeText) {
+                m_confirmOpts.push_back("Chat about this…");
+                m_confirmDescriptions.push_back("自行输入回答（不选普通选项）");
+            }
+            m_questionChecked.assign(m_confirmOpts.size(), false);
+            // 无 options：直接显示自由文本输入框（一个输入框模式）
+            m_questionTyping = !m_questionHasOptions;
+        }
         m_confirmActive = true;
     }
     requestRefresh();
-
-    // 同步等待主线程处理用户选择；超时 → 主动关闭确认条（默认拒绝语义）。
-    // 谓词经 m_mutex 读取（同 confirm——消数据竞争，锁序一致）
-    std::unique_lock lock(m_confirmMutex);
-    const bool got = m_confirmCv.wait_for(
-        lock, timeout, [this] {
-            std::lock_guard stateLock(m_mutex);
-            return !m_confirmActive;
-        });
-    if (!got) {
-        m_confirmResult = false;
-        {
-            std::lock_guard stateLock(m_mutex);
+    const bool got = m_confirmCv.wait_for(confirmLock, timeout, [this] {
+        std::lock_guard stateLock(m_mutex);
+        return !m_confirmActive;
+    });
+    CLF::CLFCore::CLFInteractionResult result;
+    {
+        std::lock_guard stateLock(m_mutex);
+        if (!got) {
             m_confirmActive = false;
+            m_interactionResult = {CLF::CLFCore::CLFInteractionChoice::Timeout, "", {}};
+        }
+        result = m_interactionResult;
+        m_confirmPrompt.clear();
+        m_confirmOpts.clear();
+        m_confirmDescriptions.clear();
+        m_questionHeader.clear();
+        m_questionTyping = false;
+        m_questionTypingBuffer.clear();
+        m_confirmHint.clear();
+        m_questionChecked.clear();
+        m_permissionChoices.clear();
+    }
+    confirmLock.unlock();
+    requestRefresh();
+    return result;
+}
+
+void CLFTerminal::submitConfirm(bool accepted) {
+    submitInteraction(accepted ? CLF::CLFCore::CLFInteractionChoice::AllowOnce
+                               : CLF::CLFCore::CLFInteractionChoice::Deny);
+}
+
+void CLFTerminal::submitInteraction(CLF::CLFCore::CLFInteractionChoice choice) {
+    CLF::CLFCore::CLFInteractionResult result;
+    result.m_choice = choice;
+    finishInteractionAndWake(result);
+}
+
+bool CLFTerminal::isQuestionActive() const {
+    std::lock_guard lock(m_mutex);
+    return m_confirmActive && m_questionMode;
+}
+
+bool CLFTerminal::isQuestionTyping() const {
+    std::lock_guard lock(m_mutex);
+    return m_confirmActive && m_questionMode && m_questionTyping;
+}
+
+void CLFTerminal::leaveQuestionTyping() {
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_questionMode || !m_questionHasOptions) return;
+        m_questionTyping = false;
+        m_questionTypingBuffer.clear();
+        m_confirmHint.clear();
+    }
+    requestRefresh();
+}
+
+bool CLFTerminal::handleInteractionKey(const ftxui::Event& e) {
+    using Choice = CLF::CLFCore::CLFInteractionChoice;
+    CLF::CLFCore::CLFInteractionResult done;
+    bool hasDone = false;
+    bool changed = false;
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_confirmActive) return false;
+        if (m_questionMode && m_questionTyping) {
+            if (e == ftxui::Event::Return) {
+                // 仅按 ASCII 空白判空：不能把 UTF-8 中文答非空白字节误判为空白
+                const bool blank = std::all_of(m_questionTypingBuffer.begin(), m_questionTypingBuffer.end(),
+                    [](unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; });
+                if (!blank) {
+                    done = {Choice::Answered, m_questionTypingBuffer, {}};
+                    hasDone = true;
+                }
+            } else if (e == ftxui::Event::Backspace) {
+                auto& s = m_questionTypingBuffer;
+                while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xC0u) == 0x80u) s.pop_back();
+                if (!s.empty()) s.pop_back();
+                changed = true;
+            } else if (e.is_character()) {
+                const std::string ch = e.character();
+                if (ch.size() > 0 && ch[0] != '\r' && ch[0] != '\n') {
+                    m_questionTypingBuffer += ch;
+                    changed = true;
+                }
+            }
+            if (changed) requestRefresh();
+            if (hasDone) goto wake;
+            return true;
+        }
+        if (e == ftxui::Event::ArrowLeft || e == ftxui::Event::ArrowUp) {
+            if (!m_confirmOpts.empty()) {
+                m_confirmSel = (m_confirmSel + static_cast<int>(m_confirmOpts.size()) - 1) %
+                               static_cast<int>(m_confirmOpts.size());
+                m_confirmHint.clear();
+                changed = true;
+            }
+            if (changed) requestRefresh();
+            return true;
+        }
+        if (e == ftxui::Event::ArrowRight || e == ftxui::Event::ArrowDown) {
+            if (!m_confirmOpts.empty()) {
+                m_confirmSel = (m_confirmSel + 1) % static_cast<int>(m_confirmOpts.size());
+                m_confirmHint.clear();
+                changed = true;
+            }
+            if (changed) requestRefresh();
+            return true;
+        }
+        if (m_questionMode) {
+            const int realOptions = m_questionHasOptions ?
+                static_cast<int>(m_confirmOpts.size()) -
+                    (m_questionAllowFreeText ? 1 : 0) : 0;
+            if (e == ftxui::Event::Character(" ") && m_questionMulti && m_confirmSel < realOptions) {
+                m_questionChecked[m_confirmSel] = !m_questionChecked[m_confirmSel];
+                m_confirmHint.clear();
+                return requestRefresh(), true;
+            }
+            if (e == ftxui::Event::Return) {
+                if (m_questionHasOptions && m_questionAllowFreeText &&
+                    m_confirmSel == static_cast<int>(m_confirmOpts.size()) - 1) {
+                    m_questionTyping = true;
+                    m_questionTypingBuffer.clear();
+                    m_confirmHint.clear();
+                    m_questionChecked.assign(m_questionChecked.size(), false);
+                    requestRefresh();
+                    return true;
+                }
+                if (m_questionMulti) {
+                    std::vector<std::string> selected;
+                    for (int i = 0; i < realOptions && i < static_cast<int>(m_questionChecked.size()); ++i)
+                        if (m_questionChecked[i]) selected.push_back(m_confirmOpts[i]);
+                    if (selected.empty()) {
+                        m_confirmHint = "请至少选择一项（Space 勾选，再按 Enter 提交）";
+                        requestRefresh();
+                        return true;
+                    }
+                    done = {Choice::Answered, "", selected};
+                    hasDone = true;
+                } else if (m_confirmSel >= 0 && m_confirmSel < realOptions) {
+                    done = {Choice::Answered, "", {m_confirmOpts[m_confirmSel]}};
+                    hasDone = true;
+                }
+            }
+        } else if (e == ftxui::Event::Return) {
+            if (m_confirmSel >= 0 && m_confirmSel < static_cast<int>(m_permissionChoices.size())) {
+                done = {m_permissionChoices[m_confirmSel], "", {}};
+                hasDone = true;
+            }
         }
     }
-
-    // P2-2: 确认结束后清 prompt（防残影——与 confirm 同款）
-    {
-        std::lock_guard plock(m_mutex);
-        m_confirmPrompt.clear();
+ wake:
+    if (hasDone) {
+        finishInteractionAndWake(done);
+        return true;
     }
-    requestRefresh();   // 确认条隐藏刷新（超时路径必需——实机实抓）
-    return m_confirmResult;
+    return true;
 }
 
 void CLFTerminal::onInterrupt(std::function<void()> cb) {
@@ -388,19 +567,6 @@ void CLFTerminal::clearContent() {
 
 bool CLFTerminal::consumeRefreshPending() {
     return m_refreshPending.exchange(false);
-}
-
-void CLFTerminal::submitConfirm(bool accepted) {
-    // 锁序与原 CLFInputHandler 内联代码一致（confirmMutex → mutex 嵌套）：
-    // confirm() 的 cv wait 谓词（!m_confirmActive）经 m_mutex 读取，故
-    // 结果与激活态须在同一确认锁临界区内更新，再 notify 唤醒
-    {
-        std::lock_guard confirmLock(m_confirmMutex);
-        m_confirmResult = accepted;
-        std::lock_guard stateLock(m_mutex);
-        m_confirmActive = false;
-    }
-    m_confirmCv.notify_one();
 }
 
 void CLFTerminal::interruptFromUi() {
