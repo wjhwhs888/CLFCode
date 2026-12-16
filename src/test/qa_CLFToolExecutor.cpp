@@ -602,6 +602,8 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                     expect(m.m_readEndLine == 1);
                     expect(m.m_readTotalLineCount == 1);
                     expect(!m.m_readTruncated);
+                    expect(m.m_readContentKnown);
+                    expect(m.m_readContent == std::string("data"));   // 已结构化供详情分区，不改模型 JSON
                 }
                 expect(ev.m_toolInvocation.has_value());
                 if (ev.m_toolInvocation) {
@@ -647,6 +649,8 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                 expect(m.m_readTotalLineCount == 5);
                 expect(m.m_readSizeBytes == static_cast<long long>(fileContent.size()));
                 expect(!m.m_readTruncated);
+                expect(m.m_readContentKnown);
+                expect(m.m_readContent == fileContent);
             }
             // 模型可见 tool result 内容保持 handler JSON 原样（无 meta 字段混入）
             expect(c.results.size() == 1_ul && c.results[0].m_content == fullJson);
@@ -663,6 +667,8 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                 expect(m.m_readTotalLineCount == -1);
                 expect(m.m_readSizeBytes == static_cast<long long>(fileContent.size()));
                 expect(m.m_readTruncated);
+                expect(m.m_readContentKnown);
+                expect(m.m_readContent == std::string("line2\nline3\n"));
             }
 
             // 越界 offset：返回0行/无范围，truncated=true，size 仍真实
@@ -676,6 +682,8 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                 expect(m.m_readEndLine == 0);
                 expect(m.m_readTotalLineCount == -1);
                 expect(m.m_readTruncated);
+                expect(m.m_readContentKnown);
+                expect(m.m_readContent.empty());
             }
 
             // 路径不存在：size 保持 -1（未知不造），行数仍可由返回内容得出

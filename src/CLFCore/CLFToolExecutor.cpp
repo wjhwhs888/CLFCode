@@ -1285,6 +1285,8 @@ void enrichReadFileFacts(CLF::CLFTypes::CLFToolOutcomeMeta& meta,
             limit = args["limit"].get<int>();
 
         const std::string content = res["content"].get<std::string>();
+        meta.m_readContentKnown = true;
+        meta.m_readContent = content;   // 给 rich 详情分区用；不改模型可见 handler JSON
         const int returned = countGetlineLines(content);
         const int startIdx = offset > 0 ? offset : 0;
         meta.m_readReturnedLineCount = returned;

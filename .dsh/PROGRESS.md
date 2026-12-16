@@ -5,6 +5,7 @@
 
 ## 当前阶段
 
+- **UI 线（续做 V1）：详情可读分区第二阶段 read_file正文 + execute_command stdout/stderr（2026-12-16）**：`CLFToolOutcomeMeta` read 字段追加 `m_readContentKnown/m_readContent`，`enrichReadFileFacts` 解析成功文本正文填入（模型可见 JSON 不变）。Projector `onToolFinished`：execute_command 两行数≥0 → copyText `stdout (N 行):`/`stderr (M 行):` 分区（空 `(空)`、控制字符净化）；read_file Success+known → `content (N 行):` + 净化正文（空 `(空)`）；其它工具及失败保持原 summary fallback / 写diff预览优先不变。Renderer detailed/verbose 既有缩进Muted展示+Store预算继续适用。自动：`qa_CLFUiProjector` **14 tests/433 asserts**（+3类详情断言/净化）、`qa_CLFToolExecutor` **15/202**（known/content真实meta）、adapter8/85、renderer7/101 PASS；全量构建exit0、ctest **84/84 passed，32.67s**、v0.13.1。**真实 verbose TUI smoke18**：read_file VERSION 实际显示 `content (1 行):`/`v0.13.1`（不再 raw JSON）；execute_command echo hello 实际显示 `stdout (1 行):`/`hello`/`stderr (0 行): (空)`，回答done；/exit正常。证据 `testCLFCode/ui_test/results/rich-details-readable-smoke-20261216/`（2png+README）；报告 `.dsh/plans/test/报告-UI界面信息显示优化-详情分区第二阶段.md`。**已知：短 stdout compact 内联与 verbose stdout 分区重复一次未修；仅read_file/execute_command，web_fetch/写diff仍原文本、其他工具raw summary；无最终分区完整详情/复制/锚定/DiffCard；非阶段验收。** 继续 V1/V2 缺口。
 - **UI 线：Round40 最终交接（2026-12-16，goal 仍 active 未完成）**：新增 `.dsh/plans/test/报告-UI界面信息显示优化-最终交接.md` 汇总最终验证、已交付清单、未完成 P0/V1（plain/详情分区/DiffCard/其他facts等）、P0/V2（progress observer/typed notice tap/多active取消压力）、正式90项/人工签认与接手入口。Round40 实测：HEAD `f1e542f` clean==origin，全量 ctest **84/84 passed，12.10s** exit0，`--version` v0.13.1，运行CLFCode进程0。`get_goal` phase=active roundsStarted=40/max40；**未标 complete（不满足整体完成；无基础设施阻断，仅剩余范围未做完）**。本轮仅文档/核对；随后提交并同步 PROGRESS/索引。后续接手按报告优先级继续/或由用户决定延长或收口。
 - **UI 线：Round38 最终复核（2026-12-16）**：`get_goal` → active，roundsStarted38/max40；HEAD `c9e5b90` 与 origin/master 0/0、工作区干净。再次全量 `ctest --test-dir build -C Debug --output-on-failure -j6` **84/84 passed，11.86s** exit0；`--version` v0.13.1；运行中 CLFCode 进程0。**无新代码功能，目标仍未完成不能complete**；矩阵与 Round37 交接核对为最新状态，剩余见报告缺口/正式90项/人工签认。
 - **UI 线：Round37 最终交接核对（2026-12-16，文档/卫生）**：矩阵追加「Round37 最终交接核对」：master==origin/master（0 0）@`3483a6b`；无运行中 CLFCode 进程；`%TEMP%/clf_ui_smoke*.json` 遗留0；scratch `testCLFCode/ui_test/tmp` 已删；无 API Key/canary 入库；`rich-*` 开发者 CUA 证据 **14目录/35 png**。最近代码/测试提交 `e142478`，其后仅证据/文档；Round36 同代码树全量 **84/84 passed，11.76s**、`--version` v0.13.1。**目标 active 未完成，不能 complete；无基础设施阻断，仅剩余 plain/完整DiffCard/详情、progress observer/typed notice tap、多active压力/配置组合、正式90项与人工UI-M 未完成。** 本轮无代码改动；报告/矩阵与 PROGRESS/索引同步提交。
@@ -109,6 +110,8 @@
 | 升级配置缺失字段补齐 | 已批准并执行 | 已批准并执行 | `test/archive/归档-报告-升级配置缺失字段补齐验证.md` | 已完成并验证（2026-12-16） |
 
 ## 验证基线与记录
+
+- **UI V1 详情分区第二阶段（2026-12-16 实测）**：`cmake --build build --config Debug -j6` exit0；`qa_CLFUiProjector` **14 tests/433 asserts**、`qa_CLFToolExecutor` **15/202**、`qa_CLFViewTerminalAdapter`8/85、`qa_CLFViewRenderer`7/101 PASS；全量 ctest **84/84 passed，32.67s**，exit0；v0.13.1。真实 verbose smoke18：read_file `content (1 行):`、execute_command stdout/stderr 分区；/exit正常。证据 `rich-details-readable-smoke-20261216`两截图。已知短 stdout verbose重复；非完整详情/阶段验收。报告 `.dsh/plans/test/报告-UI界面信息显示优化-详情分区第二阶段.md`。
 
 - **UI Round40 最终交接（2026-12-16）**：get_goal active roundsStarted40/max40；HEAD f1e542f clean==origin；全量 ctest **84/84 passed，12.10s** exit0；`--version` v0.13.1；运行CLFCode进程0。最终交接报告 `.dsh/plans/test/报告-UI界面信息显示优化-最终交接.md`；未标 complete，目标未完成保持 active。仅文档/核对。
 

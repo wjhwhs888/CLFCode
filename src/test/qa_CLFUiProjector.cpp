@@ -750,6 +750,74 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
         expect(b.m_title == std::string("✓ read_file src/b2.cpp:1-1 · 1 行 · 1.0 KB"));
     };
 
+    "V1-C 详情分区第二阶段：read_file content 用已结构化正文替代 raw JSON；execute_command stdout/stderr 分区并净化控制符"_test = [] {
+        using CLF::CLFTypes::CLFToolOutcome;
+        using CLF::CLFTypes::CLFToolFailureKind;
+        {
+            CLFUiProjector p;
+            p.project(toolStarted("t-detail-r", "c-detail-r", "read_file", "a.txt"));
+            CLFAgentEvent ev = toolFinished("t-detail-r", "c-detail-r", "read_file", true);
+            CLF::CLFTypes::CLFToolOutcomeMeta m;
+            m.m_outcome = CLFToolOutcome::Success;
+            m.m_failureKind = CLFToolFailureKind::None;
+            m.m_readReturnedLineCount = 3;
+            m.m_readContentKnown = true;
+            m.m_readContent = "第一行\nsecond\n\x1B[31mred\n";
+            ev.m_toolOutcome = m;
+            ev.m_summary = R"({"success":true,"content":"RAWJSON-MUST-NOT-SHOW"})";
+            auto out = p.project(ev);
+            expect(out.size() == 1_ul);
+            if (!out.empty()) {
+                const auto& b = out[0].m_block;
+                expect(contains(b.m_copyText, "content (3 行):"));
+                expect(contains(b.m_copyText, "第一行\nsecond\n"));
+                expect(contains(b.m_copyText, "\\x1B[31mred"));   // 正文控制字节仍净化
+                expect(b.m_copyText.find('\x1B') == std::string::npos);
+                expect(!contains(b.m_copyText, "RAWJSON"));
+            }
+        }
+        {
+            CLFUiProjector p;
+            p.project(toolStarted("t-detail-c", "c-detail-c", "execute_command", "echo hi"));
+            CLFAgentEvent ev = toolFinished("t-detail-c", "c-detail-c", "execute_command", true);
+            CLF::CLFTypes::CLFToolOutcomeMeta m;
+            m.m_outcome = CLFToolOutcome::Success;
+            m.m_failureKind = CLFToolFailureKind::None;
+            m.m_processExitCode = 0;
+            m.m_stdout = "hi\nline2\n";
+            m.m_stderr = "warn\x1B[31m\n";
+            m.m_stdoutLineCount = 2;
+            m.m_stderrLineCount = 1;
+            ev.m_toolOutcome = m;
+            ev.m_summary = R"({"success":true,"stdout":"RAWJSON-MUST-NOT-SHOW"})";
+            auto out = p.project(ev);
+            expect(out.size() == 1_ul);
+            if (!out.empty()) {
+                const auto& b = out[0].m_block;
+                expect(b.m_copyText == std::string("stdout (2 行):\nhi\nline2\nstderr (1 行):\nwarn\\x1B[31m"));
+                expect(b.m_copyText.find('\x1B') == std::string::npos);
+                expect(!contains(b.m_copyText, "RAWJSON"));
+            }
+        }
+        {
+            CLFUiProjector p;
+            p.project(toolStarted("t-detail-e", "c-detail-e", "execute_command", "echo none"));
+            CLFAgentEvent ev = toolFinished("t-detail-e", "c-detail-e", "execute_command", true);
+            CLF::CLFTypes::CLFToolOutcomeMeta m;
+            m.m_outcome = CLFToolOutcome::Success;
+            m.m_processExitCode = 0;
+            m.m_stdoutLineCount = 0;
+            m.m_stderrLineCount = 0;
+            ev.m_toolOutcome = m;
+            ev.m_summary = R"({"success":true,"stdout":"","stderr":""})";
+            auto out = p.project(ev);
+            expect(out.size() == 1_ul);
+            if (!out.empty()) {
+                expect(out[0].m_block.m_copyText == std::string("stdout (0 行): (空)\nstderr (0 行): (空)"));
+            }
+        }
+    };
+
     "write diff 事实第一阶段：完整成功→标题 +A -R · N hunk；copyText 用安全预览非原始JSON；截断不猜计数并标详情截断"_test = [] {
         using CLF::CLFTypes::CLFToolOutcome;
         using CLF::CLFTypes::CLFToolFailureKind;

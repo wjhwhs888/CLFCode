@@ -395,6 +395,38 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
             if (meta.m_webTruncated) b.m_title += " · 已截断";
         }
 
+        // V1-C 详情可用性（第二阶段）：常见工具用已结构化域事实生成可读分区行，
+        // 替代 Ctrl+O/verbose 中原始 JSON summary；仍通过 copyText/净化/256KiB 预算。
+        if (name == "execute_command"
+            && meta.m_stdoutLineCount >= 0 && meta.m_stderrLineCount >= 0) {
+            std::string detail;
+            detail += "stdout (" + std::to_string(meta.m_stdoutLineCount) + " 行):";
+            if (meta.m_stdout.empty()) detail += " (空)\n";
+            else {
+                detail += "\n" + CLFViewText::sanitizeUntrusted(meta.m_stdout);
+                if (detail.back() != '\n') detail += "\n";
+            }
+            detail += "stderr (" + std::to_string(meta.m_stderrLineCount) + " 行):";
+            if (meta.m_stderr.empty()) detail += " (空)";
+            else {
+                detail += "\n" + CLFViewText::sanitizeUntrusted(meta.m_stderr);
+            }
+            while (!detail.empty() && detail.back() == '\n') detail.pop_back();
+            b.m_copyText = std::move(detail);
+        } else if (name == "read_file" && meta.m_outcome == CLFToolOutcome::Success
+                   && meta.m_readContentKnown) {
+            std::string detail = "content (";
+            detail += meta.m_readReturnedLineCount >= 0
+                ? std::to_string(meta.m_readReturnedLineCount) : std::string("?");
+            detail += " 行):";
+            if (meta.m_readContent.empty()) detail += " (空)";
+            else {
+                detail += "\n" + CLFViewText::sanitizeUntrusted(meta.m_readContent);
+                while (!detail.empty() && detail.back() == '\n') detail.pop_back();
+            }
+            b.m_copyText = std::move(detail);
+        }
+
         // 写操作 diff 正式摘要（第一阶段：仅完整预览时显示后端计数；截断不猜）。
         if (meta.m_outcome == CLFToolOutcome::Success && !meta.m_diffTruncated
             && meta.m_diffAdded >= 0 && meta.m_diffRemoved >= 0) {

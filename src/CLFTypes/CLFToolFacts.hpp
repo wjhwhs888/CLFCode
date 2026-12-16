@@ -102,6 +102,8 @@ struct CLFToolOutcomeMeta {
     int m_readTotalLineCount = -1;            // 文件总行数（仅可靠时给出）；-1=未知
     long long m_readSizeBytes = -1;           // 文件字节大小；-1=未知
     bool m_readTruncated = false;             // 返回内容只是文件的一部分
+    bool m_readContentKnown = false;          // 成功文本读取已解析到 m_readContent（空文件也 true）
+    std::string m_readContent;                // 原始已返回正文（未再解析；详情展示时净化/受预算）
 
     // —— 写操作 diff 事实（write_file/edit_file；成功且有预览时填充；否则 -1/空/false）——
     // 仅复制后端已生成的安全预览行（已脱敏/截断）；不在此解析原始文件内容。
