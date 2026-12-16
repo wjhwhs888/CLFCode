@@ -1,10 +1,11 @@
 # 进度
 
 > 跨会话、跨机器的接手点。阶段变化时更新这里，不要依赖对话记忆。
-> **2026-12-16 状态同步 + S0 + B + S1**：本页已收敛为当前权威状态。此前 2026-12-15 的逐切片实现日志已压缩，原文可从 git 历史读取：`git show e85965a:.dsh/PROGRESS.md`；更早历史以 `.claude/progress.md` 为准。
+> **2026-12-16 状态同步 + S0–S9 签收 + v0.12.0 收尾**：本页已收敛为当前权威状态。此前 2026-12-15 的逐切片实现日志已压缩，原文可从 git 历史读取：`git show e85965a:.dsh/PROGRESS.md`；更早历史以 `.claude/progress.md` 为准。
 
 ## 当前阶段
 
+- **v0.12.0 发布收尾（2026-12-16，用户指示“该归档的归档…更新changelog打标签，提交推送，我去发布”）**：已完成 `VERSION` v0.11.0→**v0.12.0**、`CHANGELOG.md` 未发布→`## v0.12.0 (2026-12-16)`并补子代理触发/交互可靠性修复条目；README 更新当前版本/子代理最近完成与验收证据/文档入口；B 与 subagent 已完成的分析/设计/测试方案及 12 份报告仅移动加“归档-”前缀到 `.dsh/plans/{analysis,design,test}/archive/`（正文未改），计划索引链接已切换 archive；测试执行器 `testCLFCode/subagent_test/`、全部截图/会话 JSONL 原始证据**保留入库**作为测试证据。最终 ctest 69/69、`--version` v0.12.0、annotated tag `v0.12.0` 已提交并推送 Gitee master/tag；等待用户运行 release.ps1 发布。
 - **subagent 主线 S0–S9 已完成并获用户签收（2026-12-16）**：用户回复“OK，签收”。最终证据：L1 ctest **69/69 passed**；L2 重建真实 local deepseek-flash 执行器 **A01–A08 = 8/8 PASS（0 FAIL/0 SKIP）**（`testCLFCode/subagent_test/final_run.log`、`results.json`）；L3/M01–M11：M01/M02/M03/M04/M05/M07/M11 **CUA PASS**，M06/M10 **用户签认现有截图证据 ACCEPTED**，M08/M09 **用户同意观察项 ACCEPTED AS OBSERVATION**；M05 修复重复 resume 提示缺陷、M02 修复最近完成列表、A01 经用户批准加强触发引导后 PASS、S4b `--record` 真实全链路与长标题子目录修复均已有提交和报告。报告总索引：`报告-subagent-S0验证.md`、`报告-subagent-S1验证.md`、`报告-subagent-S2验证.md`、`报告-subagent-S3验证.md`、`报告-subagent-S4验证.md`、`报告-subagent-L2-A01-A08实测.md`、`报告-subagent-L3-M实测.md`、`报告-subagent-真实集成与CUA初验.md`。**subagent 线可关闭/归档（归档移动仍按人决定）；下一主序待用户指定。**
 - **L3/M 实测收尾（2026-12-16，用户签认/授权后）**：CUA 主导项 **M01 自动唤醒关闭排队注入、M02 /subagent 四形态（含 kill all）、M03 ESC 不杀子、M04 /exit 级联、M05 强杀孤儿+resume 幂等、M07 插件 quiesce、M11 视觉开关继承 = PASS（初步，待最终签认）**；M02 修复最近完成列表（`listRecent`），M05 修复重复 resume 孤儿提示幂等（`m_shownRecovered`）。用户接受现有截图证据，**M06/M10 = ACCEPTED（用户签认）**；用户同意观察项 **M08/M09 = ACCEPTED AS OBSERVATION（非 PASS/非门槛）**。M11：用户授权生成 `测试/image/http-415-连接异常.png`、会话内 `/vision on` 后子代理真实读图准确报告 HTTP 415 Unsupported Media Type（父无 images），`/vision off` 后子代理收到“图片已跳过”提示不报错不编造；证据 `testCLFCode/subagent_test/results/cua-M11-20261216/`、总表 `.dsh/plans/test/报告-subagent-L3-M实测.md`。仍由用户最终签认。
 - **最终 L2 更新（2026-12-16，用户批准加强触发引导后）**：`config/system_prompt_template.md` 增加强制触发条、`CLFSubagentTool` 描述前置强制派发引导（批准的设计修订）。真实 local deepseek-flash **最终全量 A01–A08：8/8 PASS，0 FAIL，0 SKIP**（A01 launch=1/notice=1/唤醒后 assistant 非空/子文本7327字符）；`final_run.log`、`results.json`、报告 `报告-subagent-L2-A01-A08实测.md` 已更新；全量 ctest **69/69 passed**，`--version` v0.11.0。自动化与 L2 通过；M/L3 手工边界与最终签认仍待用户。

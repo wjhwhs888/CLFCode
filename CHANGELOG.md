@@ -4,13 +4,19 @@
 
 ---
 
-## 未发布
+## v0.12.0 (2026-12-16)
 
 ### 新增
 
 - **子代理（subagent）**：新增 `subagent` 工具，模型可把需要通读大量内容的只读子任务派给独立上下文子代理；立即拿到 `sub-xxxxxxxx` 回执，不阻塞当前回合。完成/失败结果默认自动唤醒父级以系统通知（`subtype=subagent-notice`）返回；`/subagent list|on|off|kill <id|all>` 控制；子代理继承安全模式/视觉开关，无 UI 且工具确认一律拒绝并记日志。配置新增 `agent.subagent_max_active`（默认 2）、`subagent_max_depth`（1）、`subagent_auto_wake`（true）、`subagent_result_max_chars`（4000）。子会话文件保存在 `doc/contextHistory/subagents/<父会话>/<taskId>/`；父会话 jsonl 记录启动/结束并用通知 turn 行去重恢复。`--prompt --record` 无头模式支持派发→等待→通知→合成回答自动 drain。
 - **后台 shell（`run_command_background`）**：模型可以后台启动 dev server、watch、长构建等命令并立即拿到 `job-xxxxxxxx` 回执，不阻塞当前回合；前台 `execute_command` 行为不变。后台命令沿用 Command 风险/安全模式/确认与 cwd 边界，复用进程树终止与有界输出捕获。完成或失败默认以系统通知自动唤醒新回合；`/background on|off` 控制自动唤醒（关闭时结果排队到下次用户输入），`/background list` 查看活跃任务，`/background kill <id|all>` 取消（用户取消不自动唤醒）。`/clear`、`/resume`、`/exit` 会级联清理。
 - **后台任务配置与恢复**：新增 `agent.background_command_max_active`（默认 4）、`background_command_auto_wake`（默认 true）、`background_command_max_runtime_sec`（默认 0 不自动超时）、`background_command_max_output_bytes`（默认 262144）、`background_command_result_max_chars`（默认 4000）。任务启动/结束写入父会话 jsonl；强杀后恢复会话会提示运行期中断的结果不可信，已交付通知不重复，旧 stdout/stderr 不落盘、不恢复。
+
+### 改进与修复
+
+- **子代理触发引导**：当用户要求审查、分析或对比 3 个及以上文件，或明确提到子代理/subagent 时，提示词与工具描述强制引导模型立即派发子代理，不再自己逐个读文件代劳；修复本地模型在该类任务下不触发子代理的问题。真实 local `deepseek-flash` L2 A01–A08 **8/8 PASS**。
+- **子代理交互与可靠性**：`/subagent` 现在同时列出运行中与最近完成任务（状态、耗时、tokens）；崩溃后 `/resume` 的“运行期中断，结果不可信”提示在同一进程重复恢复时不再重复；Windows 长标题导致的子会话路径过长写盘失败改用确定性短目录 `subagents/session-<hash>/<taskId>`。`/exit` 级联取消子任务并等待退出、插件卸载在子任务运行期间保持 quiesce 拒绝。
+- **子代理交接与验收**：新增 `/subagent` 四形态命令、通知摘要/标题跳过注入消息、AutoWake off 下次输入注入、真实 CUA 界面与视觉开关继承验证；`--prompt --record` 自动 drain 子任务通知并合成父级回答。测试执行器与 CUA 截图/会话证据保留在仓库 `testCLFCode/subagent_test/`。
 
 ---
 

@@ -2,6 +2,8 @@
 
 本地运行的 AI Coding Agent，Harness 架构，FTXUI 终端 UI。
 
+当前版本：**v0.12.0**（2026-12-16）——新增后台 shell 与子代理（subagent）。
+
 ## 安装（Windows 10+）
 
 默认使用 Gitee 主入口：
@@ -104,12 +106,14 @@ ctest --test-dir build --output-on-failure -j6
 
 ## 子代理（subagent）
 
-模型可用 `subagent({"description":"…","prompt":"…"})` 把自包含的只读探索/审查任务派给独立上下文的子代理，立即返回 `sub-xxxxxxxx`，不等待结果；结果默认以系统通知自动唤醒下一回合（`/subagent on|off` 控制，`list` 查看运行任务，`kill <id|all>` 取消）。子代理继承当前安全模式与视觉开关，无 UI、确认一律拒绝并记日志；最多同时 2 个、默认不允许孙代理、结果默认 4000 字符上限，可用 `agent.subagent_*` 配置。子会话文件在 `doc/contextHistory/subagents/<父会话>/<taskId>/`；`/clear` `/resume` `/exit` 会级联取消/清理；`--prompt --record` 无头模式自动 drain 派发、通知与合成回答。
+模型可用 `subagent({"description":"…","prompt":"…"})` 把自包含的只读探索/审查任务派给独立上下文的子代理，立即返回 `sub-xxxxxxxx`，不等待结果；结果默认以系统通知自动唤醒下一回合（`/subagent on|off` 控制，`list` 查看运行中与最近完成任务，`kill <id|all>` 取消）。子代理继承当前安全模式与视觉开关，无 UI、确认一律拒绝并记日志；最多同时 2 个、默认不允许孙代理、结果默认 4000 字符上限，可用 `agent.subagent_*` 配置。子会话文件在 `doc/contextHistory/subagents/<父会话>/<taskId>/`；`/clear` `/resume` `/exit` 会级联取消/清理；`--prompt --record` 无头模式自动 drain 派发、通知与合成回答。用户要求审查/分析 3 个及以上文件时，默认触发引导要求模型优先派发子代理而不是自己逐个读。
+
+发布验收证据：L1 `ctest` 69/69；L2 真实 API A01–A08 **8/8 PASS**；L3/M01–M11 CUA/用户签认已完成。执行器、截图与原始会话证据保留在 `testCLFCode/subagent_test/`；已归档分析与报告见 `.dsh/plans/*/archive/`。
 
 ## 设计文档
 
-详见 `.claude/plans/设计/`。
+详见 `.dsh/plans/`（已完成主题归档在 `.dsh/plans/*/archive/`）。
 
 ## 进度
 
-详见 `.claude/progress.md`。
+详见 `.dsh/PROGRESS.md`。
