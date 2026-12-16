@@ -1,0 +1,189 @@
+// CLFViewStore.cpp — 视图块存储实现（设计 v1.2 §13.3/§13.4）
+
+#include "CLFTUI/CLFViewStore.hpp"
+
+namespace CLF::CLFTUI {
+
+using namespace CLF::CLFView;
+
+namespace {
+
+bool isTerminalStatus(CLFViewBlockStatus status) {
+    switch (status) {
+        case CLFViewBlockStatus::Ok:
+        case CLFViewBlockStatus::Failed:
+        case CLFViewBlockStatus::Cancelled:
+        case CLFViewBlockStatus::Uncertain:
+        case CLFViewBlockStatus::Interrupted:
+        case CLFViewBlockStatus::Notice:
+            return true;
+        case CLFViewBlockStatus::Streaming:
+        case CLFViewBlockStatus::Running:
+            return false;
+    }
+    return true;
+}
+
+bool sameLine(const CLFViewLine& a, const CLFViewLine& b) {
+    return a.m_text == b.m_text && a.m_tone == b.m_tone;
+}
+
+bool sameAttachment(const CLFViewAttachment& a, const CLFViewAttachment& b) {
+    return a.m_path == b.m_path && a.m_mimeType == b.m_mimeType
+        && a.m_sizeBytes == b.m_sizeBytes && a.m_source == b.m_source;
+}
+
+bool sameBlock(const CLFViewBlock& a, const CLFViewBlock& b) {
+    if (a.m_blockId != b.m_blockId || a.m_turnId != b.m_turnId
+        || a.m_callId != b.m_callId || a.m_taskId != b.m_taskId
+        || a.m_kind != b.m_kind || a.m_status != b.m_status
+        || a.m_title != b.m_title || a.m_subtitle != b.m_subtitle
+        || a.m_collapsible != b.m_collapsible
+        || a.m_defaultExpanded != b.m_defaultExpanded
+        || a.m_previewLines != b.m_previewLines
+        || a.m_copyText != b.m_copyText
+        || a.m_trusted != b.m_trusted
+        || a.m_sanitizeAsData != b.m_sanitizeAsData
+        || a.m_lines.size() != b.m_lines.size()
+        || a.m_attachments.size() != b.m_attachments.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < a.m_lines.size(); ++i) {
+        if (!sameLine(a.m_lines[i], b.m_lines[i])) return false;
+    }
+    for (std::size_t i = 0; i < a.m_attachments.size(); ++i) {
+        if (!sameAttachment(a.m_attachments[i], b.m_attachments[i])) return false;
+    }
+    return true;
+}
+
+} // namespace
+
+CLFViewStore::Key CLFViewStore::keyOf(const CLFViewBlock& block) {
+    return Key(block.m_turnId, block.m_blockId);
+}
+
+void CLFViewStore::clearTransient() noexcept {
+    m_transientStatus.clear();
+    m_transientTone = CLFViewTone::Normal;
+}
+
+void CLFViewStore::reset() {
+    m_blocks.clear();
+    m_index.clear();
+    m_revision = 0;
+    clearTransient();
+}
+
+const CLFViewBlock* CLFViewStore::findBlock(const std::string& turnId,
+                                            const std::string& blockId) const noexcept {
+    auto it = m_index.find(Key(turnId, blockId));
+    if (it == m_index.end()) return nullptr;
+    return &m_blocks[it->second];
+}
+
+bool CLFViewStore::insertNew(const CLFViewBlock& block) {
+    if (block.m_blockId.empty()) return false;
+    const Key key = keyOf(block);
+    if (m_index.find(key) != m_index.end()) return false;
+    m_index.emplace(key, m_blocks.size());
+    m_blocks.push_back(block);
+    ++m_revision;
+    clearTransient();
+    return true;
+}
+
+bool CLFViewStore::replaceActive(std::size_t index, const CLFViewBlock& incoming) {
+    CLFViewBlock& current = m_blocks[index];
+    if (isTerminalStatus(current.m_status)) return false;   // 首个终态后冻结
+    if (sameBlock(current, incoming)) return false;         // 同态重复不改 revision
+    current = incoming;
+    ++m_revision;
+    clearTransient();
+    return true;
+}
+
+bool CLFViewStore::applyAssistantDelta(const CLFViewEvent& ev) {
+    CLFViewBlock incoming = ev.m_block;
+    if (incoming.m_blockId.empty()) return false;
+    if (incoming.m_kind != CLFViewBlockKind::Assistant) return false;
+
+    auto it = m_index.find(keyOf(incoming));
+    if (it == m_index.end()) {
+        incoming.m_kind = CLFViewBlockKind::Assistant;
+        incoming.m_status = CLFViewBlockStatus::Streaming;
+        incoming.m_copyText = ev.m_text;
+        incoming.m_lines.clear();
+        if (!ev.m_text.empty()) {
+            incoming.m_lines.push_back(CLFViewLine{ev.m_text, ev.m_tone});
+        }
+        return insertNew(incoming);
+    }
+
+    CLFViewBlock& current = m_blocks[it->second];
+    // 流式增量只允许作用于同一 Assistant 流式块；终态/其他种类一律迟到忽略。
+    if (current.m_kind != CLFViewBlockKind::Assistant) return false;
+    if (isTerminalStatus(current.m_status)) return false;
+    if (ev.m_text.empty()) return false;
+    current.m_copyText += ev.m_text;
+    current.m_lines.assign(1, CLFViewLine{current.m_copyText, ev.m_tone});
+    ++m_revision;
+    clearTransient();
+    return true;
+}
+
+bool CLFViewStore::applyFinalError(const CLFViewEvent& ev) {
+    clearTransient();
+    CLFViewBlock incoming = ev.m_block;
+    incoming.m_kind = CLFViewBlockKind::Error;
+    incoming.m_status = CLFViewBlockStatus::Failed;
+    if (incoming.m_blockId.empty()) return false;
+
+    auto it = m_index.find(keyOf(incoming));
+    if (it == m_index.end()) return insertNew(incoming);
+    // 同一 key 的最终失败只落一次；已有终态（含同态重复）不再改内容/顺序。
+    if (isTerminalStatus(m_blocks[it->second].m_status)) return false;
+    m_blocks[it->second] = incoming;
+    ++m_revision;
+    return true;
+}
+
+bool CLFViewStore::apply(const CLFViewEvent& ev) {
+    switch (ev.m_kind) {
+        case CLFViewEventKind::BlockOpened: {
+            const CLFViewBlock& incoming = ev.m_block;
+            if (incoming.m_blockId.empty()) return false;
+            if (m_index.find(keyOf(incoming)) != m_index.end()) return false; // 重复 Started
+            return insertNew(incoming);
+        }
+        case CLFViewEventKind::BlockUpdated: {
+            const CLFViewBlock& incoming = ev.m_block;
+            if (incoming.m_blockId.empty()) return false;
+            auto it = m_index.find(keyOf(incoming));
+            if (it == m_index.end()) return false;   // 不存在的 ID 不建幽灵块
+            return replaceActive(it->second, incoming);
+        }
+        case CLFViewEventKind::BlockClosed: {
+            const CLFViewBlock& incoming = ev.m_block;
+            if (incoming.m_blockId.empty()) return false;
+            auto it = m_index.find(keyOf(incoming));
+            if (it == m_index.end()) return insertNew(incoming);  // Finished 无 Started
+            return replaceActive(it->second, incoming);
+        }
+        case CLFViewEventKind::AssistantDelta:
+            return applyAssistantDelta(ev);
+        case CLFViewEventKind::TransientStatus:
+            if (ev.m_text.empty()) {
+                clearTransient();
+            } else {
+                m_transientStatus = ev.m_text;
+                m_transientTone = ev.m_tone;
+            }
+            return false;   // 只进状态槽，不改块/内容 revision
+        case CLFViewEventKind::FinalError:
+            return applyFinalError(ev);
+    }
+    return false;
+}
+
+} // namespace CLF::CLFTUI

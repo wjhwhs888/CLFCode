@@ -214,6 +214,7 @@ add_library(clf_tui STATIC
     CLFTUI/CLFTerminal.cpp
     CLFTUI/CLFTerminalEventAdapter.cpp
     CLFTUI/CLFTipsBar.cpp
+    CLFTUI/CLFViewStore.cpp
 )
 target_link_libraries(clf_tui PUBLIC clf_core clf_view ftxui::screen ftxui::dom ftxui::component)
 target_include_directories(clf_tui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
