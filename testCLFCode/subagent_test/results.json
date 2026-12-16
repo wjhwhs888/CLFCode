@@ -1,0 +1,58 @@
+{
+  "generatedAt": "2026-12-16T04:14:41.697Z",
+  "results": [
+    {
+      "id": "A01",
+      "repeat": 1,
+      "title": "触发 + 不等待 + 自动唤醒 + 通知来源标记",
+      "status": "FAIL",
+      "reason": "",
+      "failed": [
+        "launch 1-2 次",
+        "存在 subagent-notice",
+        "唤醒后 assistant 文本非空",
+        "子代理最终文本 >=80 字符"
+      ],
+      "checks": [
+        {
+          "name": "launch 1-2 次",
+          "ok": false,
+          "detail": "launch=0"
+        },
+        {
+          "name": "存在 subagent-notice",
+          "ok": false,
+          "detail": "notices=0"
+        },
+        {
+          "name": "唤醒回合不再派 subagent",
+          "ok": true,
+          "detail": "wakePollCalls=0"
+        },
+        {
+          "name": "唤醒后 assistant 文本非空",
+          "ok": false,
+          "detail": "len=0"
+        },
+        {
+          "name": "不把通知当用户指令",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "子代理最终文本 >=80 字符",
+          "ok": false,
+          "detail": "len=0"
+        }
+      ],
+      "launchCount": 0,
+      "parentFile": "doc\\contextHistory\\2026-12-16_12-14-27_帮我审查一下当前工程的三个主要....jsonl",
+      "childFiles": [],
+      "metrics": {},
+      "exitCode": 0,
+      "timedOut": false,
+      "stdout": "已通读三个文件（未做任何修改）：\r\n\r\n- `README.md`：CLFCode C++ 工程的说明文档（安装、架构、快捷键、后台命令、子代理）。\r\n- `test_ai.js`：约 42 行，五子棋 AI 评估与落点打分模块，带 `module.exports`。\r\n- `五子棋.html`：约 55 行，单文件练习版棋盘 UI，无 AI、无胜负判断。\r\n\r\n## 3 条改进建议\r\n\r\n### 1. 两个 `五子棋` 练习文件与工程定位、README 脱节，且共享常量重复定义\r\n\r\n- `README.md` 通篇描述 CLFCode（C++ / CMake / 终端 UI），但根目录下 `test_ai.js` 和 `五子棋.html` 是浏览器端练习代码，README 的目录结构图、快速开始里都没有提到它们，新成员会误以为这是工程的一部分。\r\n- `SIZE = 15` 在 `test_ai.js:3` 和 `五子棋.html:11` 各定义一次；棋子颜色 `1/2` 的语义只在 `五子棋.html` 中通过 `current === 1 ? \"#111\" : \"#fafafa\"` 隐式表达，`test_ai.js` 完全没声明\"color=1 黑、2 白\"这个契约。\r\n- 更关键的是 `五子棋.html` 没有引用 `test_ai.js`（既无 `<script src>` 也无内联调用），`chooseBestMove` 写了却无人使用——两个文件的关联只存在于文件名暗示中。\r\n\r\n**建议**：把两者归入 `examples/rookie/`（或 `playground/`）之类的目录，或在 `README.md` 补一小节说明其用途与二者关系；把 `SIZE`、颜色约定集中写进文件头注释（或做成共享常量），并明确 `五子棋.html` 是否要接入 AI。\r\n\r\n### 2. 可读性与状态耦合：单行嵌套三元 + 依赖外部可变状态\r\n\r\n- `test_ai.js:22` 整行：\r\n  ```js\r\n  if (count === 4) return openEnds === 2 ? PATTERN_SCORES.openFour : openEnds === 1 ? PATTERN_SCORES.four : 0;\r\n  ```\r\n  嵌套三元 + 分号多语句挤在一行，是全文可读性最差处，且 `openEnds` 判定逻辑没有注释解释为什么 `0` 端返回 0 分。\r\n- `五子棋.html:24` 的 `while (...) { count++; r += ...; c += ...; }` 同理，一行塞了 3 条语句。\r\n- `五子棋.html` 的 `drawStone(row, col)` 内部用外部可变变量 `current` 决定颜色（`:31`），调用方必须保证\"先落子、后切回合\"的时序（`:35-38`）；这个隐式契约没有任何注释保护，一旦有人调整 `place` 内部顺序，棋子颜色就会错。\r\n\r\n**建议**：`test_ai.js:22` 展开为显式 `if/else`；`drawStone` 改成 `drawStone(row, col, color)` 显式传参，消除对 `current` 的时序依赖。\r\n\r\n### 3. 命名与注释风格在两文件间不一致\r\n\r\n| 维度 | `test_ai.js` | `五子棋.html` |\r\n|------|--------------|----------------|\r\n| 文件头 | 两行注释（用途 + 坐标约定） | 仅一条 `<!-- 五子棋 · 单文件练习版 -->`，无坐标/颜色约定 |\r\n| 函数注释 | `scoreDirection` 有，其余无 | 全部无 |\r\n| 变量命名 | `row`/`col`/`dr`/`dc` 小驼峰较清晰 | `current`（歧义：指颜色还是回合？）、`ctx`、`statusEl` 缩写 |\r\n| 常量 | `SIZE`、`PATTERN_SCORES` 大写 | `SIZE`、`CELL` 大写，风格一致但未声明含义 |\r\n\r\n`current` 尤其容易误读：它实际是\"当前执子方\"，却看不出取值含义。`ctx` 是 canvas 2D 上下文，属通用缩写可接受，但 `statusEl` 与 `current` 并列时命名意图不统一。\r\n\r\n**建议**：统一两文件的文件头注释模板（用途、坐标 `row=行/col=列`、颜色 `1=黑 2=白`）；`current` 重命名为 `currentPlayer`（或 `turnColor`）；在 `place` 里把 `rows/cols` 越界检查抽成小函数，与 `test_ai.js` 的 `inside()` 语义对齐。\r\n\r\n---\r\n\r\n补充一条次要发现：`test_ai.js` 只导出 `SIZE/evaluateMove/chooseBestMove`，而 `scoreDirection`、`inside`、`PATTERN_SCORES` 为内部私有——若后续要写单测验证打分函数，需要一并导出，建议提前明确模块边界。以上仅为审查建议，文件未改动。\r\n",
+      "stderr": ""
+    }
+  ]
+}
