@@ -13,6 +13,19 @@
 专用证据 `testCLFCode/subagent_test/results/cua-M04-20261216/`。CUA 启动真实 TUI 并派发子任务 `exit-ping`（`sub-f6ad461d`）运行 `ping -n 60 127.0.0.1`。运行期外部记录：`ping`=1，`CLFCode` PID=12076（`01-child-running.png`）。随后输入 `/exit` → 界面「会话已保存。再见 — CLFCode」并回到 PowerShell（`02-after-exit.png`，脚本等待 3024ms 内已返回）。日志：`12:29:14 [Submit] entry, input=/exit` 同秒 `[Turn] interrupted`；无超时挂住。退出后外部 `ping`=0、`CLFCode`=0，无残留。父 jsonl：`subagent_launch=1,subagent_finish=1`；finish `taskId=sub-f6ad461d,status=cancelled,cancelSource=exit,durationMs=12603,textLen=0`。**CUA 初步判定 PASS**（最终用户签认）。
 
 ## 其余 M（待逐项实测）
+### M11 视觉开关继承 — PASS（用户授权生成 http415 fixture + 开启视觉开关）
+
+授权与 fixture：用户 2026-12-16“授权 http415文件，开启视觉开关”。生成 `测试/image/http-415-连接异常.png`（1000×560，图中含大号 **HTTP 415 / Unsupported Media Type / 连接异常：请求内容格式不受支持 (415)**；22,932 bytes），并复制到专用 `cua-M11-20261216/workspace/测试/image/`；未改受控配置，仅会话内 `/vision on|off`。
+
+CUA 实测（`testCLFCode/subagent_test/results/cua-M11-20261216/`）：
+- `/vision on` →「✓ 图片输入已开启（仅本会话）」（`01-vision-on.png`）。派发 `image-reader`（`sub-4b50f948`）读图并描述：子代理仅 `read_file` 后回传，父级界面自动通知完成（1s · 6244 tok）并合成回答，准确描述图中 **HTTP 415 / Unsupported Media Type / CLFCode 连接诊断标题、红色提示块、底部红字**，未修改文件（`02-vision-on-child-answer.png`）。结构化：该子会话 JSONL `childHasImageField=True`（真实图片引用），父会话 `parentHasImageField=False`（只收到文本通知）；finish completed textLen=477。
+- `/vision off` →「✓ 图片输入已关闭（仅本会话）」（`03-vision-off.png`）。再派发 `image-reader-off`（`sub-269295d8`）：子代理回传“视觉内容被跳过；工具返回提示‘图片已跳过：图片输入未开启或当前模型不支持（/vision on 可开启）’”，明确未看到图中 HTTP 状态码/错误名称且没有编造；未报错、未改文件（`04-vision-off-child-answer.png`）。结构化：第二子会话 JSONL `skippedNotice=True, childHasImageField=False`；finish completed textLen=377；父级 turn-4 收到文本通知并合成回答；`05-exit.png` 正常退出，CLFCode=0。
+- 两条子任务父会话共 `subagent_launch=2,subagent_finish=2,turn=4`，父级全程无 images 字段，只有文本通知。**CUA 初步判定 M11 PASS**（最终用户签认）。
+
+### 用户签认的 B/C 档观察项（2026-12-16）
+- 用户：“1 接受现在截图与证据，从输入信息到回复显示齐全”——**M06 观感、M10 流式交错：接受现有截图/证据，按用户签认记 ACCEPTED（不冒充独立仪器测量）**。现有证据含 M01/M03/M07/M11 输入→通知→自动回复完整截图；其中 M03 恢复输入文本可见；未提供专门录屏。M10 的原子“onIdle 后必唤醒一次”由 `qa_CLFReplBackground` S4-1/S4-3 与真实自动唤醒证据支持。
+- 用户：“2 同意8 9作为观察项”——**M08 摘要期中断、M09 写冲突观察：按用户同意记 ACCEPTED AS OBSERVATION（非 PASS、非阻塞门槛）**；M09 原设计即不设通过门槛。
+
 ### M03 ESC 语义（D5）— PASS
 
 专用证据 `testCLFCode/subagent_test/results/cua-M03-20261216/`。CUA 启动真实 TUI，提示让父级在同一回合调用 `subagent` 派 `esc-child` 运行 `ping -n 30`，并自行调用 `execute_command(ping -n 30)`。运行期外部 `ping`=2，日志显示 turn-1 同时有 `event_log subagent ok=True` 与 `execute_command ok=False`（父级前台命令运行中）。CUA 在父回合 busy 且子任务运行时按一次 ESC：`01-after-esc.png` 显示「已中断」、父级 execute_command 被用户中断，子任务 `esc-child` 仍后台。ESC 后结构化：父 `turn=1` 有 2 条 event_log（subagent ok=True / execute_command ok=False），无 subagent_finish；外部 `ping`=1（只剩子任务）。约 28s 后子任务自然完成：`02-child-wake-after-esc.png` 显示 `⤷ 子任务 esc-child 完成（30s · 6415 tok）` 并自动唤醒父级合成回答（子已完成、结果可信）；finish `sub-7b4beb9b completed, durationMs=30898, tokens=6415, textLen=165`；自动唤醒 turn-2 消息=`subagent-notice + assistant`。**ESC 没有杀子任务，子任务完成后仍唤醒；D5 PASS（CUA 初步）**。
@@ -42,4 +55,4 @@
 ### M02 补充：运行中 `/subagent kill all` — PASS（最终 M02=PASS）
 专用证据 `testCLFCode/subagent_test/results/cua-M02b-20261216/`。CUA 输入提示派两个并行长命令子代理，真实模型 `subagent` 两次：`sub-f2665df3 long-a`、`sub-f4af3609 long-b`，运行期外部 `Get-Process ping`=2（`01-two-running.png`）。随后输入 `/subagent kill all` → 界面「已请求取消 2 个子任务」（`02c-kill-all-success.png`），再做 `/exit` 正常退出（`03-exit.png`）。退出后结构化证据：父 jsonl `subagent_launch=2, subagent_finish=2`，两条 finish 均 `status=cancelled, cancelSource=kill, durationMs=35135`；外部 `ping`=0、`CLFCode`=0。结合 M01/M02 的 off/on、Running 列表、kill id 与最近完成显示，**M02 四形态整体 PASS**（CUA 输入时 pressKey Enter 偶尔未提交，改用点击输入区 + typeText('\n') 可提交，属验收输入适配不是产品问题）。
 
-- 结论：L3/M 目前 **M01 PASS、M02 PASS、M03 PASS、M04 PASS、M05 PASS、M07 PASS**；M06、M08–M11 未全部完成，不能宣称最终验收或签认。
+- **最终结论（2026-12-16，用户补充授权/签认后）**：CUA 主导项 **M01/M02/M03/M04/M05/M07/M11 = PASS（初步，待用户最终签认）**；B 档 **M06/M10 用户接受现有截图与证据 = ACCEPTED（用户签认）**；C 档 **M08/M09 用户同意作为观察项 = ACCEPTED AS OBSERVATION（非 PASS、非门槛）**。无尚未处理的 FAIL；L3/M 验收材料已齐，最终签认由用户给出。M05 发现并修复的重复 resume 提示缺陷已有修复前后证据；其余 M01–M04/M07/M11 无未决产品缺陷。全量 ctest 69/69 passed。
