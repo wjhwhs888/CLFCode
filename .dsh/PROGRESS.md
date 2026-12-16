@@ -5,6 +5,7 @@
 
 ## 当前阶段
 
+- **最新：subagent S4「Repl 唤醒与通知注入核心」已实现并自动化通过（部分完成，2026-12-16，代码 `d795cea`）**：新 `CLFSubagentNoticeQueue`（pending/deferred/inflight/retry≤2/drop/clear）；`CLFRepl` 增 subagents 尾参、wakeCallback+latch/PostEvent、busyChecker activeCount、50ms/onIdle/InputHandler Custom 联动、`pollSubagentWake`（摘要行、autoWake off pending、on 合成回合）、`submitSubagentTurn`（无活动文件才 beginTurnSession、按 m_inputCommitted completeTurn、不写普通回显）、普通 submit 注入 pending+deferred；main 传 subagentManager；`qa_CLFReplBackground` 扩为 **8 tests/126 asserts**（S4-1/2/3）；全量构建 exit0、**ctest 67/67 passed 11.66s**、v0.11.0；报告 `.dsh/plans/test/报告-subagent-S4验证.md`。**S4 未完整验收：未用 CUA/真实 FTXUI、无 /subagent 命令、无 S4b 无头 drain、S5–S7 未做；下一步按用户要求用 CUA 实测 UI 并补命令/S4b。**
 - **最新：subagent S3「通知注入与落库」代码/自动化已完成（2026-12-16，代码 `ebaa2b2`）**：`CLFSubagentManager` 增 `formatSubagentNoticeText/makeSubagentNotice(s)`（§4.3 系统通知头+task-notification 块、状态/整秒时长/tokens、Failed 诊断、XML 转义；每条 completion 独立 taskId 保持去重原子）；`CLFSessionSummarizer` API+降级、`extractTitle` 跳过 `subagent-notice` 与 `background-job-notice`；Terminal adapter subagent 历史弱化行；Replayer origin 已有。新增 `qa_CLFSubagentNotice` **6 tests/51 asserts**，扩 `qa_CLFTerminalEventAdapter` 15/64、`qa_CLFSessionReplayer` 8/34；**全量构建 exit0、ctest 67/67 passed 12.07s、--version v0.11.0**；报告 `.dsh/plans/test/报告-subagent-S3验证.md`。**未做 S4 Repl 唤醒/通知渲染、S4b 无头 drain、S5 launch/finish 对账、S6 命令、S7 配置/提示词；A01/A06/A08 首跑与 P 系列完整验收待后续；本批无 UI 项未用 CUA**。
 - **最新：subagent S2「真子 agent 装配」已实现并通过自动化 + 真实 API 只读派单（2026-12-16，代码 `dded910`）**：新增 `CLFTools/CLFSubagentChild.hpp/.cpp`（§4.2 11 条：独立 loop/bus/writer、工具 builtin+plugin、继承安全模式/vision、confirm 一律拒绝、子目录 `<historyDir>/subagents/<父stem>/<taskId>/`、单回合 `runTurnEx`、tokens 缓存、requestInterrupt）；新增 `CLFSubagentTool.hpp/.cpp`（Read/并发安全/schema/描述/brief 前缀+四项契约/接 `getCurrentTurnId`）；`registerBuiltinTools(agent, CLFSubagentManager*=nullptr)` 扩展 + main 装配 Manager/工厂/getter；Manager `CLFSubagentSpec.m_taskId` 在子线程填 `ctx.taskId()`。新增 `qa_CLFSubagentS2`：默认 fake HTTP **11 tests /126 asserts**；`CLF_RUN_SUBAGENT_REAL=1` 本地 `deepseek-flash` 真实只读派单 **152 asserts 全过 exit0**（首次诊断 child Completed/tokens7329/1804ms/README 项目名 CLFCode；修正 writer async drain 等待后重跑全过）。**全量构建 exit0、ctest 66/66 passed 11.80s、--version v0.11.0**。报告 `.dsh/plans/test/报告-subagent-S2验证.md`。**未做 UI 唤醒/命令/落盘（S3–S9）；S2 无 UI 验收项故本批未用 CUA；用户要求后续需界面核验的用 CUA 实际测试（local 模型/key）**。
 - **最新：用户“B授权，开工”后进入 subagent S1；S1 Manager 骨架（fake child）已实现并通过自动化验证（2026-12-16，代码 `fb9470f`）**：新增 `CLFCore/CLFSubagentManager.hpp/.cpp`（复用 B1 `CLFAsyncTaskManager`）：`CLFSubagentStatus/TaskInfo/Completion/Spec`、`ICLFSubagentChild`、`CLFSubagentManager`；launch 校验/准入（maxActive 1–4）/随机 `sub-8hex`/factory 在子线程；spec 强制 stream=false/contextCompression=false，继承 securityMode/vision/depth/allowSubagent/historyDir；取消优先 CAS（handler 立即 Cancelled + requestInterrupt，不入队不 wake）；child/factory 异常→Failed diagnostic；空最终文本→Failed「未产生最终回答」；结果按 `subagent_result_max_chars` UTF-8 安全头60%+尾40%+截断标记；tokens 完成缓存 + `totalChildTokens`；`takeCompletions` 不 join、`hasPendingWork/waitForIdle`、`setAutoWake/autoWake`、getter 注入。`CLFAgentConfig` 末尾追加 subagent 四键（ConfigLoader/模板仍属 S7）。新增 `qa_CLFSubagentManager` **14 tests / 169 asserts**（H1–H14+spec 附加）全过；全量 ctest **65/65 passed 11.67s**、`--version` v0.11.0 exit0。报告 `.dsh/plans/test/报告-subagent-S1验证.md`。**仅 fake child，未做真实 API/人工验收；S2 真子 agent 装配/工具/main 接线未开始；S3–S9 未开始**。
@@ -36,7 +37,8 @@
 | S1 | subagent Manager 骨架（fake child） | **已完成自动化验证（`fb9470f`，14 tests/169 asserts，H1–H14）** |
 | S2 | subagent 真子 agent 装配 | **已完成自动化+真实 API 只读派单（`dded910`，11 tests/126 asserts；real 152 asserts）** |
 | S3 | subagent 通知格式化与摘要/标题跳过 | **代码/自动化通过（`ebaa2b2`，6 tests/51 asserts）**；Repl 消费/无头 L2 验收待 S4/S4b |
-| S4–S9 | subagent 唤醒/持久化/命令/验收 | S4 下一步（未开工）；测试 v1.2 的 A01-A08/M01-M11 未执行，仅 L0 预演有历史结果 |
+| S4 | subagent Repl 唤醒与通知注入 | **核心自动唤醒/注入已实现并单测通过（`d795cea`，8 tests/126 asserts）**；CUA/真实 TUI、`/subagent` 命令、S4b 无头 drain 未做 |
+| S5–S9 | subagent 持久化/命令/配置/验收 | 未开工；测试 v1.2 的 A01-A08/M01-M11 未执行，仅 L0 预演有历史结果 |
 | UI-L | 长期 UI 信息显示优化 | 分析/设计 v1.2/测试 v1.0 已批准；未实现、不插队 |
 | 安装脚本次线 | GitHub 兜底 + 配置补缺 | 已完成并验证（2026-12-16）；不影响 C++ 主线排期 |
 
@@ -53,6 +55,8 @@
 | 升级配置缺失字段补齐 | 已批准并执行 | 已批准并执行 | `test/报告-升级配置缺失字段补齐验证.md` | 已完成并验证（2026-12-16） |
 
 ## 验证基线与记录
+
+- **S4（部分，2026-12-16 实测，代码 `d795cea`）**：全量构建 exit0；ctest **67/67 passed，11.66s**；`qa_CLFReplBackground` **8 tests/126 asserts**（B 原 BR + S4-1 自动唤醒合成回合、S4-2 autoWake off 摘要+pending 下次用户输入注入、S4-3 deferred/retry/drop 状态机）；未做 CUA/TUI、S4b、S5–S7；报告 `.dsh/plans/test/报告-subagent-S4验证.md`。
 
 - **S3（2026-12-16 实测，代码 `ebaa2b2`）**：全量构建 exit0；ctest **67/67 passed，12.07s**，exit0；`--version` v0.11.0 exit0；新 `qa_CLFSubagentNotice` **6 tests/51 asserts** 全过；`qa_CLFTerminalEventAdapter` 15/64、`qa_CLFSessionReplayer` 8/34 全过；报告 `.dsh/plans/test/报告-subagent-S3验证.md`。未做 S4 UI/无头 L2 A01/A06/A08、S5 对账、S6/S7；不宣称 S3 完整阶段验收（待后续）。
 
