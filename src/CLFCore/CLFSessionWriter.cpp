@@ -88,8 +88,11 @@ size_t CLFSessionWriter::pumpOnce() {
 void CLFSessionWriter::handleEvent(const CLF::CLFTypes::CLFAgentEvent& ev) {
     switch (ev.m_type) {
     case CLFEventType::TurnStarted:
-        // 新回合开始：记 user 输入（上一轮状态已在 TurnFinished 清空）
+        // S0：无条件清上轮状态（Error/未提交中断后不得污染下一轮）+ 记本轮输入/通知。
+        m_toolEvents.clear();
+        m_notices.clear();
         m_userInput = ev.m_text;
+        m_notices = ev.m_notices;
         break;
 
     case CLFEventType::ToolFinished:
@@ -113,11 +116,24 @@ void CLFSessionWriter::handleEvent(const CLF::CLFTypes::CLFAgentEvent& ev) {
         writeTurnLine(ev, /*withAssistant=*/true);
         break;
 
+    case CLFEventType::TurnFailed:
+        // S0：错误回合也落 turn 行（无 assistant 终态文本；工具声明的合成
+        // assistant 由 writeTurnLine 按既有协议闭合规则处理）
+        writeTurnLine(ev, /*withAssistant=*/false);
+        break;
+
     case CLFEventType::Interrupted:
         // 中断回合落库：user 输入 + 已执行工具痕迹（无 assistant——中断无
         // 最终文本）。旧差集路径中断轮落 user 消息——事件化回归修根
         // （实机实抓：turnId 序列跳号 = 中断轮丢失，2026-10-13）
-        writeTurnLine(ev, /*withAssistant=*/false);
+        // S0：摘要期/预取消尚未提交输入 → 不写 turn 行（消息从未进上下文）
+        if (ev.m_inputCommitted) {
+            writeTurnLine(ev, /*withAssistant=*/false);
+        } else {
+            m_userInput.clear();
+            m_notices.clear();
+            m_toolEvents.clear();
+        }
         break;
 
     default:
@@ -139,7 +155,16 @@ void CLFSessionWriter::writeTurnLine(const CLF::CLFTypes::CLFAgentEvent& ev,
     // 声明（协议闭合——声明数 == 结果数），否则恢复上下文被 API 拒绝。
     // 声明从 ToolFinished 事件重建（callId/name/arguments——分册 4 补字段）
     std::vector<CLFMessage> messages;
-    messages.reserve(2 + m_toolEvents.size());
+    messages.reserve(2 + m_notices.size() + m_toolEvents.size());
+    // subagent S0：合成通知先于用户消息落库（subtype/taskId 仅在非空时写）
+    for (const auto& notice : m_notices) {
+        CLFMessage n;
+        n.m_role = "user";
+        n.m_content = notice.m_text;
+        n.m_subtype = "subagent-notice";
+        n.m_taskId = notice.m_taskId;
+        messages.push_back(std::move(n));
+    }
     if (!m_userInput.empty()) {
         CLFMessage user;
         user.m_role = "user";
@@ -192,6 +217,7 @@ void CLFSessionWriter::writeTurnLine(const CLF::CLFTypes::CLFAgentEvent& ev,
 
     // 回合边界：清本轮状态（下次 TurnStarted 重新累积）
     m_userInput.clear();
+    m_notices.clear();
     m_toolEvents.clear();
 }
 

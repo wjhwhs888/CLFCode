@@ -80,6 +80,16 @@ struct CLFMessage {
     std::string m_name;                   // tool role: 函数名
     // 多模态（v2.4）：消息附图引用（末尾追加，默认空=旧行为不变）
     std::vector<CLFImageRef> m_images;
+    // subagent（S0，末尾追加）：合成通知来源标记。仅 user 通知消息非空；
+    // 请求序列化忽略，turn 行 JSON 按需持久化（空 = 老文件/普通消息）。
+    std::string m_subtype;  // "" | "subagent-notice"
+    std::string m_taskId;   // notice 对应的子任务 id（"sub-xxxxxxxx"）
+};
+
+// subagent 合成通知（S0）：与 CLFTodoItem 同层，taskId 用于 resume 对账。
+struct CLFSubagentNotice {
+    std::string m_taskId;   // "sub-3f7a1c09"
+    std::string m_text;     // 通知全文（已按 subagent_result_max_chars 截断）
 };
 
 // ============================================================================

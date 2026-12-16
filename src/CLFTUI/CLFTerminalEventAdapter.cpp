@@ -143,6 +143,12 @@ void CLFTerminalEventAdapter::onEvent(const CLF::CLFTypes::CLFAgentEvent& ev) {
         renderInterrupted();
         break;
 
+    case CLFEventType::TurnFailed:
+        // S0：错误终态只停状态计时器；错误点/文案已由 StatusChanged(Error)
+        // 与 TurnError / runTurnEx 的 m_error 呈现，适配器不重复渲染。
+        stopStatusTimer();
+        break;
+
     // —— 分册 2 块 3：History 重放渲染（resume 回显——与正常对话同一渲染路径）——
     case CLFEventType::HistoryHeader: {
         std::lock_guard<std::mutex> lk(m_mutex);

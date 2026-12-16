@@ -12,9 +12,9 @@ using CLF::CLFTypes::CLFAgentEvent;
 using CLF::CLFTypes::CLFEventType;
 
 // 枚举序即协议合同（发布后不可重排）——ResumeDone 为分册 2 末位（21 个），
-// 分册 4 渲染切轨追加 TurnError/DiffPreview → 全集 23 个
-static_assert(static_cast<int>(CLFEventType::DiffPreview) + 1 == 23,
-              "协议 v1 事件全集 = 23 个（21 + 分册 4 追加 TurnError/DiffPreview）");
+// 分册 4 渲染切轨追加 TurnError/DiffPreview，subagent S0 追加 TurnFailed → 24 个
+static_assert(static_cast<int>(CLFEventType::TurnFailed) + 1 == 24,
+              "协议 v1 事件全集 = 24 个（23 + subagent S0 追加 TurnFailed）");
 
 const boost::ut::suite<"CLFEvents"> tests = [] {
     "E1 字段默认值：POD 契约基线"_test = [] {
@@ -40,6 +40,10 @@ const boost::ut::suite<"CLFEvents"> tests = [] {
         expect(ev.m_model.empty());
         expect(ev.m_startedAt.empty());
         expect(ev.m_skills.empty());
+        expect(ev.m_notices.empty());
+        expect(ev.m_origin.empty());
+        expect(ev.m_inputCommitted);             // S0：默认已提交（老构造兼容）
+        expect(ev.m_errorText.empty());
     };
 
     "E2 seq 稳定关联键：总线序号语义（uint64 单调递增，0 = 未分配）"_test = [] {

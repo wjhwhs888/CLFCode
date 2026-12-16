@@ -19,8 +19,10 @@ class CLFContext {
 public:
     CLFContext() = default;
 
-    // 添加消息
-    void addMessage(const std::string& role, const std::string& content);
+    // 添加消息（subtype/taskId：S0 起通知消息携带来源，默认空 = 旧调用零变化）
+    void addMessage(const std::string& role, const std::string& content,
+                    const std::string& subtype = std::string(),
+                    const std::string& taskId = std::string());
 
     // 添加含 tool_calls 的 assistant 消息（content 可为空）
     void addAssistantToolCalls(const std::vector<CLFToolCall>& toolCalls,

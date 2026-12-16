@@ -24,7 +24,7 @@
 #include "CLFCore/CLFSessionWriter.hpp"   // 事件化重构分册 2：落库订阅者装配
 #include "CLFTypes/CLFTypes.hpp"   // CLFTodoItem（buildTodoPanelLines 参数）
 
-namespace CLF::CLFCore { class CLFAgentLoop; class CLFPluginManager; }
+namespace CLF::CLFCore { class CLFAgentLoop; class CLFPluginManager; struct CLFTurnOutcome; }
 namespace CLF::CLFTypes { class ICLFOutput; class CLFEventBus; }
 
 namespace CLF::CLFTUI {
@@ -45,6 +45,11 @@ struct CLFTodoPanelLine {
 //   auto lines = buildTodoPanelLines(agent.getTodos(), agent.isTodoPanelDone());
 std::vector<CLFTodoPanelLine> buildTodoPanelLines(
     const std::vector<CLF::CLFCore::CLFTodoItem>& todos, bool panelDone);
+
+// subagent S0 §3.1 Repl 打印规则（纯函数，可单测）：返回需要 emitContent 的文本，
+// 空串 = 不打印。Completed/CapReached 仅非流式打印 m_text；Error 一律
+// "[Error] " + m_error；Interrupted 不打印。
+std::string replTurnOutputText(const CLF::CLFCore::CLFTurnOutcome& outcome, bool stream);
 
 class CLFRepl {
 public:

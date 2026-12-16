@@ -33,6 +33,9 @@ nlohmann::json messagesToJson(const std::vector<CLFMessage>& messages) {
         if (!msg.m_toolCallId.empty()) m["tool_call_id"] = msg.m_toolCallId;
         if (!msg.m_name.empty())       m["name"] = msg.m_name;
         if (!msg.m_images.empty())     m["images"] = CLFMessageCodec::imagesToJson(msg.m_images);
+        // subagent S0：通知来源标记仅非空时写（老文件/普通消息无这两个字段）
+        if (!msg.m_subtype.empty())    m["subtype"] = msg.m_subtype;
+        if (!msg.m_taskId.empty())     m["taskId"] = msg.m_taskId;
         msgs.push_back(std::move(m));
     }
     return msgs;
@@ -65,6 +68,12 @@ std::vector<CLFMessage> messagesFromJson(const nlohmann::json& arr) {
         }
         if (m.contains("images") && m["images"].is_array()) {
             msg.m_images = CLFMessageCodec::imagesFromJson(m["images"]);
+        }
+        if (m.contains("subtype") && m["subtype"].is_string()) {
+            msg.m_subtype = m["subtype"].get<std::string>();
+        }
+        if (m.contains("taskId") && m["taskId"].is_string()) {
+            msg.m_taskId = m["taskId"].get<std::string>();
         }
         result.push_back(std::move(msg));
     }

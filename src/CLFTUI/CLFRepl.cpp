@@ -369,6 +369,19 @@ void CLFRepl::printBanner() {
             CLFTerminal::gray(" ⎿ 知识库: " + std::to_string(sc) + " skills") + "\n");
 }
 
+std::string replTurnOutputText(const CLFCore::CLFTurnOutcome& outcome, bool stream) {
+    switch (outcome.m_status) {
+    case CLFCore::CLFTurnOutcome::Status::Completed:
+    case CLFCore::CLFTurnOutcome::Status::CapReached:
+        return stream ? std::string() : outcome.m_text;
+    case CLFCore::CLFTurnOutcome::Status::Error:
+        return "[Error] " + outcome.m_error;
+    case CLFCore::CLFTurnOutcome::Status::Interrupted:
+        return std::string();
+    }
+    return std::string();
+}
+
 void CLFRepl::submit(const std::string& input) {
     CLFLogger::instance().info("[Submit] entry, input="
         + (input.size() > 60 ? input.substr(0, 60) + "..." : input));
@@ -424,8 +437,12 @@ void CLFRepl::submit(const std::string& input) {
     m_agent.beginTurnSession(input);
 
     try {
-        std::string response = m_agent.runTurn(input);
-        if (!response.empty() && response != "[Interrupted]") {
+        CLFCore::CLFTurnInput turnInput;
+        turnInput.m_text = input;
+        const CLFCore::CLFTurnOutcome outcome = m_agent.runTurnEx(turnInput);
+        const std::string response =
+            replTurnOutputText(outcome, m_agent.getConfig().m_stream);
+        if (!response.empty()) {
             try {
                 if (m_output) m_output->emitContent(response + "\n");
             } catch (...) {}
