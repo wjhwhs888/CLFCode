@@ -15,6 +15,7 @@ struct CLFLaunchArgs {
     bool showHelp    = false;
     bool showVersion = false;
     bool allowWrite  = false;        // --allow-write
+    bool record      = false;        // --record：无头写会话并 drain 子任务
     std::string configPath;          // --config <path>
     std::string projectRoot;         // --project-root <path>
     std::string oneShotPrompt;       // --prompt <text>

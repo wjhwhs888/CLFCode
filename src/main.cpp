@@ -24,10 +24,12 @@
 #include "CLFCore/CLFArgParser.hpp"
 #include "CLFCore/CLFConfigLoader.hpp"
 #include "CLFTypes/CLFPlatform.hpp"   // 平台层收敛（2026-09-23）：initConsoleEncoding 原语
+#include "CLFTypes/CLFEventBus.hpp"
 #include "CLFCore/CLFFileServiceProxy.hpp"   // 2.2b
 #include "CLFCore/CLFLogger.hpp"
 #include "CLFCore/CLFPluginManager.hpp"      // 2.2b
 #include "CLFCore/CLFSessionManager.hpp"
+#include "CLFCore/CLFSessionWriter.hpp"
 #include "CLFCore/CLFSecurityPolicy.hpp"
 #include "CLFCore/CLFSubagentManager.hpp"
 #include "CLFTUI/CLFRepl.hpp"
@@ -49,7 +51,8 @@ void printHelp() {
               << "  --project-root <path> Workspace root directory\n"
               << "  --prompt <text>       Non-interactive mode, single prompt\n"
               << "  --prompt-file <path>  Read prompt from file (non-interactive)\n"
-              << "  --allow-write         Allow write/exec in non-interactive mode\n";
+              << "  --allow-write         Allow write/exec in non-interactive mode\n"
+              << "  --record              Persist session and drain subagent notices (non-interactive)\n";
 }
 
 void printVersion() {
@@ -237,8 +240,54 @@ int main(int argc, char* argv[]) {
         agent.setSecurityMode(args.allowWrite
             ? CLF::CLFCore::CLFSecurityMode::Auto
             : CLF::CLFCore::CLFSecurityMode::Analyze);
+        std::unique_ptr<CLF::CLFTypes::CLFEventBus> headlessBus;
+        std::unique_ptr<CLF::CLFCore::CLFSessionWriter> headlessWriter;
+        auto flushHeadless = [&]() {
+            if (headlessBus) headlessBus->drainAll();
+            if (headlessWriter) headlessWriter->pumpOnce();
+        };
+        if (args.record) {
+            agent.setHistoryDir(projectRoot + "/doc/contextHistory");
+            headlessBus = std::make_unique<CLF::CLFTypes::CLFEventBus>(false);
+            headlessWriter = std::make_unique<CLF::CLFCore::CLFSessionWriter>(
+                headlessBus.get(), [&agent] { return agent.getActiveSessionFile(); }, false);
+            agent.setEventBus(headlessBus.get());
+            agent.beginTurnSession(prompt);
+        }
         std::string response = agent.runTurn(prompt);
         if (!response.empty()) std::cout << response << std::endl;
+        flushHeadless();
+        if (args.record && subagentManager) {
+            int rounds = 0;
+            while (subagentManager->hasPendingWork()) {
+                subagentManager->waitForIdle();
+                auto completions = subagentManager->takeCompletions();
+                if (completions.empty()) break;
+                for (const auto& c : completions) {
+                    std::cout << "[subagent] 子任务 " << c.m_info.m_name
+                              << (c.m_info.m_status == CLF::CLFCore::CLFSubagentStatus::Completed
+                                      ? " 完成" : " 失败")
+                              << " (" << c.m_info.m_taskId << " · " << c.m_info.m_tokens << " tok)\n";
+                }
+                auto notices = CLF::CLFCore::makeSubagentNotices(completions);
+                if (notices.empty()) break;
+                if (rounds >= 10) {
+                    std::cerr << "[subagent] kMaxHeadlessRounds=10 reached; stop draining\n";
+                    break;
+                }
+                CLF::CLFCore::CLFTurnInput synthetic;
+                synthetic.m_notices = std::move(notices);
+                const auto outcome = agent.runTurnEx(synthetic);
+                if (!outcome.m_text.empty()) std::cout << outcome.m_text << std::endl;
+                flushHeadless();
+                ++rounds;
+            }
+        }
+        if (headlessWriter) {
+            agent.setEventBus(nullptr);
+            headlessWriter.reset();
+            headlessBus.reset();
+        }
         return 0;
     }
 

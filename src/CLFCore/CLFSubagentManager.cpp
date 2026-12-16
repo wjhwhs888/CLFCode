@@ -191,6 +191,14 @@ bool CLFSubagentManager::launch(const std::string& name, const std::string& brie
             std::filesystem::path p = std::filesystem::u8path(parentFile);
             const std::string stem = p.stem().u8string();
             std::filesystem::path root = p.parent_path() / "subagents" / std::filesystem::u8path(stem);
+            // Windows MAX_PATH 安全：长父标题的完整 stem 路径留给子目录会不可打开；
+            // 仅在过长时改用确定性短目录（不回写父会话路径）。
+            if (root.u8string().size() > 130) {
+                const auto hv = static_cast<unsigned long long>(std::hash<std::string>{}(stem));
+                char shortName[40];
+                std::snprintf(shortName, sizeof(shortName), "session-%08llx", hv & 0xffffffffull);
+                root = p.parent_path() / "subagents" / shortName;
+            }
             historyDir = root.u8string();
         } catch (...) {}
     }

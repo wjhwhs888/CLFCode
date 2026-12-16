@@ -58,7 +58,8 @@ CLFSubagentChild::CLFSubagentChild(
         root = std::filesystem::u8path(spec.m_historyDir);
     }
     root /= std::filesystem::u8path(taskId);
-    m_loop->setHistoryDir(root.u8string());
+    std::string childHistoryDir = root.u8string();
+    m_loop->setHistoryDir(childHistoryDir);
     // 11：继承父级运行时 /vision（多模态交叉）。
     if (spec.m_visionEnabled) m_loop->setImageInputEnabled(true);
     // 不设 todo、不 resume、不 closeSessionFileWithSummary（退出不生成摘要）。
