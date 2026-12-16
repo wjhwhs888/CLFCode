@@ -5,19 +5,20 @@
 
 ## 当前阶段
 
+- **最新：subagent S2「真子 agent 装配」已实现并通过自动化 + 真实 API 只读派单（2026-12-16，代码 `dded910`）**：新增 `CLFTools/CLFSubagentChild.hpp/.cpp`（§4.2 11 条：独立 loop/bus/writer、工具 builtin+plugin、继承安全模式/vision、confirm 一律拒绝、子目录 `<historyDir>/subagents/<父stem>/<taskId>/`、单回合 `runTurnEx`、tokens 缓存、requestInterrupt）；新增 `CLFSubagentTool.hpp/.cpp`（Read/并发安全/schema/描述/brief 前缀+四项契约/接 `getCurrentTurnId`）；`registerBuiltinTools(agent, CLFSubagentManager*=nullptr)` 扩展 + main 装配 Manager/工厂/getter；Manager `CLFSubagentSpec.m_taskId` 在子线程填 `ctx.taskId()`。新增 `qa_CLFSubagentS2`：默认 fake HTTP **11 tests /126 asserts**；`CLF_RUN_SUBAGENT_REAL=1` 本地 `deepseek-flash` 真实只读派单 **152 asserts 全过 exit0**（首次诊断 child Completed/tokens7329/1804ms/README 项目名 CLFCode；修正 writer async drain 等待后重跑全过）。**全量构建 exit0、ctest 66/66 passed 11.80s、--version v0.11.0**。报告 `.dsh/plans/test/报告-subagent-S2验证.md`。**未做 UI 唤醒/命令/落盘（S3–S9）；S2 无 UI 验收项故本批未用 CUA；用户要求后续需界面核验的用 CUA 实际测试（local 模型/key）**。
 - **最新：用户“B授权，开工”后进入 subagent S1；S1 Manager 骨架（fake child）已实现并通过自动化验证（2026-12-16，代码 `fb9470f`）**：新增 `CLFCore/CLFSubagentManager.hpp/.cpp`（复用 B1 `CLFAsyncTaskManager`）：`CLFSubagentStatus/TaskInfo/Completion/Spec`、`ICLFSubagentChild`、`CLFSubagentManager`；launch 校验/准入（maxActive 1–4）/随机 `sub-8hex`/factory 在子线程；spec 强制 stream=false/contextCompression=false，继承 securityMode/vision/depth/allowSubagent/historyDir；取消优先 CAS（handler 立即 Cancelled + requestInterrupt，不入队不 wake）；child/factory 异常→Failed diagnostic；空最终文本→Failed「未产生最终回答」；结果按 `subagent_result_max_chars` UTF-8 安全头60%+尾40%+截断标记；tokens 完成缓存 + `totalChildTokens`；`takeCompletions` 不 join、`hasPendingWork/waitForIdle`、`setAutoWake/autoWake`、getter 注入。`CLFAgentConfig` 末尾追加 subagent 四键（ConfigLoader/模板仍属 S7）。新增 `qa_CLFSubagentManager` **14 tests / 169 asserts**（H1–H14+spec 附加）全过；全量 ctest **65/65 passed 11.67s**、`--version` v0.11.0 exit0。报告 `.dsh/plans/test/报告-subagent-S1验证.md`。**仅 fake child，未做真实 API/人工验收；S2 真子 agent 装配/工具/main 接线未开始；S3–S9 未开始**。
 - **当前主线：subagent S0「回合终态与结构化结果」已实现并通过自动化验收（2026-12-16，提交 `c083c4c`，合并 `1363114`，已入 master）**。完成：`CLFTypes` 追加 `CLFSubagentNotice`/`CLFMessage.m_subtype/m_taskId`；`CLFEvents` 末尾追加 `TurnFailed`（现 24 个）及 `m_notices/m_origin/m_inputCommitted/m_errorText`；`CLFTurnInput/CLFTurnOutcome` + `runTurnEx`/`runTurn` 兼容壳；`finishTurn` 流式也返回全文、空文本不 addMessage；`runWrapUp` 返回结构化 outcome；错误路径发 `TurnFailed`；`requestInterrupt()` + sticky 预取消；`setOutput(nullptr)` 解绑旧回调；`Interrupted.m_inputCommitted` 未提交不落 turn 行；writer `TurnStarted` 无条件清状态、notices 落库、错误回合写 turn 行；codec `subtype/taskId` 往返且请求体不带；Repl 按 outcome 打印（`replTurnOutputText`）；适配器 `TurnFailed` 只停表。**自动化实测：构建 exit0、ctest 61/61 passed 12.02s、`--version` v0.11.0 exit0、qa_CLFTurnOutcome 11 tests/141 asserts 连跑5次全过；报告 `.dsh/plans/test/报告-subagent-S0验证.md`。未做真实 API 实机对话回归/用户签认，不宣称 S0 已签收。**
 - **B（共享异步任务底座 + 后台 shell）已实现并通过自动化验证（2026-12-16，代码 `34c9c00`；测试方案经用户“批准”）**：B1 `CLFAsyncTaskManager`（稳定 job id、终态恰一次/Finishing、完成队列、wake、取消/回收、先落盘后通知）+ B2 `CLFBackgroundShellManager` 与宿主管辖 `run_command_background`（复用 `CLFProcessRunner` Job 杀树/输出限额/取消；`m_noTimeout` 末尾字段；risk=Command 确认门）+ `CLFBackgroundNoticeQueue`/Repl autoWake/busy/retry/`/background`/`/clear`/`/resume`/`/exit` 级联 + 五配置键/模板/README/CHANGELOG。**实测：构建 exit0、全量 ctest 64/64 passed 11.82s、`--version` v0.11.0 exit0；新 `qa_CLFAsyncTaskManager` 19 tests/339 asserts、`qa_CLFBackgroundShell` 26/355（含真实 Windows 进程）、`qa_CLFReplBackground` 5/70；扩写 8 个既有套件全过。报告 `.dsh/plans/test/报告-共享异步任务底座与后台shell验证.md`。未做真实 API/FTXUI 人工 BM、BS-19 P2、BR-04 e2e，不宣称 B 已签收。**
 - **v0.11.0 已正式发布并获用户签收（2026-12-15）**：`master` 合并提交 `49f5921`，Release 包 `CLFCode-v0.11.0-win64.zip` 已上传 Gitee/GitHub。包含多模态图片输入与 CUA 电脑自动操作（C-low/C-high 自动化 60 目标 + 真实 API/视觉模型/窗口 LIVE + 真实 FTXUI 人确认条/F12 smoke，用户“OK，签收” PASS）。CUA 三阶段计划与验收报告已归档 `.dsh/plans/*/archive/`。
 - **最新完成：升级配置缺失字段补齐（2026-12-16）**，提交 `6b0f7b1`，验证记录 `e85965a`。`install.ps1` 在新包移入、旧数据恢复后，以新包 `config/agent_settings.json` 为模板，对已恢复的 `agent_settings.json` 与原本已有的 `agent_settings.local.json` 独立递归只补缺失键；已有值/自定义字段/Key 不覆盖不删、不新建 local；无新增零改写；有新增才 UTF-8 同目录临时文件 + 原子 Replace；失败只警告不破坏安装。验证：PowerShell 7.7.1 与 Windows PowerShell 5.1 各 **41/41、467 asserts**，真实隔离升级 v0.10.1→v0.11.0 通过，真实用户安装未动。报告 `.dsh/plans/test/报告-升级配置缺失字段补齐验证.md`。
 - **此前完成：安装/升级脚本 GitHub 兜底（2026-12-16）**，提交 `b3c037e`，验证记录 `52282a6`。Gitee 主、GitHub 匿名 API/Release 回退；同时修复 PS5.1 官方包解压兼容。PS7/PS5.1 各 **31/31、269 asserts**，真实网络隔离四组合通过。报告 `.dsh/plans/test/报告-安装升级脚本GitHub兜底验证.md`。
-- 工作区：`master` 含 S0（`1363114` 合并 `c083c4c`）、B1/B2 `34c9c00`、S1 `fb9470f`（本轮报告/进度随附 docs 提交）；无运行中后台任务/子代理。`feat/cua-low`、`feat/multimodal`、`feat/subagent-s0` 为已合入分支，不再作为工作分支。
+- 工作区：`master` 含 S0（`1363114` 合并 `c083c4c`）、B1/B2 `34c9c00`、S1 `fb9470f`、S2 `dded910`（本轮报告/进度随附 docs 提交）；无运行中后台任务/子代理。`feat/cua-low`、`feat/multimodal`、`feat/subagent-s0` 为已合入分支，不再作为工作分支。**用户测试约定（2026-12-16）：需要界面核验的，使用 CUA 进行实际测试；模型与 Key 用 local 配置（不泄密）。**
 
 ## 新会话接手清单（先做）
 
 1. 读本文件、`.dsh/plans/README.md`，再 `git status --short` / `git log -1 --oneline`；若出现别人改动先核对，不 `reset/clean`。
 2. **S0 已完成自动化验收（2026-12-16，`1363114`）**：读 `.dsh/plans/test/报告-subagent-S0验证.md` 与 git 提交 `c083c4c`；仍待真实 API 实机对话回归/用户签认，若获反馈按缺陷根因修复。
-3. **当前状态：用户已“B授权，开工”；S1 Manager 骨架（fake child）已完成自动化验证（`fb9470f`）**。下一批 **S2 真子 agent 装配**：`CLFSubagentChild`（11 条）、`CLFSubagentTool`、`registerBuiltinTools` 扩展、子目录布局；真实 API 派单验收；S2 未开工。后序 S3–S9 依次按设计（S7 才接 ConfigLoader/模板与提示词）。
+3. **当前状态：S2 真子 agent 装配已完成自动化+真实 API 只读派单（`dded910`）**。下一批 **S3 通知注入与落库**（按设计：通知文本/截断/pending/deferred/writer/codec/replayer 补全等；然后 S4 Repl 唤醒/无头 drain、S5 持久化对账、S6 命令/级联、S7 配置/提示词、S8/S9）；S3 未开工。UI 验收阶段（S4/S6 等）按用户要求用 **CUA 实际测试**，模型/key 用 local 配置。
 4. M/CUA 已完成并签收，不再实现；长期 UI 线分析/设计/测试均已批准但**未实现、不插队**，等阶段边界或用户重排。
 5. 保持本文件和 `.dsh/plans/README.md` 同步；新计划只写 `.dsh/plans/`，`.claude/plans/` 与 archive 不改。
 
@@ -32,7 +33,8 @@
 | S0 | subagent 回合终态与结构化结果 | **已实现并通过自动化验收（2026-12-16，`c083c4c`/合并 `1363114`）**；真实 API 实机回归与用户签认未做，不宣称签收 |
 | B | 共享异步任务底座 + 后台 shell | **B1/B2 已实现、自动化验证通过（`34c9c00`）；用户已“B授权，开工”授权通过**；真实 FTXUI/API 人工 smoke 仍未执行 |
 | S1 | subagent Manager 骨架（fake child） | **已完成自动化验证（`fb9470f`，14 tests/169 asserts，H1–H14）** |
-| S2–S9 | subagent 真装配/持久化/命令/验收 | S2 下一步（未开工）；测试 v1.2 的 A01-A08/M01-M11 未执行，仅 L0 预演有历史结果 |
+| S2 | subagent 真子 agent 装配 | **已完成自动化+真实 API 只读派单（`dded910`，11 tests/126 asserts；real 152 asserts）** |
+| S3–S9 | subagent 通知/唤醒/持久化/命令/验收 | S3 下一步（未开工）；测试 v1.2 的 A01-A08/M01-M11 未执行，仅 L0 预演有历史结果 |
 | UI-L | 长期 UI 信息显示优化 | 分析/设计 v1.2/测试 v1.0 已批准；未实现、不插队 |
 | 安装脚本次线 | GitHub 兜底 + 配置补缺 | 已完成并验证（2026-12-16）；不影响 C++ 主线排期 |
 
@@ -40,7 +42,7 @@
 
 | 主题 | 分析 | 设计 | 测试/证据 | 状态 |
 |---|---|---|---|---|
-| subagent | `.dsh/plans/analysis/分析-subagent机制与实现要点.md`（已批准） | `.dsh/plans/design/设计-subagent机制与实现.md`（**已批准 v3**，S0-S9） | `.dsh/plans/test/测试-subagent-触发场景.md`（**已批准 v1.2**）；证据 `报告-subagent-S0验证.md`、`报告-subagent-S1验证.md` | **S0、S1 已实现、自动化通过**（S1 `fb9470f`）；S2 下一步未开工；A/M 未执行 |
+| subagent | `.dsh/plans/analysis/分析-subagent机制与实现要点.md`（已批准） | `.dsh/plans/design/设计-subagent机制与实现.md`（**已批准 v3**，S0-S9） | `.dsh/plans/test/测试-subagent-触发场景.md`（**已批准 v1.2**）；证据 `报告-subagent-S0验证.md`、`报告-subagent-S1验证.md`、`报告-subagent-S2验证.md` | **S0、S1、S2 已实现、自动化通过**（S2 `dded910` + 真实 API 只读派单）；S3 下一步未开工；A/M 未执行，UI 尚未接入 |
 | 共享异步任务底座 + 后台 shell | `.dsh/plans/analysis/分析-共享异步任务底座与后台shell.md`（**已批准，2026-12-16**） | `.dsh/plans/design/设计-共享异步任务底座与后台shell.md`（**已批准，2026-12-16**，`e930a59`+自审`f3520c6`） | `.dsh/plans/test/测试-共享异步任务底座与后台shell.md`（**已批准，2026-12-16 用户“批准”**）；验证报告 `test/报告-共享异步任务底座与后台shell验证.md` | **B1/B2 已实现、自动化验证通过（`34c9c00`）**；真实 FTXUI/API 人工 smoke 未执行，待用户签认；S1 可开工 |
 | 多模态图片输入 | 已批准 | `.dsh/plans/design/设计-多模态图片输入.md`（已批准 v2.4） | V1–V7 实机签认 PASS | **已完成，随 v0.11.0 发布，已签收** |
 | CUA 电脑自动操作 | `analysis/archive/归档-分析-CUA电脑自动操作.md`（已归档） | `design/archive/归档-设计-CUA电脑自动操作.md`（已归档） | `test/archive/归档-测试-CUA电脑自动操作.md`；三份签收报告同为 `test/archive/归档-CUA-*.md`；截图 `test/screen/` | **已完成并签收 PASS，随 v0.11.0 发布**；93 项以三份汇总报告签收，未逐项回填 |
@@ -49,6 +51,8 @@
 | 升级配置缺失字段补齐 | 已批准并执行 | 已批准并执行 | `test/报告-升级配置缺失字段补齐验证.md` | 已完成并验证（2026-12-16） |
 
 ## 验证基线与记录
+
+- **S2（2026-12-16 实测，代码 `dded910`）**：`cmake --build build --config Debug -j6` exit0；`ctest --test-dir build -C Debug --output-on-failure -j6` **66/66 passed，11.80s**，exit0；`--version` v0.11.0 exit0；`qa_CLFSubagentS2` 默认 fake HTTP **11 tests/126 asserts** 全过；`CLF_RUN_SUBAGENT_REAL=1` 用 local `deepseek-flash` 真 key 只读派单验收 **152 asserts 全过 exit0**（父工具回执、子 Completed tokens>0、子会话 header/turn/read_file event_log；父上下文无子结果/无 subagent-notice）。未接 Repl UI 唤醒/命令/持久化（S3+），未做 UI CUA；报告 `.dsh/plans/test/报告-subagent-S2验证.md`。
 
 - **S1（2026-12-16 实测，代码 `fb9470f`）**：`cmake --build build --config Debug -j6` exit0；`ctest --test-dir build -C Debug --output-on-failure -j6` **65/65 passed，11.67s**，exit0；`--version` v0.11.0 exit0；`qa_CLFSubagentManager` **14 tests / 169 asserts** 全过（H1–H14+附加；fake child，不调真实 API/网络）；原 64 目标全回归。未做 S2 真 child/工具/主接线、S3–S9、真实 API/人工验收；报告 `.dsh/plans/test/报告-subagent-S1验证.md`。
 
