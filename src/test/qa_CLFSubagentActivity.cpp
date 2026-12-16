@@ -198,4 +198,3 @@ const boost::ut::suite<"CLFSubagentActivitySource"> tests = [] {
 };
 
 int main() {}
-
