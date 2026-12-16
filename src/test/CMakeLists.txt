@@ -37,6 +37,10 @@ clf_add_test(qa_CLFProcessRunner    clf_types)
 clf_add_test(qa_CLFSessionUsage     clf_types)
 clf_add_test(qa_CLFTextUtil         clf_types)
 
+# —— clf_view（UI 显示合同 V0；只依赖 clf_types）——
+clf_add_test(qa_CLFViewContract     clf_view)
+clf_add_test(qa_CLFUiPolicy         clf_view clf_core)
+
 # —— CUA 独立底层（C-low 新 target；不触共享 core/tui）——
 clf_add_test(qa_CLFCuaProtocol      clf_cua)
 clf_add_test(qa_CLFCuaHelperCore    clf_cua_helper_core)

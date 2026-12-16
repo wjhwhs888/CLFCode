@@ -32,6 +32,7 @@
 #include "CLFCore/CLFSessionWriter.hpp"
 #include "CLFCore/CLFSecurityPolicy.hpp"
 #include "CLFCore/CLFSubagentManager.hpp"
+#include "CLFView/CLFUiPolicy.hpp"
 #include "CLFTUI/CLFRepl.hpp"
 #include "CLFTUI/CLFTerminal.hpp"
 #include "CLFTools/CLFBuiltinTools.hpp"
@@ -162,6 +163,29 @@ int main(int argc, char* argv[]) {
         // 非交互模式关流式（流式路径内容走 m_output，无 output 会丢失返回值）
         config.m_stream = false;
     }
+
+    // UI 显示策略（设计-UI界面信息显示优化 v1.2 §13.7）：纯函数决策 + 启动日志。
+    // V0 仅解析/记录有效值并输出恰好一次诊断；plain/rich 渲染器与 TUI 接线
+    // 在 V1 分期落地，此处不改变现有交互渲染路径。`--plain`/`--no-color`
+    // 在 V1 实际生效前暂不写入 --help，避免向用户宣称尚不存在的效果。
+    CLF::CLFView::CLFUiResolveInput uiInput;
+    uiInput.m_config = config.m_ui;
+    uiInput.m_cliPlain = args.plain;
+    uiInput.m_cliNoColor = args.noColor;
+    uiInput.m_nonInteractive = nonInteractive;
+    uiInput.m_stdinTty = CLF::CLFCore::CLFPlatform::stdinIsTty();
+    uiInput.m_stdoutTty = CLF::CLFCore::CLFPlatform::stdoutIsTty();
+    uiInput.m_noColorEnv = CLF::CLFView::hasNonEmptyNoColorEnv(std::getenv("NO_COLOR"));
+    const CLF::CLFView::CLFUiResolution uiResolution = CLF::CLFView::resolveUi(uiInput);
+    for (const std::string& warning : uiResolution.m_warnings) {
+        CLF::CLFCore::CLFLogger::instance().warn(warning);
+    }
+    CLF::CLFCore::CLFLogger::instance().info(
+        std::string("UI display policy resolved: render_mode=")
+        + CLF::CLFView::uiRenderModeName(uiResolution.m_renderMode)
+        + " color=" + (uiResolution.m_colorEnabled ? "on" : "off")
+        + " activity_bar=" + (config.m_ui.m_activityBar ? "on" : "off")
+        + " verbose=" + (config.m_ui.m_verbose ? "on" : "off"));
 
     // 4. 创建 Agent（2.2b：插件管理器先行——file 服务经转发代理注入，
     //    工具经 registerPluginTools 装配；管理器生命周期 > agent（栈序））

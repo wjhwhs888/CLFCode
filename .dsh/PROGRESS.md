@@ -5,6 +5,7 @@
 
 ## 当前阶段
 
+- **UI 线开工：V0 基础落地（2026-12-16，用户“进入UI设计部分”）**：已批准的分析/设计 v1.2/测试 v1.0 进入实现。本批：新增 `CLFTypes/CLFUiConfig.hpp`（render_mode/color/activity_bar/verbose + 非法字符串诊断，`CLFAgentConfig::m_ui` 末尾追加）；`CLFConfigLoader` 解析可选 `ui` 节（非法枚举回退 Auto + warning 列表恰一次、类型不符/未知字段忽略）；新增 `CLFView/CLFViewTypes.hpp`（合同 v1 纯类型、附件四字段、块身份字段、`CLFUiLimits` 24/12/6/60、256KiB/块、8MiB/store 等冻结值）、`CLFUiPolicy.hpp/.cpp`（§13.7 纯决策：非交互/--plain/配置 auto/rich/plain/legacy、TTY、NO_COLOR/--no-color/always/never；warning 文案列表）、`CLFUiProjector.hpp` 骨架（仅协议版本/单调 revision）；新 `clf_view` target 只链 `clf_types`，`clf_tui` 增链 `clf_view`；`CLFPlatform::stdinIsTty/stdoutIsTty`；`CLFArgParser/main` 识别 `--plain`/`--no-color`（未写入 `--help`，V1 生效后再公开）并记录 `UI display policy resolved`，main 在 logger init 后输出每条 warning 一次。测试：新增 `qa_CLFViewContract` **6 tests/49 asserts**、`qa_CLFUiPolicy` **11 tests/230 asserts** 全过；全量构建 exit0、ctest **74/74 passed，11.68s**（原 72+2）、`--version` v0.13.1。**仅 V0 基础，不是 V0/V1 验收**：无 rich/plain renderer、无 `CLFViewStore`、projector 无领域映射、无活动条/详情；`--plain/--no-color` 仅解析并折算策略/记日志，**不改变现有 TUI 输出**；config 模板/本地 config 未改；90 项正式测试未整体执行、无正式 PASS 回填。报告 `.dsh/plans/test/报告-UI界面信息显示优化-V0基础验证.md`。下一步 V1：后端工具事实字段 + projector/store/renderer 接线。
 - **v0.13.1 发布收尾（2026-12-16，用户确认“需要”）**：`VERSION` v0.13.0→**v0.13.1**；`CHANGELOG.md` “未发布”转正为 `## v0.13.1 (2026-12-16)`（唯一变更：升级脚本 `irm .../upgrade.ps1 | iex` 热修，宿主 PowerShell 会话不再被 `exit` 关闭）；README 当前版本与验收证据同步。发布前复验：`cmake --build build --config Debug -j6` exit0；ctest **72/72 passed，12.31s**；`.\bin\Debug\CLFCode.exe --version` → `v0.13.1`。annotated tag `v0.13.1` 已打并推送 Gitee master/tag；用户已运行 release.ps1 并确认发布（“OK，已发布”；本地 `release/CLFCode-v0.13.1-win64.zip` 已生成，2026-12-16 14:52:42）。
 - **v0.13.0 后热修：`irm .../upgrade.ps1 | iex` 关闭终端会话（2026-12-16，用户报告“升级脚本崩溃”）**：在 Windows PowerShell 5.1 隔离复现：v0.11.0→v0.13.0 及 v0.12.0→v0.13.0 实际安装/校验/配置补缺全部成功、`已是最新版本`也正常打印，但输出后整个 PowerShell 进程立即结束（包装脚本 `AFTER_IRM` 不执行，exit code 0），用户会看到终端窗口被关闭/像崩溃。根因：`upgrade.ps1` 末尾 `exit $code`（无 `$LASTEXITCODE` 时读旧值）及失败 catch `exit 1`、`install.ps1` 各失败路径 `exit 1` 在 `irm|iex` 当前会话全局作用域执行会结束宿主（成功 `install.ps1` 早先已改 return，但 upgrade 壳仍 exit）。修复：`upgrade.ps1` 移除所有 exit：未安装/成功/失败均 `return` 并设置 `$global:LASTEXITCODE`（成功0/失败1），不再读取安装器后的 `$LASTEXITCODE`；`install.ps1` 可执行路径的 exit1 改 throw（被占用/版本查询失败/包下载失败/安装失败回滚/验证失败），由升级壳 catch 显示并保持宿主。PS5.1 隔离实测（本地 install 测试钩子）：v0.11→v0.13 成功并输出 `AFTER_UPGRADE_REACHED`、`SESSION_STILL_ALIVE_AFTER_UPGRADE`；已是最新同样持续；锁住 exe 失败路径显示 ✗、$LASTEXITCODE=1、宿主存活、安装目录/哈希不变、无残留备份。用户实际 `%USERPROFILE%\CLFCode` 已是 v0.13.0，exe SHA256 与发布包一致，配置 21 字段完整；未动用户安装。该热修作为 v0.13.1 发布（见首条）。**
 - **v0.13.0 发布收尾（2026-12-16，用户“changelog补充，readme和进度文件更新，打标签提交推送，本次可以发布了”）**：`VERSION` v0.12.0→**v0.13.0**；`CHANGELOG.md` “未发布”转正为 `## v0.13.0 (2026-12-16)`并补默认能力开关条目（模板 `agent.image_input: true` 默认开启多模态；`computer_use.enabled: true` 仅解锁 CUA，仍必须用户在交互会话手动 `/computer on`，不会自动开启/截图，仍逐项确认或显式授权；缺失字段加载器兜底 false，已有显式值不覆盖）。README 更新当前版本/验收证据/配置默认与统一确认说明；config README 同步模板默认与升级补字段语义。本地 gitignored `config/agent_settings.local.json` 已补缺失的 background_command_* 5 项与 subagent_* 4 项（继承模板值，不改已有值/Key；agent 字段与模板 21/21 对齐，不入库）。统一确认主题分析/设计/测试/两份实测报告用户签认后仅移动加“归档-”前缀到 `.dsh/plans/*/archive/`，原始证据保留 `testCLFCode/consent_test/results/`。最终全量 ctest **72/72 PASS**、`--version` v0.13.0；annotated tag `v0.13.0` 已打并推送到 Gitee master/tag，待用户发布。
@@ -35,7 +36,7 @@
 1. 读本文件、`.dsh/plans/README.md`，再 `git status --short` / `git log -1 --oneline`；若出现别人改动先核对，不 `reset/clean`。
 2. **S0 已完成自动化验收（2026-12-16，`1363114`）**：读 `.dsh/plans/test/报告-subagent-S0验证.md` 与 git 提交 `c083c4c`；仍待真实 API 实机对话回归/用户签认，若获反馈按缺陷根因修复。
 3. **当前状态：S3 通知格式/摘要标题跳过已完成自动化（`ebaa2b2`）**。下一批 **S4 唤醒与 UI**（Repl pending/deferred/inflight、pollWake、InputHandler Event::Custom/setOnIdle/50ms兜底、通知渲染、autoWake/busy/confirm、合成回合 UX；需界面核验用 **CUA 实际测试** local 配置）；随后 S4b 无头 `--record` drain、S5 持久化对账、S6 命令/级联、S7 配置/提示词、S8/S9。S4 未开工。
-4. M/CUA 已完成并签收，不再实现；长期 UI 线分析/设计/测试均已批准但**未实现、不插队**，等阶段边界或用户重排。
+4. M/CUA 已完成并签收，不再实现；长期 UI 线分析/设计/测试均已批准。2026-12-16 用户“进入UI设计部分”后已开工：V0 基础（合同类型/ui 配置/纯策略/测试）已落，**无渲染切换**；下一步 V1 投影/Store/Renderer 与后端事实字段（见首条和 V0 报告）。
 5. 保持本文件和 `.dsh/plans/README.md` 同步；新计划只写 `.dsh/plans/`，`.claude/plans/` 与 archive 不改。
 
 ## 实施排期
@@ -53,7 +54,7 @@
 | S3 | subagent 通知格式化与摘要/标题跳过 | **代码/自动化通过（`ebaa2b2`，6 tests/51 asserts）**；Repl 消费/无头 L2 验收待 S4/S4b |
 | S4 | subagent Repl 唤醒与通知注入 | **核心自动唤醒/注入已实现并单测通过（`d795cea`，8 tests/126 asserts）**；CUA/真实 TUI、`/subagent` 命令、S4b 无头 drain 未做 |
 | S5–S9 | subagent 持久化/命令/配置/验收 | 未开工；测试 v1.2 的 A01-A08/M01-M11 未执行，仅 L0 预演有历史结果 |
-| UI-L | 长期 UI 信息显示优化 | 分析/设计 v1.2/测试 v1.0 已批准；未实现、不插队 |
+| UI-L | 长期 UI 信息显示优化 | **已开工 V0 基础（2026-12-16，见首条）**：clf_view 合同类型/ui 配置/纯策略/骨架与测试；rich/plain renderer、投影、活动条未实现 |
 | 安装脚本次线 | GitHub 兜底 + 配置补缺 | 已完成并验证（2026-12-16）；不影响 C++ 主线排期 |
 
 ## 文档状态（当前事实）
@@ -64,11 +65,13 @@
 | 共享异步任务底座 + 后台 shell | `.dsh/plans/analysis/分析-共享异步任务底座与后台shell.md`（**已批准，2026-12-16**） | `.dsh/plans/design/设计-共享异步任务底座与后台shell.md`（**已批准，2026-12-16**，`e930a59`+自审`f3520c6`） | `.dsh/plans/test/测试-共享异步任务底座与后台shell.md`（**已批准，2026-12-16 用户“批准”**）；验证报告 `test/报告-共享异步任务底座与后台shell验证.md` | **B1/B2 已实现、自动化验证通过（`34c9c00`）**；真实 FTXUI/API 人工 smoke 未执行，待用户签认；S1 可开工 |
 | 多模态图片输入 | 已批准 | `.dsh/plans/design/archive/归档-设计-多模态图片输入.md`（已批准 v2.4） | V1–V7 实机签认 PASS | **已完成，随 v0.11.0 发布，已签收** |
 | CUA 电脑自动操作 | `analysis/archive/归档-分析-CUA电脑自动操作.md`（已归档） | `design/archive/归档-设计-CUA电脑自动操作.md`（已归档） | `test/archive/归档-测试-CUA电脑自动操作.md`；三份签收报告同为 `test/archive/归档-CUA-*.md`；截图 `test/screen/` | **已完成并签收 PASS，随 v0.11.0 发布**；93 项以三份汇总报告签收，未逐项回填 |
-| UI 界面信息显示优化（长期） | 已批准 | `.dsh/plans/design/设计-UI界面信息显示优化.md`（已批准 v1.2） | `.dsh/plans/test/测试-UI界面信息显示优化.md`（已批准 v1.0；90 项未执行） | 已批准，未实现，不插队 |
+| UI 界面信息显示优化（长期） | 已批准 | `.dsh/plans/design/设计-UI界面信息显示优化.md`（已批准 v1.2） | `.dsh/plans/test/测试-UI界面信息显示优化.md`（已批准 v1.0；90 项未整体执行）；V0 基础报告 `.dsh/plans/test/报告-UI界面信息显示优化-V0基础验证.md` | **已开工 V0 基础（2026-12-16）**：合同/配置/策略已实现并新增 17 tests 全过；富渲染未接、无正式 PASS 回填 |
 | 安装升级脚本 GitHub 兜底 | 已批准并执行 | 已批准并执行 | `test/archive/归档-报告-安装升级脚本GitHub兜底验证.md` | 已完成并验证（2026-12-16） |
 | 升级配置缺失字段补齐 | 已批准并执行 | 已批准并执行 | `test/archive/归档-报告-升级配置缺失字段补齐验证.md` | 已完成并验证（2026-12-16） |
 
 ## 验证基线与记录
+
+- **UI V0 基础（2026-12-16 实测）**：`cmake --build build --config Debug -j6` exit0；`qa_CLFViewContract` **6 tests/49 asserts**、`qa_CLFUiPolicy` **11 tests/230 asserts** 全过；全量 `ctest --test-dir build -C Debug --output-on-failure -j6` **74/74 passed，11.68s**；`--version` v0.13.1。仅为 V0 基础（无渲染效果）；90 项正式方案未整体执行。报告 `.dsh/plans/test/报告-UI界面信息显示优化-V0基础验证.md`。
 
 - **v0.13.1（2026-12-16 发布前复验）**：`cmake --build build --config Debug -j6` exit0；`ctest --test-dir build -C Debug --output-on-failure -j6` **72/72 passed，12.31s**；`.\bin\Debug\CLFCode.exe --version` 输出 `v0.13.1` exit0。该版本仅含升级脚本文本热修（`upgrade.ps1`/`install.ps1`），无 C++ 源码变更；脚本行为证据见首条（Windows PowerShell 5.1 隔离三路径）与 `CHANGELOG.md` v0.13.1。
 

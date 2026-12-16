@@ -1,0 +1,140 @@
+// CLFViewTypes.hpp — CLFViewContract v1（设计-UI界面信息显示优化 v1.2 §2.2/§13）
+//
+// 进程内纯数据合同：不依赖 FTXUI / ANSI / core / TUI，不持有 Manager 指针、
+// 回调或 HWND。后端领域事实经 CLFUiProjector 归一为这里的类型化块/事件，
+// TUI 只渲染与交互。字段只追加；删除/改义需升 kClfViewProtocolVersion。
+//
+// 约定：
+//   - 所有 m_text 为 UTF-8 纯文本（无 ANSI 装饰）；不可信原文放数据行并由
+//     renderer 净化/转义，宿主才生成标题与边界。
+//   - m_trusted=false 的文本必须按数据净化（m_sanitizeAsData=true）。
+//   - 颜色/缩进/列宽/折叠表现由 TUI renderer 决定；这里只有语义 tone。
+//   - 附件只复制 CLFImageRef 的四个持久字段，绝不带 CUA captureTag/sidecar。
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace CLF::CLFView {
+
+inline constexpr int kClfViewProtocolVersion = 1;
+
+// 块种类（设计 §2.2；BackgroundJobNotice 为 §5.3 的同类通知身份）。
+enum class CLFViewBlockKind : std::uint8_t {
+    User = 0,
+    Assistant,
+    ToolInvocation,
+    CommandOutput,
+    FileExcerpt,
+    DiffCard,
+    SearchResult,
+    ImagePlaceholder,
+    SystemNotice,
+    SubagentNotice,
+    BackgroundJobNotice,
+    Error,
+    Diagnostic,
+    Usage
+};
+
+// 块生命周期/终态（§2.2/§13.3）。终态之后的 Updated/相反终态必须被忽略。
+enum class CLFViewBlockStatus : std::uint8_t {
+    Streaming = 0,
+    Running,
+    Ok,
+    Failed,
+    Cancelled,
+    Uncertain,
+    Interrupted,
+    Notice
+};
+
+// 语义 tone：renderer 映射到颜色/无色文本标记；不得仅靠颜色表达状态。
+enum class CLFViewTone : std::uint8_t {
+    Normal = 0,
+    Muted,
+    Success,
+    Warning,
+    Error,
+    Added,
+    Removed,
+    Context
+};
+
+// 视图事件种类（§2.2/§13.3/§13.4）。
+//   BlockOpened/Updated/Closed：按 (m_turnId, m_blockId) 更新同一块
+//   AssistantDelta：仅流式预览，替换而非追加
+//   TransientStatus/FinalError：重试瞬态入状态槽；终态失败才落块
+enum class CLFViewEventKind : std::uint8_t {
+    BlockOpened = 0,
+    BlockUpdated,
+    BlockClosed,
+    AssistantDelta,
+    TransientStatus,
+    FinalError
+};
+
+// 只保留 CLFImageRef 的持久字段（无 captureTag）。
+struct CLFViewAttachment {
+    std::string m_path;
+    std::string m_mimeType;
+    std::uintmax_t m_sizeBytes = 0;
+    std::string m_source;
+};
+
+struct CLFViewLine {
+    std::string m_text;
+    CLFViewTone m_tone = CLFViewTone::Normal;
+};
+
+// 一个逻辑对话块；工具调用卡以 m_blockId="tool:"+callId，
+// 流式 Assistant 以 m_blockId="assistant:"+turnId；身份键为 (m_turnId,m_blockId)。
+struct CLFViewBlock {
+    std::string m_blockId;
+    std::string m_turnId;
+    std::string m_callId;
+    std::string m_taskId;
+    CLFViewBlockKind m_kind = CLFViewBlockKind::Assistant;
+    CLFViewBlockStatus m_status = CLFViewBlockStatus::Streaming;
+    std::string m_title;
+    std::string m_subtitle;
+    std::vector<CLFViewLine> m_lines;
+    bool m_collapsible = false;
+    bool m_defaultExpanded = true;
+    int m_previewLines = 0;
+    std::string m_copyText;       // 已净化纯文本；不含宿主装饰
+    bool m_trusted = false;       // 宿主生成的标题/状态为 true；工具原文为 false
+    bool m_sanitizeAsData = true; // 不可信原文必须净化显示
+    std::vector<CLFViewAttachment> m_attachments;
+};
+
+// 单条视图事件；m_revision 单调递增（来自 projector/store）。
+// Block* 事件以 m_block 为载荷；AssistantDelta/TransientStatus 用 m_text/m_tone。
+struct CLFViewEvent {
+    int m_protocolVersion = kClfViewProtocolVersion;
+    std::uint64_t m_revision = 0;
+    CLFViewEventKind m_kind = CLFViewEventKind::BlockOpened;
+    CLFViewBlock m_block;
+    std::string m_text;
+    CLFViewTone m_tone = CLFViewTone::Normal;
+};
+
+// 设计 §3.3/§13.2/§13.5 的固定阈值/上限（CLFUiLimits v1）。
+struct CLFUiLimits {
+    static constexpr int kCompactCommandInlineLines = 2;
+    static constexpr int kFailurePreviewLines = 3;
+    static constexpr int kDiffFullMaxChanged = 24;   // C≤24 全显
+    static constexpr int kDiffHeadChanged = 12;      // C>24 前 12
+    static constexpr int kDiffTailChanged = 6;       // 后 6；折叠提示 F=C−18
+    static constexpr int kDiffCompactMaxChanged = 60; // 每工具卡已渲染改动行预算
+    static constexpr std::size_t kDetailMaxBytesPerBlock = 256u * 1024u;
+    static constexpr std::size_t kDetailMaxBytesPerStore = 8u * 1024u * 1024u;
+    static constexpr int kActivityPanelMaxRows = 8;
+    static constexpr int kActivitySnapshotMaxItems = 50;
+    static constexpr int kShortLabelMaxChars = 40;
+};
+
+} // namespace CLF::CLFView

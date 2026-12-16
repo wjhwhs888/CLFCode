@@ -30,6 +30,10 @@ bool CLFArgParser::parse(int argc, char* argv[], CLFLaunchArgs& out) {
             out.allowWrite = true;
         } else if (arg == "--record") {
             out.record = true;
+        } else if (arg == "--plain") {
+            out.plain = true;
+        } else if (arg == "--no-color") {
+            out.noColor = true;
         } else if (arg == "--config") {
             out.configPath = getValue("--config");
             if (out.configPath.empty()) return false;

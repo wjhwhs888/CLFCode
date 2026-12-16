@@ -18,6 +18,8 @@
 #define NOMINMAX   // windows.h min/max 宏污染（项目踩坑表 13.5）
 #endif
 #include <windows.h>
+#include <cstdio>
+#include <io.h>      // _isatty / _fileno（TTY 探测）
 #else
 // [未验证] 非 Windows 分支：Windows 构建不覆盖
 #include <sys/ioctl.h>   // ioctl(TIOCGWINSZ)
@@ -78,6 +80,22 @@ void CLFPlatform::restoreErrorDialogs(unsigned oldMode) {
     SetErrorMode(oldMode);
 #else
     (void)oldMode;   // [未验证] no-op
+#endif
+}
+
+bool CLFPlatform::stdinIsTty() {
+#ifdef _WIN32
+    return _isatty(_fileno(stdin)) != 0;
+#else
+    return isatty(STDIN_FILENO) != 0;   // [未验证] 非 Windows 分支
+#endif
+}
+
+bool CLFPlatform::stdoutIsTty() {
+#ifdef _WIN32
+    return _isatty(_fileno(stdout)) != 0;
+#else
+    return isatty(STDOUT_FILENO) != 0;   // [未验证] 非 Windows 分支
 #endif
 }
 

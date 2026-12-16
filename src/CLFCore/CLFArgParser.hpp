@@ -16,6 +16,8 @@ struct CLFLaunchArgs {
     bool showVersion = false;
     bool allowWrite  = false;        // --allow-write
     bool record      = false;        // --record：无头写会话并 drain 子任务
+    bool plain       = false;        // --plain：强制 render_mode=plain（UI 设计 v1.2 §13.7，CLI 优先）
+    bool noColor     = false;        // --no-color：强制 color=never（最高优先）
     std::string configPath;          // --config <path>
     std::string projectRoot;         // --project-root <path>
     std::string oneShotPrompt;       // --prompt <text>

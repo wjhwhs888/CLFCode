@@ -128,6 +128,19 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 # ============================================================================
+# CLFView — 展示适配层（设计-UI界面信息显示优化 v1.2 §2.1）
+# 只依赖 clf_types；禁止依赖 core/TUI/FTXUI。V0：CLFViewContract v1 纯类型 +
+# ui 显示策略纯函数 + CLFUiProjector 骨架；富渲染在 CLFTUI 侧按分期接入。
+# ============================================================================
+add_library(clf_view STATIC
+    CLFView/CLFUiPolicy.cpp
+    CLFView/CLFUiProjector.hpp
+    CLFView/CLFViewTypes.hpp
+)
+target_link_libraries(clf_view PUBLIC clf_types)
+target_include_directories(clf_view PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ============================================================================
 # CLFCore — Agent 核心逻辑 (依赖 CLFTypes + CLFNetwork)
 # ============================================================================
 add_library(clf_core STATIC
@@ -202,7 +215,7 @@ add_library(clf_tui STATIC
     CLFTUI/CLFTerminalEventAdapter.cpp
     CLFTUI/CLFTipsBar.cpp
 )
-target_link_libraries(clf_tui PUBLIC clf_core ftxui::screen ftxui::dom ftxui::component)
+target_link_libraries(clf_tui PUBLIC clf_core clf_view ftxui::screen ftxui::dom ftxui::component)
 target_include_directories(clf_tui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 # ============================================================================

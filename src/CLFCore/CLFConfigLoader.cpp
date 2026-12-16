@@ -162,6 +162,53 @@ void applyConfigFields(const json& cfg, CLFAgentConfig& outConfig) {
     }
 }
 
+// UI 显示节（设计-UI界面信息显示优化 v1.2 §6.2/§13.7）：
+//   - 缺 ui 节 / 缺字段：保留 CLFUiConfig 默认值（auto/auto/true/false）
+//   - 字符串枚举非法：回退 Auto，并置诊断标志（启动后 logger 恰一次 warn）
+//   - 类型不符（枚举非字符串、bool 非布尔、ui 非对象）：按既有 loader 规则忽略
+//   - 未知字段忽略
+// 诊断标志只在加载时写；纯策略函数见 CLFView/CLFUiPolicy。
+void parseUiConfig(const json& cfg, CLFUiConfig& ui) {
+    ui.m_renderModeInvalid = false;
+    ui.m_colorInvalid = false;
+    auto section = cfg.find("ui");
+    if (section == cfg.end() || !section->is_object()) return;
+
+    auto renderIt = section->find("render_mode");
+    if (renderIt != section->end() && renderIt->is_string()) {
+        const std::string v = renderIt->get<std::string>();
+        if (v == "auto")        ui.m_renderMode = CLFUiRenderMode::Auto;
+        else if (v == "rich")   ui.m_renderMode = CLFUiRenderMode::Rich;
+        else if (v == "plain")  ui.m_renderMode = CLFUiRenderMode::Plain;
+        else if (v == "legacy") ui.m_renderMode = CLFUiRenderMode::Legacy;
+        else {
+            ui.m_renderMode = CLFUiRenderMode::Auto;
+            ui.m_renderModeInvalid = true;
+        }
+    }
+
+    auto colorIt = section->find("color");
+    if (colorIt != section->end() && colorIt->is_string()) {
+        const std::string v = colorIt->get<std::string>();
+        if (v == "auto")        ui.m_color = CLFUiColorMode::Auto;
+        else if (v == "always") ui.m_color = CLFUiColorMode::Always;
+        else if (v == "never")  ui.m_color = CLFUiColorMode::Never;
+        else {
+            ui.m_color = CLFUiColorMode::Auto;
+            ui.m_colorInvalid = true;
+        }
+    }
+
+    auto barIt = section->find("activity_bar");
+    if (barIt != section->end() && barIt->is_boolean()) {
+        ui.m_activityBar = barIt->get<bool>();
+    }
+    auto verboseIt = section->find("verbose");
+    if (verboseIt != section->end() && verboseIt->is_boolean()) {
+        ui.m_verbose = verboseIt->get<bool>();
+    }
+}
+
 } // anonymous namespace
 
 std::string CLFConfigLoader::s_projectRoot;
@@ -230,6 +277,7 @@ bool CLFConfigLoader::loadFromFile(const std::string& configPath, CLFAgentConfig
     try {
         json cfg = json::parse(file);
         applyConfigFields(cfg, outConfig);   // C6：表驱动应用（含 v2.4 多模态三键）
+        parseUiConfig(cfg, outConfig.m_ui);   // UI 显示节（设计 v1.2 §6.2/§13.7）
         warnInvalidComputerUseConfig(cfg, outConfig);
         return true;
     } catch (const json::exception& e) {

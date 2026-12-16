@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 
+#include "CLFTypes/CLFUiConfig.hpp"
+
 namespace CLF::CLFCore {
 
 // ============================================================================
@@ -187,6 +189,9 @@ struct CLFAgentConfig {
     int  m_subagentMaxDepth = 1;             // 1 = 禁止孙代理
     bool m_subagentAutoWake = true;
     int  m_subagentResultMaxChars = 4000;    // 结果截断 UTF-8 安全 头60%+尾40%
+
+    // —— UI 显示（设计-UI界面信息显示优化 v1.2 §6.2/§13.7；末尾追加）——
+    CLFUiConfig m_ui;
 };
 
 // ============================================================================
