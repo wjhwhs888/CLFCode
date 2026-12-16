@@ -1744,6 +1744,53 @@ const boost::ut::suite<"CLFAgentLoop"> tests = [] {
         expect(observer.ended.size() == 1u &&
                observer.ended[0] == CLF::CLFCore::CLFImageTurnEndReason::WrapUp);
     };
+
+    "已批准进度observer：真实AgentLoop同步两轮工具回合按检查点上报Starting/WaitingModel/ExecutingTool单工具0/1→1/1/…Finalizing；不改结果/轮次按真实模型轮递增；tokens未知"_test = [] {
+        struct RecordingProgress final : CLF::CLFTypes::ICLFAgentProgressObserver {
+            std::vector<CLF::CLFTypes::CLFActivityProgress> updates;
+            void onAgentProgress(const CLF::CLFTypes::CLFAgentProgressUpdate& update) noexcept override {
+                try { updates.push_back(update.m_progress); } catch (...) {}
+            }
+        };
+        auto mock = std::make_shared<MockHttpClient>();
+        mock->pushResponse(toolCallBody("echo", "call_progress"));
+        mock->pushResponse(stopBody("progress-final"));
+        auto agent = makeAgent(mock);
+        RecordingProgress rec;
+        agent->setProgressObserver(&rec);
+        const std::string result = agent.runTurn("go progress");
+        expect(mock->syncCallCount() == 2);
+        expect(result.find("progress-final") != std::string::npos);
+        using P = CLF::CLFTypes::CLFActivityPhase;
+        expect(rec.updates.size() == 6_ul);
+        if (rec.updates.size() == 6_ul) {
+            const auto& u = rec.updates;
+            expect(u[0].m_phase == P::Starting && u[0].m_iteration == -1 && u[0].m_currentStep.empty());
+            expect(u[1].m_phase == P::WaitingModel && u[1].m_iteration == 1 && u[1].m_currentStep.empty());
+            expect(u[2].m_phase == P::ExecutingTool && u[2].m_iteration == 1);
+            expect(u[2].m_currentStep == std::string("echo"));
+            expect(u[2].m_completedSteps == 0 && u[2].m_totalSteps == 1);
+            expect(u[3].m_phase == P::ExecutingTool && u[3].m_iteration == 1);
+            expect(u[3].m_currentStep.empty());
+            expect(u[3].m_completedSteps == 1 && u[3].m_totalSteps == 1);
+            expect(u[4].m_phase == P::WaitingModel && u[4].m_iteration == 2);
+            expect(u[4].m_currentStep.empty() && u[4].m_completedSteps == -1 && u[4].m_totalSteps == -1);
+            expect(u[5].m_phase == P::Finalizing && u[5].m_iteration == 2 && u[5].m_currentStep.empty());
+            for (std::size_t i = 0; i < u.size(); ++i) {
+                expect(u[i].m_tokens == -1);
+                expect(u[i].m_lastActivityAtMs >= 0);
+                if (i > 0) expect(u[i].m_lastActivityAtMs >= u[i - 1].m_lastActivityAtMs);
+            }
+        }
+        // 可选 setter：清空后同一 loop 不再上报，行为/结果仍成功。
+        rec.updates.clear();
+        agent->setProgressObserver(nullptr);
+        mock->pushResponse(stopBody("no-observer-final"));
+        const std::string r2 = agent.runTurn("again");
+        expect(mock->syncCallCount() == 3);
+        expect(r2.find("no-observer-final") != std::string::npos);
+        expect(rec.updates.empty());
+    };
 };
 
 // Boost.UT：测试在静态初始化时注册，cfg 析构时自动运行并输出报告

@@ -2,6 +2,7 @@
 
 - **基线**：v0.13.1；`37d649c`（已与 origin/master 同步，工作区干净）
 - **目的**：把设计 v1.2/测试 v1.0 的已落实现、真机/自动证据与未完成项放在一处，防止把部分实现误报为整体 PASS。
+- **Round55 更新**：仅测试补真实AgentLoop observer两轮正常mock的6事件精确序列（Starting→WaitingModel1→ExecutingTool echo0/1→1/1→WaitingModel2→Finalizing2；tokens-1/lastActivity非递减；清空observer不再上报），qa_CLFAgentLoop50/40230 PASS，全量84/84 11.75s；不替代真机每阶段截图/错误重试取消路径。见 `报告-UI界面信息显示优化-AgentLoop观察者阶段序列测试.md`。
 - **Round53 更新**：temp max_active4/autoWake off真机3条真实并发Completed：ActivityBar子代理3；F2三行真实progress按start升序（tripleA/B/C各自运行中·耗时·执行工具execute_command·第1轮·0/1步·最近活动）；三条typed完成顺序C(17s8188tok)→A(46s8089tok)→B(32s8097tok)各自正文不串无重复无legacy，F2空/活动条消失/无父自动合成。仅3条/off/NO_COLOR；4条/真实8行溢出/混终态/resume/重试未证。见 `报告-UI界面信息显示优化-三并发活动与通知真机.md`。
 - **Round52 更新**：两真实并发subagent Completed：ActivityBar真2→1→0，typed按完成顺序longone(33s)→shorttwo(28s)，无重复/legacy双打；第一对quicksecond(4s)先于slowfirst(26s)。仅默认maxActive2/autoWake off/NO_COLOR；>2/真实8行溢出/自动重试/resume/tap压力仍未证。见 `报告-UI界面信息显示优化-并发类型化通知真机.md`。
 - **Round51 更新**：真机真实空回答→Manager Failed `emptyreply`：NO_COLOR `[FAIL] 子任务结果 · emptyreply · 失败 · 1s`+灰诊断；color-on `✗…失败·1s`标题红Error+灰Muted诊断；无legacy重复，autoWake父解释。typed三终态Completed/Cancelled/Failed均有真机显示；Failed仅空回答路径，并发/重试/resume未证。见 `报告-UI界面信息显示优化-类型化失败通知真机.md`。
