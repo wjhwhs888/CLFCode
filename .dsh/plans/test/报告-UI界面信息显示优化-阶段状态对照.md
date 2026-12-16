@@ -2,6 +2,7 @@
 
 - **基线**：v0.13.1；`37d649c`（已与 origin/master 同步，工作区干净）
 - **目的**：把设计 v1.2/测试 v1.0 的已落实现、真机/自动证据与未完成项放在一处，防止把部分实现误报为整体 PASS。
+- **Round51 更新**：真机真实空回答→Manager Failed `emptyreply`：NO_COLOR `[FAIL] 子任务结果 · emptyreply · 失败 · 1s`+灰诊断；color-on `✗…失败·1s`标题红Error+灰Muted诊断；无legacy重复，autoWake父解释。typed三终态Completed/Cancelled/Failed均有真机显示；Failed仅空回答路径，并发/重试/resume未证。见 `报告-UI界面信息显示优化-类型化失败通知真机.md`。
 - **Round50 更新**：真实color-on `/subagent kill sub-d7259e4a` 取消运行中 `cancelcheck` → 即时typed `⏹ 子任务结果 · cancelcheck · 已取消 · 29s`（Warning黄）+灰色`已取消(kill)`正文；无legacy重复/无父自动答复/活动条消失。Cancelled真机补齐；Failed红、并发、重试、resume仍缺。详见 `报告-UI界面信息显示优化-类型化取消通知真机.md`。
 - **Round49 更新**：typed通知color-on真机见正文继承标题绿色→正文tone改Muted，复测标题绿/正文灰；autoWake off typed即时显示后，下一条真实用户输入父模型答出子代理结果唯一标记 `ALPHA_PENDING_731`，pending notice交付保留。见 `报告-UI界面信息显示优化-类型化通知真机边界与颜色修复.md`。Failed/Cancelled着色/并发/重试/resume仍未真机。
 - **Round48 更新**：§13.6 typed subagent completion tap 已实现并真机 Completed autoWake on/off：rich 独立 `SubagentNotice`块（`[OK] 子任务结果 · typedcheck · 完成 · 5s · 8113 tok`+4行正文，无legacy重复）；autoWake off仍显示。Failed/Cancelled仅自动；并发/重试/resume真机未证。详见 `报告-UI界面信息显示优化-类型化通知tap.md`。下列Round36旧表未包含本批。
