@@ -75,6 +75,7 @@ private:
 
     // 本轮累积状态（落盘线程独占，无锁）
     std::string m_userInput;                              // TurnStarted.text
+    std::vector<CLF::CLFCore::CLFSubagentNotice> m_notices;  // TurnStarted.m_notices（S0）
     std::vector<CLF::CLFTypes::CLFAgentEvent> m_toolEvents;  // ToolFinished 累积
 };
 

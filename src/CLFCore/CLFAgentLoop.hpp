@@ -35,6 +35,20 @@ class CLFStreamAccumulator;  // 事件化重构步骤 0：流式回调拆分引�
 class CLFComputerUseManager;  // C-high：非拥有工具执行门禁
 class CLFComputerUseAttempt;
 
+// subagent S0：结构化回合输入/终态（替代字符串 "[Interrupted]"/"[Error]" 控制流）
+struct CLFTurnInput {
+    std::string                        m_text;     // 用户输入（合成回合可为空）
+    std::vector<CLFSubagentNotice>     m_notices;  // 在 m_text 之前注入（subtype=subagent-notice）
+};
+
+struct CLFTurnOutcome {
+    enum class Status { Completed, CapReached, Interrupted, Error };
+    Status      m_status = Status::Completed;
+    std::string m_text;                       // assistant 最终全文（流式/同步都有值）
+    std::string m_error;                      // Error 诊断（不含 "[Error] " 前缀）
+    bool        m_inputCommitted = false;     // 用户/通知消息是否已进入 context
+};
+
 class CLFAgentLoop {
 public:
     // fileService：文件能力域服务注入（借用不拥有；阶段 2 试点时由插件管理器
@@ -67,6 +81,15 @@ public:
 
     // 执行一轮对话（含 tool-calling 循环）
     std::string runTurn(const std::string& userInput);
+
+    // 结构化回合入口（S0）：返回终态/最终全文/诊断/是否已提交输入；
+    // m_text 在流式与同步路径均有值。runTurn 是行为逐字保持的兼容壳。
+    CLFTurnOutcome runTurnEx(const CLFTurnInput& input);
+
+    // 协作式中断（S0）：可跨线程调用。sticky 旗标 + 立即中断 + abort HTTP；
+    // 若先于下一回合到达，下一回合不提交输入、不发请求，返回 Interrupted。
+    // 父级 ESC 不走这里（output 的 onInterrupt 回调只置即时中断，避免误伤下回合）。
+    void requestInterrupt();
 
     // 注册工具
     void registerTool(const CLFTool& tool);
@@ -245,6 +268,8 @@ private:
     // 内含 todo 全完成收尾 + worked 拼接 + addMessage + 状态点 + return。
     // modelDeclaredEnd：模型自发输出了回合结束标记 → 不重复拼接 worked
     // （尊重宣告——用户拍板 2026-09-23）
+    // 收尾汇聚点：S0 起总是返回 finalContent（流式也返回；由 runTurnEx 取用，
+    // runTurn 兼容壳再按 m_config.m_stream 还原旧返回值）。空文本不 addMessage。
     std::string finishTurn(std::string& finalContent,
                            std::chrono::steady_clock::time_point turnStart,
                            CLF::CLFTypes::ICLFOutput::StatusKind kind,
@@ -279,8 +304,9 @@ private:
     class TurnThinkingClock; // ③ 迭代思考计时器（1s 计数，析构即停）
 
     // —— Section 函数（runTurn 拆分）——
-    // ① 回合准备（日志/中断重置/摘要/记账/状态点）；false = 摘要期被中断
-    bool prepareTurn(const std::string& userInput);
+    // ① 回合准备（sticky 预取消检查/日志/摘要/notices+user 入上下文/记账/状态点）；
+    // false = 预取消或摘要期被中断（emitInterrupted 已发射，m_turnInputCommitted=false）
+    bool prepareTurn(const CLFTurnInput& input);
     // ④ 单次模型请求（流式/同步收敛 + 重试 + 防御 + usage）
     TurnRequestResult requestAssistantTurn(int iteration, int& consecutiveErrors,
                                            bool& modelDeclaredEnd);
@@ -288,9 +314,9 @@ private:
     ToolExecutionOutcome executeToolCalls(const std::vector<CLFToolCall>& toolCalls,
                                           const std::string& assistantContent,
                                           TurnThinkingClock& thinking);
-    // ⑨ 触顶收尾（wrap-up 请求 + 提示文案 + worked + Warn）
-    std::string runWrapUp(std::string& finalContent,
-                          std::chrono::steady_clock::time_point turnStart);
+    // ⑨ 触顶收尾（wrap-up 请求 + 提示文案 + worked + Warn）→ CapReached/Interrupted
+    CLFTurnOutcome runWrapUp(std::string& finalContent,
+                             std::chrono::steady_clock::time_point turnStart);
 
     // —— 二级函数（Section 内部拆分）——
     // 请求体构造收敛（流式/同步用 m_config；wrapUp 传 stream=false 变体）
@@ -314,8 +340,8 @@ private:
                                        bool& modelDeclaredEnd);
     // 流式中断早退点的 partial usage 提取 + 累计
     void accumulatePartialUsage(const CLFStreamAccumulator& acc);
-    // 编排层中断早退单点：emitInterrupted + "[Interrupted]" 文案
-    std::string abortTurn();
+    // 编排层中断早退单点：emitInterrupted + Interrupted outcome（无字符串哨兵）
+    CLFTurnOutcome abortTurn();
     // 请求层中断早退单点：emitInterrupted + ReturnInterrupted 结果
     TurnRequestResult interruptedResult();
     // HttpErrorAction 三态 → 对应早退（流式/同步错误分支收敛）
@@ -326,6 +352,8 @@ private:
     void applySelfWorkedMark(CLFAssistantResponse& parsed, bool& modelDeclaredEnd) const;
     // W-usage 累计（原 runTurn 内 lambda 提为成员，签名/体原样）
     void accumulateUsage(const CLFAssistantResponse& usageSrc);
+    // subagent S0：错误回合终态事件（turnId / m_errorText）
+    void emitTurnFailed(const std::string& errorText);
     // v2.4 §4.11：responseId 通知与回合结束观察者回调
     void notifyImageResponseFinished();
     void endImageTurn(CLFImageTurnEndReason reason);
@@ -369,6 +397,8 @@ private:
     CLF::CLFTypes::CLFSessionUsage    m_sessionUsage;  // 会话缓存命中统计（底部常亮参数行）
     CLF::CLFTypes::ICLFOutput*        m_output = nullptr;
     std::atomic<bool>                 m_interrupted{false};
+    std::atomic<bool>                 m_cancelRequested{false};  // S0 sticky 预取消旗标
+    bool                              m_turnInputCommitted = false;  // S0 本回合输入是否已入上下文
     size_t                           m_lastReasoningSize = 0;  // appendThinking 增量追踪
 
     // —— 事件化重构步骤 2（双轨发射；nullptr = 不发射）——

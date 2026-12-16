@@ -102,11 +102,22 @@ bool CLFAgentLoop::isVisionCapableModel() const {
 }
 
 void CLFAgentLoop::setOutput(CLF::CLFTypes::ICLFOutput* output) {
+    // S0/审查 A14：先解绑旧 output 的 onInterrupt，再判空。
+    // 仅加 nullptr 守卫会把旧回调留在旧 output 中（悬垂 this）。
+    if (m_output) m_output->onInterrupt(nullptr);
     m_output = output;
+    if (!m_output) return;
     m_output->onInterrupt([this]() {
         m_interrupted = true;
         if (m_httpClient) m_httpClient->abort();
     });
+}
+
+void CLFAgentLoop::requestInterrupt() {
+    // 置位顺序固定（S0 §4.4）：sticky 先置 → 即时中断 → 最后 abort HTTP。
+    m_cancelRequested.store(true);
+    m_interrupted.store(true);
+    if (m_httpClient) m_httpClient->abort();
 }
 
 // ============================================================================
@@ -168,16 +179,38 @@ private:
 // ============================================================================
 
 std::string CLFAgentLoop::runTurn(const std::string& userInput) {
+    // S0 兼容壳：行为逐字保持旧 runTurn（stream 完成返回空串；错误带前缀；
+    // 中断返回 "[Interrupted]"）。新调用方使用 runTurnEx。
+    CLFTurnInput input;
+    input.m_text = userInput;
+    const CLFTurnOutcome out = runTurnEx(input);
+    switch (out.m_status) {
+    case CLFTurnOutcome::Status::Completed:
+    case CLFTurnOutcome::Status::CapReached:
+        return m_config.m_stream ? std::string() : out.m_text;
+    case CLFTurnOutcome::Status::Interrupted:
+        return std::string("[Interrupted]");
+    case CLFTurnOutcome::Status::Error:
+        return std::string("[Error] ") + out.m_error;
+    }
+    return {};
+}
+
+CLFTurnOutcome CLFAgentLoop::runTurnEx(const CLFTurnInput& input) {
     // v2.4 §4.11.5：所有退出路径统一回调 onTurnEnded（RAII，异常/早退也覆盖）。
     CLFImageTurnEndReason imageEndReason = CLFImageTurnEndReason::Error;
     struct ImageTurnScopeGuard {
         std::function<void()> fn;
         ~ImageTurnScopeGuard() { fn(); }
     } imageTurnGuard{[this, &imageEndReason] { endImageTurn(imageEndReason); }};
-    // ① 回合准备（日志/中断重置/摘要/记账/状态点；摘要期被中断 → 早退）
-    if (!prepareTurn(userInput)) {
+    m_turnInputCommitted = false;   // S0：输入提交事实，prepareTurn 提交后置 true
+    // ① 回合准备（sticky 预取消/日志/摘要/notices+user 入上下文/记账/状态点）
+    if (!prepareTurn(input)) {
         imageEndReason = CLFImageTurnEndReason::Interrupted;
-        return std::string("[Interrupted]");
+        CLFTurnOutcome outcome;
+        outcome.m_status = CLFTurnOutcome::Status::Interrupted;
+        outcome.m_inputCommitted = m_turnInputCommitted;   // 应为 false
+        return outcome;
     }
 
     // ② 回合计时 RAII：50ms 状态行计时 + 转圈动画驱动（析构停表复位状态行）
@@ -206,11 +239,20 @@ std::string CLFAgentLoop::runTurn(const std::string& userInput) {
                 requestAssistantTurn(iteration, consecutiveErrors, modelDeclaredEnd);
             if (req.m_action == TurnRequestResult::Action::ReturnError) {
                 imageEndReason = CLFImageTurnEndReason::Error;
-                return std::string("[Error] ") + req.m_errorText;
+                CLFTurnOutcome outcome;
+                outcome.m_status = CLFTurnOutcome::Status::Error;
+                outcome.m_error = req.m_errorText;
+                outcome.m_inputCommitted = true;
+                emitTurnFailed(req.m_errorText);
+                return outcome;
             }
             if (req.m_action == TurnRequestResult::Action::ReturnInterrupted) {
                 imageEndReason = CLFImageTurnEndReason::Interrupted;
-                return std::string("[Interrupted]");
+                // interruptedResult() 已发射 Interrupted（不重复发射）
+                CLFTurnOutcome outcome;
+                outcome.m_status = CLFTurnOutcome::Status::Interrupted;
+                outcome.m_inputCommitted = m_turnInputCommitted;
+                return outcome;
             }
             if (req.m_action == TurnRequestResult::Action::Retry) continue;
 
@@ -248,7 +290,11 @@ std::string CLFAgentLoop::runTurn(const std::string& userInput) {
                 notifyImageResponseFinished();
                 if (oc.m_interrupted) {
                     imageEndReason = CLFImageTurnEndReason::Interrupted;
-                    return std::string("[Interrupted]");
+                    // executeToolCalls 已 emitInterrupted（不重复发射）
+                    CLFTurnOutcome outcome;
+                    outcome.m_status = CLFTurnOutcome::Status::Interrupted;
+                    outcome.m_inputCommitted = m_turnInputCommitted;
+                    return outcome;
                 }
                 if (oc.m_concluded) concluded = true;
                 continue;
@@ -263,15 +309,24 @@ std::string CLFAgentLoop::runTurn(const std::string& userInput) {
                 : CLF::CLFTypes::ICLFOutput::StatusKind::Done;
             notifyImageResponseFinished();
             imageEndReason = CLFImageTurnEndReason::Normal;
-            return finishTurn(finalContent, timer.turnStart(), finishKind,
-                              modelDeclaredEnd);
+            CLFTurnOutcome outcome;
+            outcome.m_status = CLFTurnOutcome::Status::Completed;
+            outcome.m_text = finishTurn(finalContent, timer.turnStart(), finishKind,
+                                        modelDeclaredEnd);
+            outcome.m_inputCommitted = true;
+            return outcome;
 
         } catch (const std::exception& e) {
             notifyImageResponseFinished();
             if (++consecutiveErrors >= CLFRetryPolicy::kMaxRetries) {
                 emitStatus(CLF::CLFTypes::ICLFOutput::StatusKind::Error);
                 imageEndReason = CLFImageTurnEndReason::Exception;
-                return std::string("[Error] Exception: ") + e.what();
+                CLFTurnOutcome outcome;
+                outcome.m_status = CLFTurnOutcome::Status::Error;
+                outcome.m_error = "Exception: " + std::string(e.what());
+                outcome.m_inputCommitted = true;
+                emitTurnFailed(outcome.m_error);
+                return outcome;
             }
             // 分册 4：重试文案事件化（TurnError）
             emitTurnError("\n✗ Exception: " + std::string(e.what())
@@ -288,8 +343,12 @@ std::string CLFAgentLoop::runTurn(const std::string& userInput) {
     // 已给最终发言机会，直接复用完成分支收尾（Done，设计 §3.1 改动 3）
     if (concluded) {
         imageEndReason = CLFImageTurnEndReason::Concluded;
-        return finishTurn(finalContent, timer.turnStart(),
-                          CLF::CLFTypes::ICLFOutput::StatusKind::Done);
+        CLFTurnOutcome outcome;
+        outcome.m_status = CLFTurnOutcome::Status::Completed;
+        outcome.m_text = finishTurn(finalContent, timer.turnStart(),
+                                    CLF::CLFTypes::ICLFOutput::StatusKind::Done);
+        outcome.m_inputCommitted = true;
+        return outcome;
     }
 
     // ⑨ 触顶收尾（A5-B：优雅收尾，设计 §3.2）
@@ -304,7 +363,17 @@ std::string CLFAgentLoop::runTurn(const std::string& userInput) {
 // ① 回合准备（原 runTurn :80-156 搬移；applySelfWorkedMark / accumulateUsage
 // 两个 lambda 已成员化）：日志 → 中断重置 → 清推理 → 自动摘要 → 记账 →
 // Running 状态点。返回 false = 摘要期间被中断（emitInterrupted 已发射）
-bool CLFAgentLoop::prepareTurn(const std::string& userInput) {
+bool CLFAgentLoop::prepareTurn(const CLFTurnInput& input) {
+    // subagent S0 §4.4：入口固定顺序——先清即时中断，再取 sticky 预取消。
+    // 预取消直接早退：不发射 TurnStarted、不过摘要、不写上下文（输入未提交）。
+    m_interrupted.store(false);
+    m_turnInputCommitted = false;
+    if (m_cancelRequested.exchange(false)) {
+        m_interrupted.store(true);
+        emitInterrupted();
+        return false;
+    }
+    const std::string& userInput = input.m_text;
     CLFLogger::instance().info("[Turn] start, input="
         + (userInput.size() > 80 ? userInput.substr(0, 80) + "..." : userInput));
     // 事件化重构步骤 2：回合稳定 id + TurnStarted 双轨发射（归属表 §2.3）
@@ -314,9 +383,9 @@ bool CLFAgentLoop::prepareTurn(const std::string& userInput) {
         ev.m_type = CLF::CLFTypes::CLFEventType::TurnStarted;
         ev.m_turnId = m_currentTurnId;
         ev.m_text = userInput;
+        ev.m_notices = input.m_notices;   // S0：TurnStarted 与本回合注入通知一致
         m_eventBus->publish(ev);
     }
-    m_interrupted = false;  // 新 turn 开始时重置中断标志
     // 清空上一轮推理内容——分册 4：事件化（ThinkingCleared 已发，适配器渲染）
     if (m_eventBus) {
         CLF::CLFTypes::CLFAgentEvent ev;
@@ -354,7 +423,15 @@ bool CLFAgentLoop::prepareTurn(const std::string& userInput) {
     }
     // J3: 轮初消息数（appendTurnLine 的差集基准；user 消息计入本轮新增）
     m_sessionFileCtx.setTurnStartMsgCount(m_context.getMessages().size());
-    m_context.addMessage("user", userInput);
+    // subagent S0 §3.1：通知先于用户消息、带来源标记进入上下文；空文本合成回合
+    // 不产生空 user 消息（否则上下文有、文件无）。随后才标记输入已提交。
+    for (const auto& notice : input.m_notices) {
+        m_context.addMessage("user", notice.m_text, "subagent-notice", notice.m_taskId);
+    }
+    if (!input.m_text.empty()) {
+        m_context.addMessage("user", input.m_text);
+    }
+    m_turnInputCommitted = true;
     m_lastToolStats = {};
     // 2026-09-20：本轮 token 快照（"本轮实际使用"展示口径——回合内所有
     // API 调用的 usage 之和；触顶 wrapUp 在 summary 显示之后累加、计入
@@ -476,13 +553,19 @@ CLFAgentLoop::ToolExecutionOutcome CLFAgentLoop::executeToolCalls(
 // 触顶 = 阶段完成点，非报错。循环耗尽时 context 尾部是 tool result，
 // 模型无总结机会 → 触顶收尾请求（同步 + 独立 try/catch：循环内 catch
 // 管不到这里，任何失败不逸出、不重试，降级返回已累积内容 + 提示文案）
-std::string CLFAgentLoop::runWrapUp(std::string& finalContent,
-                                    std::chrono::steady_clock::time_point turnStart) {
+CLFTurnOutcome CLFAgentLoop::runWrapUp(std::string& finalContent,
+                                       std::chrono::steady_clock::time_point turnStart) {
     if (m_interrupted) return abortTurn();
     m_context.addMessage("user", kTurnCapWrapUpPrompt);
     CLFLogger::instance().info("[Turn] max tool iterations reached ("
         + std::to_string(m_config.m_maxToolCallIterations) + "), wrap-up request");
-    if (!requestWrapUpBody(finalContent)) return std::string("[Interrupted]");
+    if (!requestWrapUpBody(finalContent)) {
+        // requestWrapUpBody 已 emitInterrupted（不重复发射）；输入早已提交
+        CLFTurnOutcome outcome;
+        outcome.m_status = CLFTurnOutcome::Status::Interrupted;
+        outcome.m_inputCommitted = m_turnInputCommitted;
+        return outcome;
+    }
     // 顺序：总结文本 → ✻ worked（分册 2 块 1 迁适配器 §3.2.1）。触顶提示
     // 文案同迁（适配器按 TurnFinished.capReached 渲染）——finalContent 纯净
     // P1-1: 迭代上限——任务未完成语义，Warn（对齐 dsh max-tokens=warning）
@@ -504,7 +587,12 @@ std::string CLFAgentLoop::runWrapUp(std::string& finalContent,
         ev.m_emitText = m_config.m_stream;
         m_eventBus->publish(ev);
     }
-    return m_config.m_stream ? std::string() : finalContent;
+    // S0：终态结构化；m_text 恒为最终全文（runTurn 兼容壳再按 stream 还原空串）
+    CLFTurnOutcome outcome;
+    outcome.m_status = CLFTurnOutcome::Status::CapReached;
+    outcome.m_text = finalContent;
+    outcome.m_inputCommitted = m_turnInputCommitted;
+    return outcome;
 }
 
 // ============================================================================
@@ -737,11 +825,14 @@ void CLFAgentLoop::accumulatePartialUsage(const CLFStreamAccumulator& acc) {
     accumulateUsage(partial);
 }
 
-// 编排层中断早退单点（原散落 6+ 处的同构两行收敛）：
-// emitInterrupted（统一文案 + 清推理 + Warn 状态点）+ 中断文案
-std::string CLFAgentLoop::abortTurn() {
+// 编排层中断早退单点：emitInterrupted（由适配器渲染中断/Warn）+ Interrupted outcome。
+// S0 起不再用字符串 "[Interrupted]" 表达控制流。
+CLFTurnOutcome CLFAgentLoop::abortTurn() {
     emitInterrupted();
-    return std::string("[Interrupted]");
+    CLFTurnOutcome outcome;
+    outcome.m_status = CLFTurnOutcome::Status::Interrupted;
+    outcome.m_inputCommitted = m_turnInputCommitted;
+    return outcome;
 }
 
 // 请求层中断早退单点：emitInterrupted + ReturnInterrupted 结果
@@ -889,7 +980,9 @@ std::string CLFAgentLoop::finishTurn(
 
     // 分册 2 块 1：✻ worked 行不再拼 finalContent/emit——适配器按
     // TurnFinished 渲染（m_modelDeclaredEnd 时抑制——自发宣告语义保持）
-    m_context.addMessage("assistant", finalContent);
+    // S0（空文本规则）：finalContent 为空不加空 assistant 消息——与 writer 跳过
+    // 空 assistant 的口径一致，避免"上下文有、文件无"破坏包含链。
+    if (!finalContent.empty()) m_context.addMessage("assistant", finalContent);
     // P1-1: 完成点显式接线（TurnGuard 不设 kind，F20）；kind 由调用方按
     // 结束原因传入：自然停/concluded = Done，max-tokens = Warn（A5 §3.2.1）
     // 分册 4：状态点事件化（emitStatus——适配器渲染）
@@ -911,7 +1004,8 @@ std::string CLFAgentLoop::finishTurn(
     CLFLogger::instance().info("[Turn] done, content="
         + std::to_string(finalContent.size()) + "chars, tools="
         + std::to_string(m_lastToolStats.totalCalls));
-    return m_config.m_stream ? std::string() : finalContent;
+    // S0：总是返回最终全文（流式也有值）；runTurn 兼容壳按 stream 还原空串。
+    return finalContent;
 }
 
 // ============================================================================
@@ -1246,8 +1340,18 @@ void CLFAgentLoop::emitInterrupted() {
         CLF::CLFTypes::CLFAgentEvent ev;
         ev.m_type = CLF::CLFTypes::CLFEventType::Interrupted;
         ev.m_turnId = m_currentTurnId;
+        ev.m_inputCommitted = m_turnInputCommitted;   // S0：摘要期/预取消=false
         m_eventBus->publish(ev);
     }
+}
+
+void CLFAgentLoop::emitTurnFailed(const std::string& errorText) {
+    if (!m_eventBus) return;
+    CLF::CLFTypes::CLFAgentEvent ev;
+    ev.m_type = CLF::CLFTypes::CLFEventType::TurnFailed;
+    ev.m_turnId = m_currentTurnId;
+    ev.m_errorText = errorText;
+    m_eventBus->publish(ev);
 }
 
 // 分册 4 渲染切轨：状态点集中发射（只发事件——适配器渲染 setStatusKind；

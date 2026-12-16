@@ -71,6 +71,9 @@ enum class CLFEventType : uint8_t {
                       //   m_isError = emitError 通道（错误样式）否则 emitContent）
     DiffPreview,      // Write 工具的 diff 预览渲染（payload: text=filePath +
                       //   m_lines 行列表 + diff 统计——新 UI 的写文件确认依赖）
+
+    // ⑥ subagent S0（枚举追加，已有值不变）
+    TurnFailed,       // 回合终态：错误结束（payload: turnId / m_errorText）
 };
 
 // 增量帧判定（旁路通道：渲染加速，可合并丢弃）——总线据此路由：
@@ -166,6 +169,16 @@ struct CLFAgentEvent {
     // —— 多模态（v2.4）：ToolFinished 工具结果附图引用（末尾追加）——
     // 仅引用元数据，不携带 base64；transient captureTag 不在此事件做持久化。
     std::vector<CLF::CLFCore::CLFImageRef> m_images;
+
+    // —— subagent（S0，末尾追加）——
+    // TurnStarted：本回合注入的合成通知（先于用户消息进上下文）
+    std::vector<CLF::CLFCore::CLFSubagentNotice> m_notices;
+    // HistoryUser："subagent-notice" / ""（S3 回放用，S0 先落协议字段）
+    std::string m_origin;
+    // Interrupted：本回合消息是否已进入上下文（false = 摘要期/预取消，不落库）
+    bool        m_inputCommitted{true};
+    // TurnFailed：错误诊断（落库/日志）
+    std::string m_errorText;
 };
 
 } // namespace CLF::CLFTypes

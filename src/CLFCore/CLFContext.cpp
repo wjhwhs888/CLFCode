@@ -10,8 +10,15 @@
 
 namespace CLF::CLFCore {
 
-void CLFContext::addMessage(const std::string& role, const std::string& content) {
-    m_messages.push_back({role, CLFEncoding::sanitizeUtf8(content)});
+void CLFContext::addMessage(const std::string& role, const std::string& content,
+                            const std::string& subtype,
+                            const std::string& taskId) {
+    CLFMessage msg;
+    msg.m_role = role;
+    msg.m_content = CLFEncoding::sanitizeUtf8(content);
+    msg.m_subtype = subtype;
+    msg.m_taskId = taskId;
+    m_messages.push_back(std::move(msg));
 }
 
 void CLFContext::addAssistantToolCalls(const std::vector<CLFToolCall>& toolCalls,

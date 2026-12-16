@@ -173,6 +173,43 @@ const boost::ut::suite<"CLFMessageCodec"> tests = [] {
         expect(outTodos.empty());   // 未带 todos 指针 → 无字段 → 空清单
     };
 
+    "L2b S0 通知来源字段往返：subtype/taskId 仅非空时写，老字段不受影响"_test = [] {
+        CLFMessage notice;
+        notice.m_role = "user";
+        notice.m_content = "子任务通知正文";
+        notice.m_subtype = "subagent-notice";
+        notice.m_taskId = "sub-1a2b3c4d";
+        CLFMessage normal;
+        normal.m_role = "user";
+        normal.m_content = "普通用户输入";
+
+        const auto line = CLFMessageCodec::serializeTurnLine(
+            {notice, normal}, "2026-12-16_10-00-00", nullptr, "turn-77");
+        const auto obj = nlohmann::json::parse(line);
+        expect(obj["messages"][0]["subtype"] == "subagent-notice");
+        expect(obj["messages"][0]["taskId"] == "sub-1a2b3c4d");
+        expect(obj["messages"][0]["content"] == "子任务通知正文");
+        expect(!obj["messages"][1].contains("subtype"));   // 空不写字段
+        expect(!obj["messages"][1].contains("taskId"));
+
+        std::vector<CLFMessage> outMsgs;
+        expect(CLFMessageCodec::parseTurnLine(obj, outMsgs, nullptr, nullptr));
+        expect(outMsgs.size() == 2_ul);
+        expect(outMsgs[0].m_subtype == std::string("subagent-notice"));
+        expect(outMsgs[0].m_taskId == std::string("sub-1a2b3c4d"));
+        expect(outMsgs[1].m_subtype.empty());
+        expect(outMsgs[1].m_taskId.empty());
+
+        // 老文件无这两个字段 → 空，不报错（P2 兼容口径）
+        const nlohmann::json old = nlohmann::json::parse(
+            R"({"type":"turn","messages":[{"role":"user","content":"旧消息"}]})");
+        std::vector<CLFMessage> oldMsgs;
+        expect(CLFMessageCodec::parseTurnLine(old, oldMsgs, nullptr, nullptr));
+        expect(oldMsgs.size() == 1_ul);
+        expect(oldMsgs[0].m_subtype.empty());
+        expect(oldMsgs[0].m_taskId.empty());
+    };
+
     "L3 turn 行带 todos 快照往返"_test = [] {
         const auto todos = sampleTodos();
         const auto line = CLFMessageCodec::serializeTurnLine(

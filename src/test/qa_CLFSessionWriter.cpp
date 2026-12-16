@@ -316,6 +316,238 @@ expect(writer.pumpOnce() == 40_u);   // 全量处理不丢
         expect(lines2[3]["turnId"] == "turn-10");
         expect(lines2[3]["messages"].size() == 2_u);  // 仅 user + assistant
     };
+
+    "W7 S0 notices 落库：先通知后用户，subtype/taskId 保留；仅通知也写 turn 行"_test = [] {
+        CLFTest::CLFTestTempDir dir{"clf_writer_w7_"};
+        CLFSessionFileCtx ctx;
+        ctx.setHistoryDir(dir.string());
+        const std::string path = ctx.beginSessionFile("通知落库", "m", {});
+
+        CLFEventBus bus(false);
+        CLFSessionWriter writer(&bus,
+                                [&ctx] { return ctx.getActiveSessionFile(); },
+                                /*startThread=*/false);
+
+        CLFAgentEvent s = makeEvent(CLFEventType::TurnStarted);
+        s.m_turnId = "turn-7";
+        s.m_text = "用户问题";
+        s.m_notices = {{"sub-aaaa1111", "通知一"}, {"sub-bbbb2222", "通知二"}};
+        bus.publish(s);
+        CLFAgentEvent f = makeEvent(CLFEventType::TurnFinished);
+        f.m_turnId = "turn-7";
+        f.m_text = "最终答复";
+        bus.publish(f);
+        bus.drainAll();
+        expect(writer.pumpOnce() == 2_u);
+
+        auto lines = readLines(path);
+        expect(lines.size() == 2_u);   // header + turn
+        if (lines.size() >= 2_u) {
+            const auto& msgs = lines[1]["messages"];
+            expect(msgs.size() == 4_u);   // 通知×2 + user + assistant
+            if (msgs.size() == 4_u) {
+                expect(msgs[0]["role"] == "user");
+                expect(msgs[0]["content"] == "通知一");
+                expect(msgs[0]["subtype"] == "subagent-notice");
+                expect(msgs[0]["taskId"] == "sub-aaaa1111");
+                expect(msgs[1]["role"] == "user");
+                expect(msgs[1]["content"] == "通知二");
+                expect(msgs[1]["subtype"] == "subagent-notice");
+                expect(msgs[1]["taskId"] == "sub-bbbb2222");
+                expect(msgs[2]["role"] == "user");
+                expect(msgs[2]["content"] == "用户问题");
+                expect(!msgs[2].contains("subtype"));
+                expect(!msgs[2].contains("taskId"));
+                expect(msgs[3]["role"] == "assistant");
+                expect(msgs[3]["content"] == "最终答复");
+            }
+        }
+
+        // 仅通知、无 user 文本、无 assistant：notices 非空即写（即使其余为空）
+        CLFAgentEvent s2 = makeEvent(CLFEventType::TurnStarted);
+        s2.m_turnId = "turn-8";
+        s2.m_text = "";
+        s2.m_notices = {{"sub-cccc3333", "仅通知"}};
+        bus.publish(s2);
+        CLFAgentEvent f2 = makeEvent(CLFEventType::TurnFinished);
+        f2.m_turnId = "turn-8";
+        f2.m_text = "";
+        bus.publish(f2);
+        bus.drainAll();
+        expect(writer.pumpOnce() == 2_u);
+        lines = readLines(path);
+        expect(lines.size() == 3_u);   // header + 两 turn 行
+        if (lines.size() == 3_u) {
+            const auto& msgs = lines[2]["messages"];
+            expect(msgs.size() == 1_u);
+            if (msgs.size() == 1_u) {
+                expect(msgs[0]["role"] == "user");
+                expect(msgs[0]["content"] == "仅通知");
+                expect(msgs[0]["subtype"] == "subagent-notice");
+                expect(msgs[0]["taskId"] == "sub-cccc3333");
+            }
+        }
+    };
+
+    "W8 S0 未提交 Interrupted 不写 turn 行；下一回合不带旧输入/旧工具，已提交仍写入"_test = [] {
+        CLFTest::CLFTestTempDir dir{"clf_writer_w8_"};
+        CLFSessionFileCtx ctx;
+        ctx.setHistoryDir(dir.string());
+        const std::string path = ctx.beginSessionFile("未提交中断", "m", {});
+
+        CLFEventBus bus(false);
+        CLFSessionWriter writer(&bus,
+                                [&ctx] { return ctx.getActiveSessionFile(); },
+                                /*startThread=*/false);
+
+        CLFAgentEvent s = makeEvent(CLFEventType::TurnStarted);
+        s.m_turnId = "turn-8";
+        s.m_text = "摘要期被打断的输入";
+        bus.publish(s);
+        CLFAgentEvent i = makeEvent(CLFEventType::Interrupted);
+        i.m_turnId = "turn-8";
+        i.m_inputCommitted = false;
+        bus.publish(i);
+        bus.drainAll();
+        expect(writer.pumpOnce() == 2_u);
+        expect(readLines(path).size() == 1_u);   // 只有 header：未提交不写
+
+        CLFAgentEvent s2 = makeEvent(CLFEventType::TurnStarted);
+        s2.m_turnId = "turn-9";
+        s2.m_text = "继续";
+        bus.publish(s2);
+        CLFAgentEvent f2 = makeEvent(CLFEventType::TurnFinished);
+        f2.m_turnId = "turn-9";
+        f2.m_text = "好";
+        bus.publish(f2);
+        bus.drainAll();
+        expect(writer.pumpOnce() == 2_u);
+        const auto lines = readLines(path);
+        expect(lines.size() == 2_u);   // header + 新回合
+        if (lines.size() == 2_u) {
+            expect(lines[1]["turnId"] == "turn-9");
+            const auto& msgs = lines[1]["messages"];
+            expect(msgs.size() == 2_u);
+            if (msgs.size() == 2_u) {
+                expect(msgs[0]["content"] == "继续");
+                expect(msgs[1]["content"] == "好");
+            }
+        }
+    };
+
+    "W9 S0 TurnFailed：错误回合落 turn 行（notices/user、无 assistant、无 event_log）"_test = [] {
+        CLFTest::CLFTestTempDir dir{"clf_writer_w9_"};
+        CLFSessionFileCtx ctx;
+        ctx.setHistoryDir(dir.string());
+        const std::string path = ctx.beginSessionFile("错误回合", "m", {});
+
+        CLFEventBus bus(false);
+        CLFSessionWriter writer(&bus,
+                                [&ctx] { return ctx.getActiveSessionFile(); },
+                                /*startThread=*/false);
+
+        CLFAgentEvent s = makeEvent(CLFEventType::TurnStarted);
+        s.m_turnId = "turn-fail-1";
+        s.m_text = "错误问题";
+        s.m_notices = {{"sub-deadbeef", "失败通知"}};
+        bus.publish(s);
+        CLFAgentEvent failed = makeEvent(CLFEventType::TurnFailed);
+        failed.m_turnId = "turn-fail-1";
+        failed.m_errorText = "HTTP 500";
+        bus.publish(failed);
+        bus.drainAll();
+        expect(writer.pumpOnce() == 2_u);
+
+        const auto lines = readLines(path);
+        expect(lines.size() == 2_u);   // header + turn（无 event_log）
+        if (lines.size() == 2_u) {
+            expect(lines[1]["type"] == "turn");
+            expect(lines[1]["turnId"] == "turn-fail-1");
+            const auto& msgs = lines[1]["messages"];
+            expect(msgs.size() == 2_u);   // notice + user
+            if (msgs.size() == 2_u) {
+                expect(msgs[0]["subtype"] == "subagent-notice");
+                expect(msgs[0]["taskId"] == "sub-deadbeef");
+                expect(msgs[1]["role"] == "user");
+                expect(msgs[1]["content"] == "错误问题");
+                bool hasAssistant = false;
+                for (const auto& m : msgs) {
+                    if (m.value("role", "") == "assistant") hasAssistant = true;
+                }
+                expect(!hasAssistant);
+            }
+        }
+    };
+
+    "W10 S0 TurnFailed 带工具后：协议闭合保留工具声明；下一回合清空不串旧工具"_test = [] {
+        CLFTest::CLFTestTempDir dir{"clf_writer_w10_"};
+        CLFSessionFileCtx ctx;
+        ctx.setHistoryDir(dir.string());
+        const std::string path = ctx.beginSessionFile("错误工具回合", "m", {});
+
+        CLFEventBus bus(false);
+        CLFSessionWriter writer(&bus,
+                                [&ctx] { return ctx.getActiveSessionFile(); },
+                                /*startThread=*/false);
+
+        CLFAgentEvent s = makeEvent(CLFEventType::TurnStarted);
+        s.m_turnId = "turn-fail-2";
+        s.m_text = "跑工具";
+        bus.publish(s);
+        CLFAgentEvent t = makeEvent(CLFEventType::ToolFinished);
+        t.m_turnId = "turn-fail-2";
+        t.m_callId = "call_fail";
+        t.m_name = "read_file";
+        t.m_ok = true;
+        t.m_summary = "输出";
+        t.m_arguments = "{}";
+        bus.publish(t);
+        CLFAgentEvent failed = makeEvent(CLFEventType::TurnFailed);
+        failed.m_turnId = "turn-fail-2";
+        failed.m_errorText = "boom";
+        bus.publish(failed);
+        bus.drainAll();
+        expect(writer.pumpOnce() == 3_u);
+
+        auto lines = readLines(path);
+        expect(lines.size() == 3_u);   // header + turn + event_log
+        if (lines.size() == 3_u) {
+            const auto& msgs = lines[1]["messages"];
+            expect(msgs.size() == 3_u);   // user + 合成 assistant(tool_calls) + tool
+            if (msgs.size() == 3_u) {
+                expect(msgs[0]["role"] == "user");
+                expect(msgs[1]["role"] == "assistant");
+                expect(msgs[1]["content"] == "");
+                expect(msgs[1]["tool_calls"].size() == 1_u);
+                expect(msgs[1]["tool_calls"][0]["id"] == "call_fail");
+                expect(msgs[2]["role"] == "tool");
+            }
+            expect(lines[2]["type"] == "event_log");
+            expect(lines[2]["callId"] == "call_fail");
+        }
+
+        CLFAgentEvent s2 = makeEvent(CLFEventType::TurnStarted);
+        s2.m_turnId = "turn-ok-2";
+        s2.m_text = "下一轮";
+        bus.publish(s2);
+        CLFAgentEvent f2 = makeEvent(CLFEventType::TurnFinished);
+        f2.m_turnId = "turn-ok-2";
+        f2.m_text = "好了";
+        bus.publish(f2);
+        bus.drainAll();
+        expect(writer.pumpOnce() == 2_u);
+        lines = readLines(path);
+        expect(lines.size() == 4_u);   // + turn（不应再生 event_log）
+        if (lines.size() == 4_u) {
+            expect(lines[3]["turnId"] == "turn-ok-2");
+            const auto& msgs = lines[3]["messages"];
+            expect(msgs.size() == 2_u);
+            if (msgs.size() == 2_u) {
+                expect(msgs[0]["content"] == "下一轮");
+                expect(msgs[1]["content"] == "好了");
+            }
+        }
+    };
 };
 
 int main() {}
