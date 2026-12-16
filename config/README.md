@@ -113,7 +113,7 @@ CLFCode 自身的运行行为参数，**不传给 API**。
 | 字段 | 类型 | 默认值 | 说明 |
 |------|------|--------|------|
 | `render_mode` | string | `auto` | `auto`（交互 TTY→rich，否则 plain）/ `rich` / `plain` / `legacy`。**当前实现状态**：rich 已接入 FTXUI 新视图（用户/助手/工具卡/Ctrl+O/`/tasks`/ActivityBar/F2）；`legacy` 保持旧界面；`plain` 的新行式 renderer 尚未接线（仍走旧路径），非 TTY/管道 one-shot 输出不受此配置影响。非法字符串回退 `auto` 并启动 warn 一次 |
-| `color` | string | `auto` | `auto`（交互 TTY 且无 `NO_COLOR` 时启用）/ `always` / `never`。非法字符串回退 `auto` 并 warn。rich 下 Success/Added 绿、Warning 黄、Error/Removed 红、Muted/Context 灰受控 SGR；颜色主题/浅深自适应尚简 |
+| `color` | string | `auto` | `auto`（交互 TTY 且无 `NO_COLOR` 时启用）/ `always` / `never`。非法字符串回退 `auto` 并 warn。rich 下 Success/Added 绿、Warning 黄、Error/Removed 红、Muted/Context 灰受控 SGR；颜色主题/浅深自适应尚简。**已知边界：`never`/colorEnabled=false 只关闭新 rich view tone 并改用 ASCII 前缀，既有 FTXUI banner/状态栏等显式着色控件仍可能有颜色（非整屏单色）；`always` 真机未测，NO_COLOR 非空仍抑制** |
 | `activity_bar` | bool | `true` | rich 视图在存在 active 子代理/后台任务时是否显示 `⚡ 子代理 N · 后台任务 M  F2 查看` 条；`false` 仅隐藏该摘要条，F2 面板与 `/tasks` 仍可查看同一 active 快照。仅 rich 生效；legacy/plain 忽略 |
 | `verbose` | bool | `false` | rich 调试模式：非用户/助手块实时内联已净化的 `copyText` 安全明细（不改变用户/助手紧凑投影，与 Ctrl+O 同开不重复）。启动期布尔，非运行时热切换；当前明细仍是原始安全 summary/预览文本，未实现最终分区美化；legacy/plain 忽略 |
 
