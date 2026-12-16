@@ -75,6 +75,9 @@ CLFSessionSummary CLFSessionSummarizer::generateViaApi(
     std::vector<std::string> lines;
     for (auto it = messages.rbegin(); it != messages.rend(); ++it) {
         if (it->m_role == "system") continue;
+        // A23：注入的通知不是用户发言，摘要不得把它当用户要求。
+        if (it->m_subtype == "subagent-notice" ||
+            it->m_subtype == "background-job-notice") continue;
 
         std::string body = it->m_content;
         if (body.size() > kMaxSingleMsgChars) {
@@ -232,7 +235,9 @@ CLFSessionSummary CLFSessionSummarizer::buildFallback(
 
     for (const auto& msg : messages) {
         // 首尾 user 消息
-        if (msg.m_role == "user" && !msg.m_content.empty()) {
+        if (msg.m_role == "user" && !msg.m_content.empty() &&
+            msg.m_subtype != "subagent-notice" &&
+            msg.m_subtype != "background-job-notice") {
             if (firstUserMsg.empty()) firstUserMsg = msg.m_content;
             lastUserMsg = msg.m_content;
         }

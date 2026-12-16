@@ -29,7 +29,9 @@ std::string timestampStr() {
 
 std::string extractTitle(const std::vector<CLFMessage>& messages) {
     for (const auto& msg : messages) {
-        if (msg.m_role == "user" && !msg.m_content.empty()) {
+        if (msg.m_role == "user" && !msg.m_content.empty() &&
+            msg.m_subtype != "subagent-notice" &&
+            msg.m_subtype != "background-job-notice") {
             std::string title = msg.m_content;
             for (auto& c : title)
                 if (c == '\n' || c == '\r') c = ' ';

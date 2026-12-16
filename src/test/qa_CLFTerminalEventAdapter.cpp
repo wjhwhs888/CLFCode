@@ -456,6 +456,33 @@ const boost::ut::suite<"CLFTerminalEventAdapter"> tests = [] {
             expect(out.foldedLines[1].find("● 用户 普通用户历史") != std::string::npos);
         }
     };
+
+    "S3-A HistoryUser subagent-notice → 弱化子任务通知历史行，不冒充普通用户"_test = [] {
+        CLFEventBus bus(false);
+        RenderMockOutput out;
+        CLF::CLFCore::CLFTimerLabels labels;
+        CLFTerminalEventAdapter adapter(&bus, &out, &labels, /*render=*/true);
+        CLFAgentEvent notice;
+        notice.m_type = CLFEventType::HistoryUser;
+        notice.m_text = "[系统通知] 子任务结果";
+        notice.m_origin = "subagent-notice";
+        bus.publish(notice);
+        CLFAgentEvent normal;
+        normal.m_type = CLFEventType::HistoryUser;
+        normal.m_text = "用户正文";
+        bus.publish(normal);
+        CLFAgentEvent done;
+        done.m_type = CLFEventType::ResumeDone;
+        bus.publish(done);
+        bus.drainAll();
+        expect(out.foldedLines.size() == 2_u);
+        if (out.foldedLines.size() == 2_u) {
+            expect(out.foldedLines[0].find("子任务通知（历史）") != std::string::npos);
+            expect(out.foldedLines[0].find("[系统通知] 子任务结果") != std::string::npos);
+            expect(out.foldedLines[0].find("● 用户") == std::string::npos);
+            expect(out.foldedLines[1] == std::string("● 用户 用户正文"));
+        }
+    };
 };
 
 int main() {}

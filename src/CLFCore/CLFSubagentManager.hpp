@@ -41,6 +41,14 @@ struct CLFSubagentCompletion {
     std::string m_cancelSource; // "" / kill / clear / resume / exit
 };
 
+// S3：completion → 父级上下文看到的通知（§4.3 系统通知头 + task-notification 块）。
+// 每个 completion 保持独立 CLFSubagentNotice（单 taskId，turn 行去重原子）；
+// 多条通知在同一合成回合内按完成顺序逐条注入。
+std::string formatSubagentNoticeText(const CLFSubagentCompletion& completion);
+CLFSubagentNotice makeSubagentNotice(const CLFSubagentCompletion& completion);
+std::vector<CLFSubagentNotice> makeSubagentNotices(
+    const std::vector<CLFSubagentCompletion>& completions);
+
 struct CLFSubagentSpec {
     CLFAgentConfig m_config;       // 已覆盖 stream=false / contextCompression=false
     std::string m_historyDir;      // 子会话根目录（已拼好父 stem；S2 子侧再加 taskId）

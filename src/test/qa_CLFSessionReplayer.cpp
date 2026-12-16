@@ -204,6 +204,27 @@ const boost::ut::suite<"CLFSessionReplayer"> tests = [] {
             expect(users[1].m_text == std::string("normal user"));
         }
     };
+
+    "S3-R Replayer history origin：subagent-notice 的 HistoryUser.m_origin 保留"_test = [] {
+        CLFTest::CLFTestTempDir dir{"clf_replay_s3r_"};
+        const std::string path = writeJsonl(dir, "s3r.jsonl", {
+            R"({"type":"header","title":"t","session_id":"s","timestamp":"2026-12-16 12:00:00","model":"m","skills":[]})",
+            R"({"type":"turn","turnId":"turn-1","messages":[{"role":"user","content":"[系统通知] 子任务结果","subtype":"subagent-notice","taskId":"sub-12345678"},{"role":"user","content":"normal user"},{"role":"assistant","content":"answer"}]})",
+        });
+        CLFEventBus bus(false);
+        EventCollector col;
+        bus.subscribe([&](const CLFAgentEvent& ev) { col.on(ev); },
+                      CLF::CLFTypes::ChannelPolicy::Lossless);
+        (void)CLFSessionReplayer::replay(path, &bus);
+        bus.drainAll();
+        const auto users = col.of(CLFEventType::HistoryUser);
+        expect(users.size() == 2_u);
+        if (users.size() == 2_u) {
+            expect(users[0].m_origin == std::string("subagent-notice"));
+            expect(users[0].m_text == std::string("[系统通知] 子任务结果"));
+            expect(users[1].m_origin.empty());
+        }
+    };
 };
 
 int main() {}
