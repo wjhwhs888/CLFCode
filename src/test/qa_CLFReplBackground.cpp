@@ -20,6 +20,8 @@
 
 #include "CLFCore/CLFAgentLoop.hpp"
 #include "CLFCore/CLFBackgroundShellManager.hpp"
+#include "CLFCore/CLFSubagentManager.hpp"
+#include "CLFCore/CLFSubagentNoticeQueue.hpp"
 #include "CLFCore/CLFLogger.hpp"
 #include "CLFTUI/CLFAsyncSubmit.hpp"
 #include "CLFTUI/CLFRepl.hpp"
@@ -325,6 +327,142 @@ const boost::ut::suite<"CLFReplBackground"> tests = [] {
             expect(msgs[0].m_subtype.empty());
             expect(msgs[1].m_role == std::string("assistant"));
         }
+    };
+
+    "S4-1 subagent autoWake=true：pollSubagentWake 取完成→摘要行+合成回合注入→最终回答，无空 user"_test = [] {
+        CLFTest::CLFTestTempDir dir{"clf_repl_sub_s4on_"};
+        auto http = std::make_shared<QueueHttp>();
+        http->pushStop("subagent-answer-on");
+        CLFAgentConfig cfg;
+        cfg.m_apiKey = "test-key"; cfg.m_modelName = "test-model"; cfg.m_stream = false;
+        CLFAgentLoop agent(cfg, http);
+        MockOutput out;
+        struct Child final : CLF::CLFCore::ICLFSubagentChild {
+            CLF::CLFCore::CLFTurnOutcome run() override {
+                CLF::CLFCore::CLFTurnOutcome o;
+                o.m_status = CLF::CLFCore::CLFTurnOutcome::Status::Completed;
+                o.m_text = "child result S4ON"; o.m_inputCommitted = true; return o;
+            }
+            void requestInterrupt() override {}
+            long long totalTokens() const override { return 12; }
+        };
+        CLF::CLFCore::CLFSubagentManager mgr(cfg, [](const CLF::CLFCore::CLFSubagentSpec&) {
+            return std::unique_ptr<CLF::CLFCore::ICLFSubagentChild>(std::make_unique<Child>());
+        });
+        CLF::CLFTUI::CLFRepl repl(agent, dir.string(), &out, nullptr, nullptr, &mgr);
+        std::string id, err;
+        expect(mgr.launch("reader", "brief", "t", id, err));
+        expect(waitUntil([&] { return mgr.activeCount() == 0 && mgr.hasPendingWork(); }));
+        CLF::CLFTUI::CLFAsyncSubmit submit;
+        expect(repl.pollSubagentWake(submit));
+        submit.join();
+        expect(http->syncCalls == 1);
+        expect(mgr.takeCompletions().empty());
+        expect(out.joined().find("subagent-answer-on") != std::string::npos);
+        expect(out.joined().find("子任务 reader 完成") != std::string::npos);
+        const auto msgs = nonSystem(agent);
+        expect(msgs.size() == 2_ul);
+        if (msgs.size() == 2_ul) {
+            expect(msgs[0].m_role == std::string("user"));
+            expect(msgs[0].m_subtype == std::string("subagent-notice"));
+            expect(msgs[0].m_taskId == id);
+            expect(msgs[0].m_content.find("child result S4ON") != std::string::npos);
+            expect(msgs[0].m_content.find("[系统通知]") != std::string::npos);
+            expect(msgs[1].m_role == std::string("assistant"));
+            expect(msgs[1].m_content == std::string("subagent-answer-on"));
+        }
+        CLF::CLFTUI::CLFAsyncSubmit again;
+        expect(!repl.pollSubagentWake(again));
+        again.join();
+        expect(http->syncCalls == 1);
+    };
+
+    "S4-2 subagent autoWake=false：只打印子任务摘要与待输入提示，不开回合；下次普通输入同回合注入"_test = [] {
+        CLFTest::CLFTestTempDir dir{"clf_repl_sub_s4off_"};
+        auto http = std::make_shared<QueueHttp>();
+        http->pushStop("after-user-sub");
+        CLFAgentConfig cfg;
+        cfg.m_apiKey = "test-key"; cfg.m_modelName = "test-model"; cfg.m_stream = false;
+        CLFAgentLoop agent(cfg, http);
+        MockOutput out;
+        struct Child final : CLF::CLFCore::ICLFSubagentChild {
+            CLF::CLFCore::CLFTurnOutcome run() override {
+                CLF::CLFCore::CLFTurnOutcome o;
+                o.m_status = CLF::CLFCore::CLFTurnOutcome::Status::Completed;
+                o.m_text = "child result S4OFF"; o.m_inputCommitted = true; return o;
+            }
+            void requestInterrupt() override {}
+            long long totalTokens() const override { return 34; }
+        };
+        CLF::CLFCore::CLFSubagentManager mgr(cfg, [](const CLF::CLFCore::CLFSubagentSpec&) {
+            return std::unique_ptr<CLF::CLFCore::ICLFSubagentChild>(std::make_unique<Child>());
+        });
+        mgr.setAutoWake(false);
+        CLF::CLFTUI::CLFRepl repl(agent, dir.string(), &out, nullptr, nullptr, &mgr);
+        std::string id, err;
+        expect(mgr.launch("reader-off", "brief", "t", id, err));
+        expect(waitUntil([&] { return mgr.activeCount() == 0 && mgr.hasPendingWork(); }));
+        CLF::CLFTUI::CLFAsyncSubmit submit;
+        expect(!repl.pollSubagentWake(submit));
+        submit.join();
+        expect(http->syncCalls == 0);
+        expect(out.joined().find("结果将在下次输入时提供") != std::string::npos);
+        expect(out.joined().find("子任务 reader-off 完成") != std::string::npos);
+        expect(nonSystem(agent).empty());
+
+        repl.submit("hi subagent off");
+        expect(http->syncCalls == 1);
+        const auto msgs = nonSystem(agent);
+        expect(msgs.size() == 3_ul);   // notice + real user + assistant
+        if (msgs.size() == 3_ul) {
+            expect(msgs[0].m_subtype == std::string("subagent-notice"));
+            expect(msgs[0].m_taskId == id);
+            expect(msgs[0].m_content.find("child result S4OFF") != std::string::npos);
+            expect(msgs[1].m_role == std::string("user"));
+            expect(msgs[1].m_content == std::string("hi subagent off"));
+            expect(msgs[1].m_subtype.empty());
+            expect(msgs[2].m_content == std::string("after-user-sub"));
+        }
+        CLF::CLFTUI::CLFAsyncSubmit again;
+        expect(!repl.pollSubagentWake(again));
+        again.join();
+        expect(nonSystem(agent).size() == 3_ul);
+    };
+
+    "S4-3 CLFSubagentNoticeQueue：deferred 不参与自动唤醒只随用户输入；retry≤2 后 drop；clear 全清"_test = [] {
+        using Q = CLF::CLFCore::CLFSubagentNoticeQueue;
+        Q q;
+        q.addPending({{"sub-aaaaaaaa", "pending-a"}});
+        q.addDeferred({{"sub-dddddddd", "deferred-d"}});
+        expect(q.pendingCount() == 1_ul);
+        expect(q.deferredCount() == 1_ul);
+        auto autoBatch = q.beginTurn(false);
+        expect(autoBatch.size() == 1_ul);
+        expect(autoBatch[0].m_taskId == std::string("sub-aaaaaaaa"));
+        expect(q.hasDeferred());
+        expect(q.hasInflight());
+        expect(q.completeTurn(true) == Q::TurnEnd::Committed);
+        expect(!q.hasInflight());
+        q.addPending({{"sub-bbbbbbbb", "pending-b"}});
+        auto userBatch = q.beginTurn(true);
+        expect(userBatch.size() == 2_ul);
+        expect(userBatch[0].m_taskId == std::string("sub-bbbbbbbb"));
+        expect(userBatch[1].m_taskId == std::string("sub-dddddddd"));
+        expect(q.completeTurn(false) == Q::TurnEnd::Requeued);
+        expect(q.pendingCount() == 2_ul);
+        expect(q.deferredCount() == 0_ul);
+        expect(q.retryCount() == 1);
+        (void)q.beginTurn(false);
+        expect(q.completeTurn(false) == Q::TurnEnd::Requeued);
+        expect(q.retryCount() == 2);
+        (void)q.beginTurn(false);
+        expect(q.completeTurn(false) == Q::TurnEnd::Dropped);
+        expect(!q.hasPending());
+        expect(q.retryCount() == 0);
+        q.addPending({{"sub-cccccccc", "x"}});
+        q.addDeferred({{"sub-eeeeeeee", "y"}});
+        q.clear();
+        expect(!q.hasPending() && !q.hasDeferred() && !q.hasInflight() && q.retryCount() == 0);
     };
 };
 

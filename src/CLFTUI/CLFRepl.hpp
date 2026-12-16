@@ -22,10 +22,11 @@
 #include "CLFTUI/CLFTerminalEventAdapter.hpp"  // 事件化重构装配（unique_ptr 成员）
 #include "CLFCore/CLFPasserby.hpp" // 会话节奏观察器（值成员）
 #include "CLFCore/CLFBackgroundNoticeQueue.hpp"   // B：后台完成通知 pending/inflight/retry
+#include "CLFCore/CLFSubagentNoticeQueue.hpp"     // S4：子任务通知 pending/deferred/inflight/retry
 #include "CLFCore/CLFSessionWriter.hpp"   // 事件化重构分册 2：落库订阅者装配
 #include "CLFTypes/CLFTypes.hpp"   // CLFTodoItem（buildTodoPanelLines 参数）
 
-namespace CLF::CLFCore { class CLFAgentLoop; class CLFPluginManager; class CLFBackgroundShellManager; struct CLFTurnOutcome; struct CLFTurnInput; }
+namespace CLF::CLFCore { class CLFAgentLoop; class CLFPluginManager; class CLFBackgroundShellManager; class CLFSubagentManager; struct CLFTurnOutcome; struct CLFTurnInput; }
 namespace CLF::CLFTypes { class ICLFOutput; class CLFEventBus; }
 
 namespace CLF::CLFTUI {
@@ -59,7 +60,8 @@ public:
     CLFRepl(CLF::CLFCore::CLFAgentLoop& agent, const std::string& historyDir,
             CLF::CLFTypes::ICLFOutput* output = nullptr,
             CLF::CLFCore::CLFPluginManager* pluginManager = nullptr,
-            CLF::CLFCore::CLFBackgroundShellManager* backgroundShell = nullptr);
+            CLF::CLFCore::CLFBackgroundShellManager* backgroundShell = nullptr,
+            CLF::CLFCore::CLFSubagentManager* subagents = nullptr);
     ~CLFRepl();
 
     int  run();
@@ -67,6 +69,8 @@ public:
     void cycleMode();
     // B：后台完成唤醒泵（InputHandler 在 Event::Custom + idle 时调用；qa 直接驱动）
     bool pollBackgroundWake(CLFAsyncSubmit& asyncSubmit);
+    // S4：子任务完成唤醒泵（InputHandler idle 时在主线程调用；qa 可直接驱动）
+    bool pollSubagentWake(CLFAsyncSubmit& asyncSubmit);
     // 拖选自动滚动开关（2026-09-20 记事本式边缘滚动）：选区激活时开启、
     // 清除/松手时关闭——50ms 定时器仅在开启时 PostEvent(dragTickEvent)
     void setDragAutoScroll(bool on) { m_dragAutoScroll.store(on); }
@@ -82,6 +86,8 @@ private:
     bool hasBackgroundWakeWork() const;
     void submitBackgroundTurn(const CLF::CLFCore::CLFTurnInput& input);
     void clearBackgroundQueues();
+    void submitSubagentTurn(const CLF::CLFCore::CLFTurnInput& input);
+    void clearSubagentQueues();
 
     CLF::CLFCore::CLFAgentLoop& m_agent;
     CLF::CLFTypes::ICLFOutput*  m_output;
@@ -102,6 +108,9 @@ private:
     CLF::CLFCore::CLFBackgroundShellManager* m_backgroundShell = nullptr;  // 非拥有（可空）
     CLF::CLFCore::CLFBackgroundNoticeQueue m_bgNotices;  // pending/inflight/retry（线程安全）
     std::atomic<bool> m_bgWakePending{false};            // 后台 wake 回调 latch
+    CLF::CLFCore::CLFSubagentManager* m_subagents = nullptr;   // 非拥有（可空）
+    CLF::CLFCore::CLFSubagentNoticeQueue m_subNotices;
+    std::atomic<bool> m_subWakePending{false};
 
     // 快捷键状态
     std::chrono::steady_clock::time_point m_lastEscTime;   // 双击退出计时

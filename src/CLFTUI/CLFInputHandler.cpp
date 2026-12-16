@@ -72,6 +72,7 @@ bool CLFInputHandler::handle(ftxui::Event e) {
         && !asyncSubmit.busy()
         && !(terminal && terminal->isConfirmActive())) {
         if (m_repl.pollBackgroundWake(asyncSubmit)) return true;
+        if (m_repl.pollSubagentWake(asyncSubmit)) return true;
     }
 
     // B3（2026-09-23）：中断 UI 收尾统一——ESC 与 Ctrl+C 共用同一套

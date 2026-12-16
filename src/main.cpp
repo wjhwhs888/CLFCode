@@ -251,6 +251,6 @@ int main(int argc, char* argv[]) {
     CLF::CLFCore::CLFSessionManager::cleanupOld(historyDir, 30);
 
     CLF::CLFTUI::CLFRepl repl(agent, historyDir, &terminal, &pluginManager,
-                              backgroundShell.get());
+                              backgroundShell.get(), subagentManager.get());
     return repl.run();
 }

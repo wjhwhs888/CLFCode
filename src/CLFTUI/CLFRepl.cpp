@@ -29,6 +29,7 @@
 #include "CLFCore/CLFSecurityPolicy.hpp"
 #include "CLFCore/CLFSessionManager.hpp"
 #include "CLFCore/CLFSkillLoader.hpp"
+#include "CLFCore/CLFSubagentManager.hpp"
 
 #include <chrono>
 #include <cstdlib>
@@ -110,14 +111,16 @@ std::vector<CLFTodoPanelLine> buildTodoPanelLines(
 CLFRepl::CLFRepl(CLF::CLFCore::CLFAgentLoop& agent, const std::string& historyDir,
                  CLF::CLFTypes::ICLFOutput* output,
                  CLF::CLFCore::CLFPluginManager* pluginManager,
-                 CLF::CLFCore::CLFBackgroundShellManager* backgroundShell)
+                 CLF::CLFCore::CLFBackgroundShellManager* backgroundShell,
+                 CLF::CLFCore::CLFSubagentManager* subagents)
     : m_agent(agent)
     , m_output(output)
     , m_historyDir(historyDir)
     , m_dispatcher(std::make_unique<CLFCommandDispatcher>(
           agent, historyDir, output, nullptr, pluginManager))
     , m_passerby(m_output)
-    , m_backgroundShell(backgroundShell) {
+    , m_backgroundShell(backgroundShell)
+    , m_subagents(subagents) {
     // J3: jsonl 会话文件目录注入（beginSessionFile 建文件用，设计 §3.9）
     m_agent.setHistoryDir(historyDir);
     if (m_dispatcher) m_dispatcher->setBackgroundShellManager(backgroundShell);
@@ -221,11 +224,18 @@ int CLFRepl::run() {
         // asyncSubmit 是 run() 局部对象，经 setter 延迟绑定，同 onExit 模式）
         m_dispatcher->setBusyChecker([this, &asyncSubmit] {
             return asyncSubmit.busy()
-                || (m_backgroundShell && m_backgroundShell->activeCount() > 0);
+                || (m_backgroundShell && m_backgroundShell->activeCount() > 0)
+                || (m_subagents && m_subagents->activeCount() > 0);
         });
         if (m_backgroundShell) {
             m_backgroundShell->setWakeCallback([this, &screen] {
                 m_bgWakePending.store(true);
+                screen.PostEvent(ftxui::Event::Custom);
+            });
+        }
+        if (m_subagents) {
+            m_subagents->setWakeCallback([this, &screen] {
+                m_subWakePending.store(true);
                 screen.PostEvent(ftxui::Event::Custom);
             });
         }
@@ -320,10 +330,13 @@ int CLFRepl::run() {
         CLF::CLFCore::CLFPlatform::setRawInputMode();
         screen.Loop(handler);
         if (m_backgroundShell) m_backgroundShell->setWakeCallback(nullptr);
+        if (m_subagents) m_subagents->setWakeCallback(nullptr);
         asyncSubmit.setOnIdle(nullptr);
         asyncSubmit.join();
         if (m_backgroundShell) m_backgroundShell->cancelAllAndJoin("exit");
         clearBackgroundQueues();
+        if (m_subagents) m_subagents->cancelAllAndJoin("exit");
+        clearSubagentQueues();
         if (terminal) terminal->setScreen(nullptr);
 
     } catch (const std::exception& e) {
@@ -405,15 +418,69 @@ std::string replTurnOutputText(const CLFCore::CLFTurnOutcome& outcome, bool stre
 }
 
 bool CLFRepl::hasBackgroundWakeWork() const {
-    if (!m_backgroundShell) return false;
-    if (m_bgWakePending.load()) return true;
-    if (m_backgroundShell->hasCompletions()) return true;
-    return m_backgroundShell->autoWake() && m_bgNotices.hasPending();
+    if (m_backgroundShell) {
+        if (m_bgWakePending.load()) return true;
+        if (m_backgroundShell->hasCompletions()) return true;
+        if (m_backgroundShell->autoWake() && m_bgNotices.hasPending()) return true;
+    }
+    if (m_subagents) {
+        if (m_subWakePending.load()) return true;
+        if (m_subagents->hasPendingWork()) return true;
+        if (m_subagents->autoWake() && m_subNotices.hasPending()) return true;
+    }
+    return false;
 }
 
 void CLFRepl::clearBackgroundQueues() {
     m_bgWakePending.store(false);
     m_bgNotices.clear();
+}
+
+void CLFRepl::clearSubagentQueues() {
+    m_subWakePending.store(false);
+    m_subNotices.clear();
+}
+
+bool CLFRepl::pollSubagentWake(CLFAsyncSubmit& asyncSubmit) {
+    if (!m_subagents) return false;
+    if (asyncSubmit.busy()) return false;   // 防御：调用方应只在 idle 调用
+    auto batch = m_subagents->takeCompletions();
+    const bool autoWakeOn = m_subagents->autoWake();
+    std::vector<CLFCore::CLFSubagentNotice> converted;
+    for (auto& c : batch) {
+        auto notice = CLFCore::makeSubagentNotice(c);
+        if (!notice.m_text.empty()) converted.push_back(std::move(notice));
+        if (m_output) {
+            const std::string name = c.m_info.m_name.empty() ? c.m_info.m_taskId : c.m_info.m_name;
+            std::string line;
+            if (c.m_info.m_status == CLFCore::CLFSubagentStatus::Completed) {
+                line = "⤷ 子任务 " + name + " 完成（" + std::to_string(c.m_durationMs / 1000)
+                     + "s · " + std::to_string(c.m_info.m_tokens) + " tok）";
+            } else if (c.m_info.m_status == CLFCore::CLFSubagentStatus::Failed) {
+                std::string reason = c.m_diagnostic;
+                const auto nl = reason.find('\n');
+                if (nl != std::string::npos) reason.resize(nl);
+                line = "⤷ 子任务 " + name + " 失败：" + (reason.empty() ? "未知错误" : reason);
+            } else {
+                line = "⤷ 子任务 " + name + " 已取消";
+            }
+            if (!autoWakeOn) line += "（结果将在下次输入时提供）";
+            line += "\n";
+            try { m_output->emitContent(line); } catch (...) {}
+        }
+    }
+    if (!converted.empty()) m_subNotices.addPending(std::move(converted));
+    m_subWakePending.store(false);
+    if (!autoWakeOn) return false;
+    if (!m_subNotices.hasPending()) return false;
+    CLFCore::CLFTurnInput input;
+    input.m_text.clear();
+    input.m_notices = m_subNotices.beginTurn(/*includeDeferred=*/false);
+    if (input.m_notices.empty()) return false;
+    asyncSubmit.launch([this, input = std::move(input)]() mutable {
+        submitSubagentTurn(input);
+    });
+    return true;
 }
 
 bool CLFRepl::pollBackgroundWake(CLFAsyncSubmit& asyncSubmit) {
@@ -488,6 +555,38 @@ void CLFRepl::submitBackgroundTurn(const CLFCore::CLFTurnInput& input) {
     } catch (...) {}
 }
 
+void CLFRepl::submitSubagentTurn(const CLFCore::CLFTurnInput& input) {
+    try {
+        if (m_agent.getActiveSessionFile().empty()) {
+            m_agent.beginTurnSession("子任务通知");
+        }
+        const CLFCore::CLFTurnOutcome outcome = m_agent.runTurnEx(input);
+        const std::string response =
+            replTurnOutputText(outcome, m_agent.getConfig().m_stream);
+        if (!response.empty()) {
+            try {
+                if (m_output) m_output->emitContent(response + "\n");
+            } catch (...) {}
+        }
+        const auto end = m_subNotices.completeTurn(outcome.m_inputCommitted);
+        if (end == CLFCore::CLFSubagentNoticeQueue::TurnEnd::Dropped) {
+            CLFLogger::instance().warn("[Subagent] notice dropped after 2 uncommitted retries");
+        }
+    } catch (const std::exception& e) {
+        CLFLogger::instance().error(
+            std::string("[Subagent] synthetic turn exception: ") + e.what());
+        const auto end = m_subNotices.completeTurn(false);
+        if (end == CLFCore::CLFSubagentNoticeQueue::TurnEnd::Dropped) {
+            CLFLogger::instance().warn("[Subagent] notice dropped after 2 uncommitted retries");
+        }
+    }
+    m_passerby.onTurnFinished();
+    try {
+        if (m_output) m_output->setStatus("");
+        if (m_output) m_output->emitContent("\n");
+    } catch (...) {}
+}
+
 void CLFRepl::submit(const std::string& input) {
     CLFLogger::instance().info("[Submit] entry, input="
         + (input.size() > 60 ? input.substr(0, 60) + "..." : input));
@@ -535,6 +634,7 @@ void CLFRepl::submit(const std::string& input) {
         };
         if (startsWithCommand("/clear") || startsWithCommand("/exit")) {
             clearBackgroundQueues();
+            clearSubagentQueues();
         } else if (startsWithCommand("/resume")
                    && input.size() > std::string("/resume").size()) {
             // 带参数 /resume：成功恢复后取走 manager 的 deferred notices → pending（不自动唤醒）
@@ -575,6 +675,9 @@ void CLFRepl::submit(const std::string& input) {
         if (m_backgroundShell) {
             turnInput.m_jobNotices = m_bgNotices.beginTurn();
         }
+        if (m_subagents) {
+            turnInput.m_notices = m_subNotices.beginTurn(/*includeDeferred=*/true);
+        }
         const CLFCore::CLFTurnOutcome outcome = m_agent.runTurnEx(turnInput);
         const std::string response =
             replTurnOutputText(outcome, m_agent.getConfig().m_stream);
@@ -590,8 +693,15 @@ void CLFRepl::submit(const std::string& input) {
                     "[BackgroundShell] notice dropped after 2 uncommitted retries");
             }
         }
+        if (m_subagents) {
+            const auto end = m_subNotices.completeTurn(outcome.m_inputCommitted);
+            if (end == CLFCore::CLFSubagentNoticeQueue::TurnEnd::Dropped) {
+                CLFLogger::instance().warn("[Subagent] notice dropped after 2 uncommitted retries");
+            }
+        }
     } catch (const std::exception& e) {
         if (m_backgroundShell) (void)m_bgNotices.completeTurn(false);
+        if (m_subagents) (void)m_subNotices.completeTurn(false);
         CLFLogger::instance().error(std::string("Fatal: ") + e.what());
         try {
             if (m_output) m_output->emitContent(
