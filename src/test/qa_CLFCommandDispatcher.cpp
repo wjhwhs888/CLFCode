@@ -184,6 +184,12 @@ suite<"CLFCommandDispatcher"> cmdSuite = [] {
         // 描述 = 注册表版本（漂移处以注册表为准）
         expect(help.find("插件管理 /plugin [list|load|unload|reload <名>]")
                != std::string::npos);
+        // 新 rich 快捷键可发现性：Ctrl+O 详情 / F2 活动任务（本批补 F2 文案测试；
+        // 真机截图仅到命令段，未视觉确认快捷键段，但 /help 实际文本由此断言覆盖）。
+        expect(help.find("详情        ctrl+o（rich 视图切换紧凑/详细 transcript）")
+               != std::string::npos);
+        expect(help.find("活动任务    F2（rich 查看/关闭正在运行的子代理与后台任务）")
+               != std::string::npos);
         // 旧硬编码漂移文案不复存在
         expect(help.find("插件管理（list/load/unload/reload）")
                == std::string::npos);

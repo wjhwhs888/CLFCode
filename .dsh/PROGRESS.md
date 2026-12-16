@@ -5,6 +5,7 @@
 
 ## 当前阶段
 
+- **UI 线：/help Ctrl+O/F2 快捷键文案自动断言（2026-12-16）**：`qa_CLFCommandDispatcher` M8 增断言 /help 文本含 `详情 ctrl+o（rich 视图切换紧凑/详细 transcript）` 与 `活动任务 F2（rich 查看/关闭正在运行的子代理与后台任务）`（补前批真机截图未到快捷键段的自动覆盖）。`qa_CLFCommandDispatcher` **16 tests/180 asserts PASS**（原178）；全量 `ctest` **84/84 passed，12.03s**、`--version` v0.13.1。真实 /help 屏幕仍未视觉滚到快捷键段，仅文本断言覆盖；无功能改动。报告 `.dsh/plans/test/报告-UI界面信息显示优化-帮助快捷键断言.md`。下一步仍：plain/完整DiffCard/详情、progress observer/typed notice tap、正式测试签认。
 - **UI 线：color=always 真机边界冒烟（2026-12-16）**：临时 `--config %TEMP%` 仅 `ui.color="always"`，脚本移除 NO_COLOR 后启动；日志 `render_mode=rich color=on activity_bar=on verbose=off`。真实 local deepseek-flash `read_file VERSION` → 工具卡实际绿色 `✓ read_file VERSION:1-1 · 1 行 · 9 B`、最终 v0.13.1；/exit正常；temp已删。与 auto(无NO_COLOR→on绿✓)、never(无NO_COLOR→off/[OK]无绿)三路边界符合预期。更新 config README（always 无NO_COLOR TTY已测）。证据 `testCLFCode/ui_test/results/rich-color-always-smoke-20261216/`（1png+README）；报告 `.dsh/plans/test/报告-UI界面信息显示优化-color-always真机冒烟.md`。未真机 always+NO_COLOR非空、--no-color CLI、非TTY always、Warning/Error/Muted逐色；无代码改动沿用 ctest84/84 11.79s、v0.13.1。下一步：plain/完整DiffCard/详情、progress observer/typed notice tap、正式测试签认。
 - **UI 线：color=never 真机边界冒烟（2026-12-16）**：临时 `--config %TEMP%` 副本仅 `ui.color="never"`，临时脚本移除 NO_COLOR 后启动；日志 `render_mode=rich color=off activity_bar=on verbose=off`（无NO_COLOR仍off）。真实 local deepseek-flash read_file VERSION → 工具卡 ASCII `[OK] read_file VERSION:1-1 · 1 行 · 9 B`、无绿色tone；/exit正常；temp已删。**重要观察：color never/colorEnabled=false 仅关闭新 rich tone+ASCII fallback；既有 FTXUI banner青色/底部状态栏彩字等显式着色仍存在，非整屏无色，不写全界面无色PASS**；已同步 config/README color 行。证据 `testCLFCode/ui_test/results/rich-color-never-smoke-20261216/`（1png+README）；报告 `.dsh/plans/test/报告-UI界面信息显示优化-color-never真机冒烟.md`。未测 color=always/--no-color CLI/Warning-Error-Muted逐色；无代码改动沿用 ctest84/84 11.79s、v0.13.1。下一步：文档边界修正、plain/完整DiffCard/详情、progress observer/typed notice tap、正式测试签认。
 - **UI 线：Round31 诚实阶段盘点（2026-12-16，文档）**：新增 `.dsh/plans/test/报告-UI界面信息显示优化-阶段状态对照.md`，按 V0/V1-A/B/C/写diff根因/V2a合同+源+UI/PRG/其他 逐项列已落、证据目录、未完成及历史偶发观察项；明确目标未完成/不能 complete、90项正式未整体回填、无人工 UI-M。当前 HEAD `37d649c` 干净，最新全量 ctest **84/84 passed，11.79s**、v0.13.1。后续优先真实缺口：plain、完整DiffCard/详情分区/锚定、剩余工具facts；progress observer/typed notice tap/多active取消压力；逐条正式测试与人工签认。
@@ -103,6 +104,8 @@
 | 升级配置缺失字段补齐 | 已批准并执行 | 已批准并执行 | `test/archive/归档-报告-升级配置缺失字段补齐验证.md` | 已完成并验证（2026-12-16） |
 
 ## 验证基线与记录
+
+- **UI /help 快捷键断言（2026-12-16）**：`qa_CLFCommandDispatcher` **16 tests/180 asserts PASS**；全量 ctest **84/84 passed，12.03s**；`--version` v0.13.1。仅测试补强，无功能改动。报告 `.dsh/plans/test/报告-UI界面信息显示优化-帮助快捷键断言.md`。
 
 - **UI color=always 真机边界（2026-12-16 CUA smoke16）**：移除 NO_COLOR+config always → 日志 color=on；真实 read_file 工具卡绿色 ✓；/exit正常。证据 `testCLFCode/ui_test/results/rich-color-always-smoke-20261216/`、报告 `.dsh/plans/test/报告-UI界面信息显示优化-color-always真机冒烟.md`。无代码改动，沿用 adb38dd ctest84/84 11.79s、v0.13.1。非阶段验收。
 
