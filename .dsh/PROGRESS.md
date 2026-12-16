@@ -5,6 +5,7 @@
 
 ## 当前阶段
 
+- **UI 线：color=always 真机边界冒烟（2026-12-16）**：临时 `--config %TEMP%` 仅 `ui.color="always"`，脚本移除 NO_COLOR 后启动；日志 `render_mode=rich color=on activity_bar=on verbose=off`。真实 local deepseek-flash `read_file VERSION` → 工具卡实际绿色 `✓ read_file VERSION:1-1 · 1 行 · 9 B`、最终 v0.13.1；/exit正常；temp已删。与 auto(无NO_COLOR→on绿✓)、never(无NO_COLOR→off/[OK]无绿)三路边界符合预期。更新 config README（always 无NO_COLOR TTY已测）。证据 `testCLFCode/ui_test/results/rich-color-always-smoke-20261216/`（1png+README）；报告 `.dsh/plans/test/报告-UI界面信息显示优化-color-always真机冒烟.md`。未真机 always+NO_COLOR非空、--no-color CLI、非TTY always、Warning/Error/Muted逐色；无代码改动沿用 ctest84/84 11.79s、v0.13.1。下一步：plain/完整DiffCard/详情、progress observer/typed notice tap、正式测试签认。
 - **UI 线：color=never 真机边界冒烟（2026-12-16）**：临时 `--config %TEMP%` 副本仅 `ui.color="never"`，临时脚本移除 NO_COLOR 后启动；日志 `render_mode=rich color=off activity_bar=on verbose=off`（无NO_COLOR仍off）。真实 local deepseek-flash read_file VERSION → 工具卡 ASCII `[OK] read_file VERSION:1-1 · 1 行 · 9 B`、无绿色tone；/exit正常；temp已删。**重要观察：color never/colorEnabled=false 仅关闭新 rich tone+ASCII fallback；既有 FTXUI banner青色/底部状态栏彩字等显式着色仍存在，非整屏无色，不写全界面无色PASS**；已同步 config/README color 行。证据 `testCLFCode/ui_test/results/rich-color-never-smoke-20261216/`（1png+README）；报告 `.dsh/plans/test/报告-UI界面信息显示优化-color-never真机冒烟.md`。未测 color=always/--no-color CLI/Warning-Error-Muted逐色；无代码改动沿用 ctest84/84 11.79s、v0.13.1。下一步：文档边界修正、plain/完整DiffCard/详情、progress observer/typed notice tap、正式测试签认。
 - **UI 线：Round31 诚实阶段盘点（2026-12-16，文档）**：新增 `.dsh/plans/test/报告-UI界面信息显示优化-阶段状态对照.md`，按 V0/V1-A/B/C/写diff根因/V2a合同+源+UI/PRG/其他 逐项列已落、证据目录、未完成及历史偶发观察项；明确目标未完成/不能 complete、90项正式未整体回填、无人工 UI-M。当前 HEAD `37d649c` 干净，最新全量 ctest **84/84 passed，11.79s**、v0.13.1。后续优先真实缺口：plain、完整DiffCard/详情分区/锚定、剩余工具facts；progress observer/typed notice tap/多active取消压力；逐条正式测试与人工签认。
 - **UI 线：混合 Subagent+Background 活跃计数/F2 递减真实 CUA（2026-12-16）**：真实 local deepseek-flash 先 `run_command_background`（powershell Sleep40），活跃时再 `subagent mixsub`（子代理 Sleep10）。后台启动后 bar `⚡ 后台任务1`；子代理 active 时 bar 实际显示混合 **`⚡ 子代理 1 · 后台任务 1 F2 查看`**；F2 同时两行 `powershell… · 运行中 · 21s`（先启动）与 `mixsub · 运行中 · 8s`（后启动）按 start升序。约12s子代理先完成（既有完成通知/autoWake父答复）→bar减为 `⚡ 后台任务1`，F2 只余后台行 running26s；约40s后台完成通知出现→bar消失，F2自动空态；再F2关闭、`/exit`正常。证据 `testCLFCode/ui_test/results/rich-mixed-activity-smoke-20261216/`（4png+README）；报告 `.dsh/plans/test/报告-UI界面信息显示优化-混合Activity真机冒烟.md`。**真机仅1子代理+1后台两行，先后完成；未多active/跨状态排序/8行溢出/取消UI/混合activity_bar=false；无progress observer；非阶段验收。** 无代码改动，沿用 93c4ada 全量 ctest84/84 15.76s、v0.13.1。下一步：progress observer/UI-PRG、plain、完整DiffCard/详情、其他 facts。
@@ -102,6 +103,8 @@
 | 升级配置缺失字段补齐 | 已批准并执行 | 已批准并执行 | `test/archive/归档-报告-升级配置缺失字段补齐验证.md` | 已完成并验证（2026-12-16） |
 
 ## 验证基线与记录
+
+- **UI color=always 真机边界（2026-12-16 CUA smoke16）**：移除 NO_COLOR+config always → 日志 color=on；真实 read_file 工具卡绿色 ✓；/exit正常。证据 `testCLFCode/ui_test/results/rich-color-always-smoke-20261216/`、报告 `.dsh/plans/test/报告-UI界面信息显示优化-color-always真机冒烟.md`。无代码改动，沿用 adb38dd ctest84/84 11.79s、v0.13.1。非阶段验收。
 
 - **UI color=never 真机边界（2026-12-16 CUA smoke15）**：移除 NO_COLOR+config never → 日志 color=off；真实 read_file 卡片 ASCII [OK] 无绿色 tone；但 FTXUI banner/状态栏仍有显式颜色（非整屏单色，边界已写 config README）。证据 `testCLFCode/ui_test/results/rich-color-never-smoke-20261216/`、报告 `.dsh/plans/test/报告-UI界面信息显示优化-color-never真机冒烟.md`。无代码改动，沿用 b2c246a ctest84/84 11.79s、v0.13.1。非阶段验收。
 
