@@ -17,4 +17,7 @@
   - `05-exit.png`：`/exit` 正常退出。
   - 结构化：父 jsonl `header=1,event_log=1,subagent_launch=1,subagent_finish=1,turn=1`；finish `taskId=sub-87692e6b,status=cancelled,cancelSource=kill,durationMs=33882,tokens=0,textLen=0`。CUA 输入粘贴后首次 Enter 曾未提交（需点击输入区后 Enter），属终端输入焦点非产品缺陷；未形成子任务进程残留。`off/on` 已在前次 CUA 与 M01 实测；`kill all` 仍仅 qa_CLFSubagentCommands 单测覆盖（空表安全），**尚未做运行中批量取消的 CUA+进程表实机证据，M02 不整体宣称 PASS**。
 - M03 ESC / M04 退出级联长命令 / M05 强杀孤儿+resume幂等 / M06 观感（含 busy Enter 提示） / M07 插件 quiesce / M08 摘要期中断 / M09 写冲突观察 / M10 流式交错 / M11 视觉继承：**尚未逐项完成，未回填 PASS**。
-- 结论：L3/M 目前 M01 PASS、M02 部分 PASS；其余未全部完成，不能宣称最终验收或签认。
+### M02 补充：运行中 `/subagent kill all` — PASS（最终 M02=PASS）
+专用证据 `testCLFCode/subagent_test/results/cua-M02b-20261216/`。CUA 输入提示派两个并行长命令子代理，真实模型 `subagent` 两次：`sub-f2665df3 long-a`、`sub-f4af3609 long-b`，运行期外部 `Get-Process ping`=2（`01-two-running.png`）。随后输入 `/subagent kill all` → 界面「已请求取消 2 个子任务」（`02c-kill-all-success.png`），再做 `/exit` 正常退出（`03-exit.png`）。退出后结构化证据：父 jsonl `subagent_launch=2, subagent_finish=2`，两条 finish 均 `status=cancelled, cancelSource=kill, durationMs=35135`；外部 `ping`=0、`CLFCode`=0。结合 M01/M02 的 off/on、Running 列表、kill id 与最近完成显示，**M02 四形态整体 PASS**（CUA 输入时 pressKey Enter 偶尔未提交，改用点击输入区 + typeText('\n') 可提交，属验收输入适配不是产品问题）。
+
+- 结论：L3/M 目前 **M01 PASS、M02 PASS**；其余未全部完成，不能宣称最终验收或签认。
