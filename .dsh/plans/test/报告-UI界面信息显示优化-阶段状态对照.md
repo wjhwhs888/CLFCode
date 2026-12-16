@@ -1,0 +1,48 @@
+# UI 界面信息显示优化 — 阶段状态对照（2026-12-16，Round 31 盘点）
+
+- **基线**：v0.13.1；`37d649c`（已与 origin/master 同步，工作区干净）
+- **目的**：把设计 v1.2/测试 v1.0 的已落实现、真机/自动证据与未完成项放在一处，防止把部分实现误报为整体 PASS。
+- **总结论**：**目标未完成，goal 保持 active。** rich 新视图已在交互 TTY 默认路线真实可见并可用，Subagent/Background 两类真实 ActivitySource 已接入 ActivityBar/F2/`/tasks`；但 V1 的 plain/完整 DiffCard/详情分区/锚定、V2 的 progress observer/通知 tap、多工具 facts、配置组合与正式 90 项/人工 UI-M 均未完成。
+
+## 一、按阶段对照
+
+| 阶段/合同 | 已落地 | 证据 | 主要未完成（不能写 PASS） |
+|---|---|---|---|
+| **V0 基础** | `CLFTypes/CLFUiConfig`、`CLFViewTypes` v1、`CLFUiPolicy` 模式/颜色决策；配置解析缺省与模板 | 既有 V0 测试；本段 `qa_CLFConfigLoader` 等随全量通过；config README/模板 `c4ae5db` | 正式配置组合真机仅 `activity_bar=false`、`verbose=true`、color auto on/off；legacy/plain、color always/never 等未全实测 |
+| **V1-A Store** | `CLFViewStore` 身份/终态冻结/流式 raw 净化/瞬态槽；ToolInvocation copyText 256KiB/块、8MiB/store 淘汰；CommandOutput blocks | `qa_CLFViewStore` 12 tests/224 asserts（本段最近实跑）；`qa_CLFViewTerminalAdapter` 含 CommandOutput 顺序 | 详情预算仅 ToolInvocation.copyText；未来 FileExcerpt/DiffCard 等未纳；未做按需只渲染可见窗口 |
+| **V1-B Projector/ToolFacts** | 用户/助手/工具卡/TurnError/瞬态；execute_command/read_file facts+摘要；写操作 diff 计数/truncation/preview facts；web_fetch HTTP状态/实际接收body字节/flags+摘要；URL safeTarget | `qa_CLFUiProjector` 13 tests/421 asserts；`qa_CLFToolExecutor` 15/194；写/网页真实 CUA | search_content/list_directory 等统计未填；`m_factsComplete` 未置真；typed warnings 主要仍 legacy fallback；`m_safeInput`/安全详情未填；web_fetch 失败HTTP/binary/truncated/redirect 真机未测、失败状态不显示；Diff 仅旧预览事实非完整域 diff；其他事件/通知类型未覆盖 |
+| **V1-C Renderer/接线** | 纯文本 Renderer；`CLFViewTerminalAdapter`→`CLFTerminal` view层；main effective Rich→新视图；legacy suppress；finishProgress摘要抑制；Ctrl+O 同store compact/detailed（第一版）；ui.verbose启动期内联；颜色 Success 绿实测 + buildStyledLine 32/33修复；命令响应捕获→CommandOutput 有序块 | 真实 CUA：只回复OK/read_file/写文件/VERSION/http200/verbose/help/tasks 等；`qa_CLFViewRenderer` 7/101、`qa_CLFViewTerminalAdapter` 8/85；报告链见 plans/test | **plain 新行式 renderer 未接（plain 仍旧路径）**；Ctrl+O detailed 仍原始安全summary/旧预览文本，不是 input/stdout/stderr/diff 分区；无 24/12/6/60 阈值折叠、增删着色、逐hunk展开、专用copyText去装饰；copyText专用复制/滚动锚定未做；颜色只实测 Success绿，Warning/Error/Muted 逐色真机未做；命令输入不回显；`/help` SGR剥成普通文本；legacy颜色行为未变；rich API key等敏感路径脱敏边界未全面审计 |
+| **写操作 diff 根因** | `CLFDiff::splitLines` 尾换行幽灵行修复；真实 11 字节 `alpha\nbeta\n` → `+2 -0 ·1 hunk`；Ctrl+O 只两行 | `qa_CLFCapabilities` 14/78；真实 CUA `rich-write-diff-eol-fix-20261216` | 只验证新建两行含/不含尾换行；edit_file/删除/重命名/二进制/CRLF/大 diff 截断未真机；DiffCard完整呈现未做 |
+| **V2a Activity 合同/Hub** | `CLFActivity.hpp` §13.5 冻结；`CLFActivityHub` epoch/revision/旧忽略/dirty；`CLFActivityText` 词表/短标签/tokens/elapsed；`CLFActivityPanel` 排序/8行/溢出 | `qa_CLFActivityHub` 6 tests（断言数随并发调度变化）；`qa_CLFActivityText` 8/76；`qa_CLFActivityPanel` 4/43 | 并发/析构压力只部分；50上限/总数未强制；PRG真实采集未接 |
+| **V2a 真实 ActivitySource** | SubagentManager 实现 ICLFActivitySource（epoch/rev/atomic active-only、launch/终态发布、外部notifier）；BackgroundShellManager 同样 | `qa_CLFSubagentActivity` 3/67；`qa_CLFBackgroundActivity` 2/55；相关旧回归全过 | 仅 fake child/runner 自动集成；真实压力/析构晚到/取消即时 UI 清除未证；无 progress observer；无 Queued/Finishing 采集；所有 active 统一 Running；通知仍 legacy 非 typed tap；无 >1 active 真机排序/8行溢出 |
+| **V2a UI** | CLFRepl 注册两源、外部notifier→Hub dirty→PostEvent→UI主线程pump；ActivityBar `⚡ 子代理 N · 后台任务 M F2查看`；F2 空/active面板；`/tasks` 只读同投影；activity_bar=false 只隐藏摘要条；`/help` F2提示 | 真实 CUA：F2空态、真实subagent、真实后台job、**混合1子代理+1后台真计数/两行start升序/先子代理后后台递减至空**、activity_bar=false条隐藏F2仍可读、verbose/help；截图目录见各报告 | Progress phase/currentStep/iteration/steps/tokens/lastActivity 无真数据；`/tasks` 非自动刷新；多active>2、8行溢出真机、取消/退出 UI清除、确认/F12/F2/Ctrl+O组合、plain、混合activity_bar=false、多数字颜色真机未测；命令响应只测 /tasks /exit /help，其它命令路径通用自动 |
+| **V2b PRG/其他** | 仅纯格式化函数 + elapsed/age/clamp/tokens 词表 | `qa_CLFActivityText` 8/76 | 无真实 progress observer、无 source 采集、无 UI 绑定 phase/step；无 tokens 真显；无 act压力/typed notice tap/noticeId；不宣称 UI-PRG 整条 |
+| **V3/DiffCard/其他** | 无（仅V1写摘要第一阶段） | — | 完整 DiffCard、Activity 通知类型化、其他工具 facts（search/list 等）、safeInput、正式 golden/人工 UI-M 签认：未做 |
+
+## 二、本段累计验证基线（当前 HEAD）
+
+- `cmake --build build --config Debug -j6`：exit 0（现有 getenv/未引用等告警；无新增跨目标失败）。
+- 当前最终全量 `ctest --test-dir build -C Debug --output-on-failure -j6`：**84/84 passed，11.79s**，exit 0；`CLFCode.exe --version`：`v0.13.1`。
+- 当前 `master` 与 `origin/master` 同步于 `37d649c`；工作区干净（本报告随后提交）。
+- 真实 TTY 证据目录（均为**开发者 CUA 冒烟，不是正式人工 UI-M 签认**）：见 `testCLFCode/ui_test/results/rich-*`：
+  - rich-smoke-20261216（首版 reply/read_file、混排修复、Ctrl+O detailed/compact、color on）
+  - rich-write-diff-smoke-20261216（首版+3观察）、rich-write-diff-eol-fix-20261216（修复后+2）
+  - rich-web-fetch-smoke-20261216
+  - rich-activity-smoke-20261216（subagent bar/F2完成清空）
+  - rich-tasks-smoke-20261216（/tasks旧顺序观察）
+  - rich-command-output-order-fix-20261216（修复后命令顺序）
+  - rich-background-activity-smoke-20261216（后台任务）
+  - rich-activity-bar-off-smoke-20261216（配置边界）
+  - rich-verbose-help-smoke-20261216（verbose/help）
+  - rich-mixed-activity-smoke-20261216（混合递减）
+- 历史观察项（如实保留）：`qa_CLFAsyncTaskManager` 旧 AB-10 偶发已由复跑过；`qa_CLFCuaWin32Windows` HT-02 line187 曾在 Round16 全量首跑失败一次、隔离及全量复跑通过，之后各轮未复现。
+
+## 三、未完成项优先级建议（后续轮次）
+
+1. **P0/V1 真实缺口**：plain 新 renderer 与非TTY；完整安全详情分区（input/stdout/stderr/file excerpt/diff）与专用 copyText/复制去装饰、滚动锚定；DiffCard 阈值/hunk折叠/增删颜色；typed warnings/safeInput；剩余工具 stats；web_fetch失败/redirect语义。
+2. **P0/V2 真实缺口**：Progress observer（phase/currentStep/iteration/steps/tokens/lastActivityAtMs）由真实 Agent/Tool/Model 状态供给并接 UI；typed subagent completion tap/noticeId/已读；多active/取消/退出/压力 UI；50 cap。
+3. **验证/签认**：逐条执行正式测试 v1.0 90项并仅据实回填；颜色/主题/NO_COLOR/终端宽度/CJK人工UX；golden/快照；人工 UI-M 签认。不得把现有开发者冒烟或部分自动测试写成全量/阶段 PASS。
+
+## 四、结论
+
+目标保持 active，不能标记 complete。后续继续优先真实缺口实现与正式证据；本文件为阶段性诚实盘点，不改代码/行为。
