@@ -6,6 +6,7 @@
 #include "CLFTypes/ICLFOutput.hpp"
 #include "CLFCore/CLFAgentLoop.hpp"
 #include "CLFCore/CLFBackgroundShellManager.hpp"
+#include "CLFCore/CLFSubagentManager.hpp"
 #include "CLFCore/CLFComputerUseManager.hpp"
 #include "CLFCore/CLFConfigLoader.hpp"
 #include "CLFCore/CLFLogger.hpp"
@@ -37,10 +38,12 @@ namespace {
 bool cmdExit(const std::string&, const std::string&,
              CLFAgentLoop& agent, const std::string&,
              ICLFOutput* output,
-             CLFBackgroundShellManager* backgroundShell = nullptr) {
+             CLFBackgroundShellManager* backgroundShell = nullptr,
+             CLFSubagentManager* subagents = nullptr) {
     // J5: jsonl 时代 /exit 纯退出——无归档、无搬移、不生成摘要
     // （会话文件创建即定名、每轮/todo 变化已即时落盘；摘要改由 /clear 触发）
     if (backgroundShell) backgroundShell->cancelAllAndJoin("exit");
+    if (subagents) subagents->cancelAllAndJoin("exit");
     agent.setActiveSessionFile("");
     if (output) output->emitContent("● 会话已保存。再见 — CLFCode\n");
     return true;
@@ -49,10 +52,12 @@ bool cmdExit(const std::string&, const std::string&,
 bool cmdClear(const std::string&, const std::string&,
               CLFAgentLoop& agent, const std::string&,
               ICLFOutput* output,
-              CLFBackgroundShellManager* backgroundShell = nullptr) {
+              CLFBackgroundShellManager* backgroundShell = nullptr,
+              CLFSubagentManager* subagents = nullptr) {
     // B2：五原语序列收编 core（closeSessionAndReset：摘要关闭 → 清续写态
     // → 清清单 → 清面板 → 清上下文）
     if (backgroundShell) backgroundShell->cancelAllAndJoin("clear");
+    if (subagents) subagents->cancelAll("clear");
     agent.closeSessionAndReset();
     // F18: 新会话语义从干净状态开始
     if (output) output->setStatusKind(ICLFOutput::StatusKind::None);
@@ -353,7 +358,8 @@ bool cmdHistory(const std::string&, const std::string&,
 bool cmdResume(const std::string&, const std::string& args,
                CLFAgentLoop& agent, const std::string& historyDir,
                ICLFOutput* output,
-               CLFBackgroundShellManager* backgroundShell = nullptr) {
+               CLFBackgroundShellManager* backgroundShell = nullptr,
+               CLFSubagentManager* subagents = nullptr) {
     // J5: [当前] 标记重定义（§八 补丁 6）——活跃文件路径匹配（不排除，可 resume）
     const std::string activeFile = agent.getActiveSessionFile();
     auto sessions = CLFSessionManager::list(historyDir, 10,
@@ -379,11 +385,13 @@ bool cmdResume(const std::string&, const std::string& args,
             // （与正常对话同一渲染路径；core/UI 两套显示逻辑消灭）
             const std::string target = sessions[idx - 1].m_path;
             if (backgroundShell) backgroundShell->cancelAllAndJoin("resume");
+            if (subagents) subagents->cancelAllAndJoin("resume");
             if (agent.restoreSession(target)) {
                 if (auto* bus = agent.eventBus()) {
                     CLFSessionReplayer::replay(target, bus);
                 }
                 if (backgroundShell) (void)backgroundShell->reconcileSession(target);
+                if (subagents) (void)subagents->reconcileSession(target);
                 // F18: 恢复后状态点回到干净状态
                 if (output) output->setStatusKind(ICLFOutput::StatusKind::None);
             } else {
@@ -655,6 +663,53 @@ bool cmdBackground(const std::string&, const std::string& args,
     return true;
 }
 
+bool cmdSubagent(const std::string&, const std::string& args,
+                 CLFAgentLoop&, const std::string&, ICLFOutput* output,
+                 CLFSubagentManager* subagents) {
+    auto emit = [output](const std::string& s) { if (output) output->emitContent(s); };
+    if (!subagents) {
+        emit("子代理管理器未装配（交互模式可用）\n");
+        return true;
+    }
+    std::string s = args;
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.pop_back();
+    if (s.empty() || s == "list") {
+        const auto tasks = subagents->listTasks();
+        if (tasks.empty()) { emit("没有正在运行的子任务\n"); return true; }
+        const auto now = std::chrono::steady_clock::now();
+        for (const auto& t : tasks) {
+            const long long secs = std::chrono::duration_cast<std::chrono::seconds>(
+                now - t.m_startedAt).count();
+            emit("▶ " + t.m_taskId + " · " + t.m_name + " · Running · depth "
+                 + std::to_string(t.m_depth) + " · " + std::to_string(secs < 0 ? 0 : secs) + "s\n");
+        }
+        return true;
+    }
+    if (s == "on" || s == "off") {
+        const bool on = (s == "on");
+        subagents->setAutoWake(on);
+        emit(std::string("子任务自动唤醒：") + (on ? "开" : "关") + "\n");
+        return true;
+    }
+    if (s.rfind("kill", 0) == 0 && (s.size() == 4 || s[4] == ' ' || s[4] == '\t')) {
+        std::string target = s.size() > 4 ? s.substr(4) : std::string();
+        const auto first = target.find_first_not_of(" \t");
+        target = (first == std::string::npos) ? "" : target.substr(first);
+        if (target.empty()) { emit("用法：/subagent kill <id|all>\n"); return true; }
+        if (target == "all") {
+            const int n = subagents->activeCount();
+            subagents->cancelAll("kill");
+            emit("已请求取消 " + std::to_string(n) + " 个子任务\n");
+            return true;
+        }
+        if (subagents->cancel(target, "kill")) emit("已请求取消 " + target + "\n");
+        else emit("无法取消：任务不存在或已结束 " + target + "\n");
+        return true;
+    }
+    emit("用法：/subagent [list|on|off|kill <id|all>]\n");
+    return true;
+}
+
 } // anonymous namespace
 
 // ============================================================================
@@ -673,7 +728,8 @@ void registerBuiltinCommands(CLFCommandDispatcher& dispatcher) {
         [&dispatcher](const std::string& c, const std::string& a,
                       CLFAgentLoop& agent, const std::string& h,
                       ICLFOutput* output) -> bool {
-            return cmdExit(c, a, agent, h, output, dispatcher.backgroundShellManager());
+            return cmdExit(c, a, agent, h, output, dispatcher.backgroundShellManager(),
+                           dispatcher.subagentManager());
         });
     // 唯一维护（2026-09-21）：/help 经 lambda 捕获注册表——与 /plugin 同款
     // 注入模式。命令清单只维护 registerBuiltinCommands 一处。
@@ -687,7 +743,8 @@ void registerBuiltinCommands(CLFCommandDispatcher& dispatcher) {
         [&dispatcher](const std::string& c, const std::string& a,
                       CLFAgentLoop& agent, const std::string& h,
                       ICLFOutput* output) -> bool {
-            return cmdClear(c, a, agent, h, output, dispatcher.backgroundShellManager());
+            return cmdClear(c, a, agent, h, output, dispatcher.backgroundShellManager(),
+                            dispatcher.subagentManager());
         });
     reg("/background", "后台 shell 任务 /background [list|on|off|kill <id|all>]",
         [&dispatcher](const std::string& c, const std::string& a,
@@ -695,6 +752,12 @@ void registerBuiltinCommands(CLFCommandDispatcher& dispatcher) {
                       ICLFOutput* output) -> bool {
             return cmdBackground(c, a, agent, h, output,
                                  dispatcher.backgroundShellManager());
+        });
+    reg("/subagent", "子代理任务 /subagent [list|on|off|kill <id|all>]",
+        [&dispatcher](const std::string& c, const std::string& a,
+                      CLFAgentLoop& agent, const std::string& h,
+                      ICLFOutput* output) -> bool {
+            return cmdSubagent(c, a, agent, h, output, dispatcher.subagentManager());
         });
     // 2.2c：/plugin——handler 经 lambda 拿 dispatcher 注入的 manager/busy
     // （命令签名固定 5 参，注入通道见 CLFCommandDispatcher 构造）
@@ -720,7 +783,8 @@ void registerBuiltinCommands(CLFCommandDispatcher& dispatcher) {
         [&dispatcher](const std::string& c, const std::string& a,
                       CLFAgentLoop& agent, const std::string& h,
                       ICLFOutput* output) -> bool {
-            return cmdResume(c, a, agent, h, output, dispatcher.backgroundShellManager());
+            return cmdResume(c, a, agent, h, output, dispatcher.backgroundShellManager(),
+                             dispatcher.subagentManager());
         });
     reg("/init",    "初始化项目规则 PROJECTRULES.md",        cmdInit);
     reg("/version", "显示 CLFCode 版本号",                  cmdVersion);

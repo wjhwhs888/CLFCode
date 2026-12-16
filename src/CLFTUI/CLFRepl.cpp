@@ -124,6 +124,7 @@ CLFRepl::CLFRepl(CLF::CLFCore::CLFAgentLoop& agent, const std::string& historyDi
     // J3: jsonl 会话文件目录注入（beginSessionFile 建文件用，设计 §3.9）
     m_agent.setHistoryDir(historyDir);
     if (m_dispatcher) m_dispatcher->setBackgroundShellManager(backgroundShell);
+    if (m_dispatcher) m_dispatcher->setSubagentManager(subagents);
     // 事件化重构装配（分册 1 §3.4 + 分册 2 §2.3）：
     // bus 创建 → adapter 订阅 → writer 落库订阅（产生就存盘）→ agent 注入
     // （双轨发射）。writer 经门面 lambda 查询活动文件——不暴露内部
@@ -641,8 +642,11 @@ void CLFRepl::submit(const std::string& input) {
             const bool restoredAnother = m_agent.getActiveSessionFile() != activeBeforeCommand;
             std::vector<CLFCore::CLFBackgroundJobNotice> recovered;
             if (m_backgroundShell) recovered = m_backgroundShell->takeRecoveredNotices();
-            if (restoredAnother || !recovered.empty()) {
+            std::vector<CLFCore::CLFSubagentNotice> subRecovered;
+            if (m_subagents) subRecovered = m_subagents->takeRecoveredNotices();
+            if (restoredAnother || !recovered.empty() || !subRecovered.empty()) {
                 clearBackgroundQueues();
+                clearSubagentQueues();
                 if (!recovered.empty()) {
                     for (const auto& n : recovered) {
                         try {
@@ -650,6 +654,14 @@ void CLFRepl::submit(const std::string& input) {
                         } catch (...) {}
                     }
                     m_bgNotices.addPending(std::move(recovered));
+                }
+                if (!subRecovered.empty()) {
+                    for (const auto& n : subRecovered) {
+                        try {
+                            if (m_output) m_output->emitContent("⤷ 子任务通知（恢复）：" + n.m_text + "\n");
+                        } catch (...) {}
+                    }
+                    m_subNotices.addDeferred(std::move(subRecovered));
                 }
             }
         }

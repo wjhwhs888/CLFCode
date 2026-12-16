@@ -2,14 +2,20 @@
 
 #include "CLFCore/CLFSubagentManager.hpp"
 #include "CLFCore/CLFLogger.hpp"
+#include "CLFCore/CLFMessageCodec.hpp"
+#include "CLFCore/CLFSessionManager.hpp"
 #include "CLFTypes/CLFTextUtil.hpp"
 
+#include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace CLF::CLFCore {
@@ -291,10 +297,34 @@ bool CLFSubagentManager::launch(const std::string& name, const std::string& brie
             ctx.finish(CLFAsyncTaskStatus::Failed, "unknown exception", res);
         }
     };
-    taskSpec.m_onTerminal = [this](const CLFAsyncTaskInfo&, const CLFAsyncTaskResult* raw) {
-        if (!raw) return;
-        if (const auto* r = dynamic_cast<const CLFSubagentResult*>(raw)) {
-            if (r->m_tokens > 0) m_totalChildTokens.fetch_add(r->m_tokens);
+    taskSpec.m_onLaunched = [this, state, spec](const CLFAsyncTaskInfo& info) {
+        if (state->m_parentFile.empty()) return;
+        const std::string line = CLFMessageCodec::serializeSubagentLaunchLine(
+            info.m_taskId, info.m_label, spec.m_brief, state->m_turnId, state->m_depth,
+            CLFTextUtil::localNow("%Y-%m-%d %H:%M:%S"));
+        if (!CLFSessionManager::appendSubagentLaunch(state->m_parentFile, line)) {
+            CLFLogger::instance().warn("[Subagent] launch 行写盘失败，不阻止派发");
+        }
+    };
+    taskSpec.m_onTerminal = [this, state](const CLFAsyncTaskInfo& info, const CLFAsyncTaskResult* raw) {
+        const auto* r = dynamic_cast<const CLFSubagentResult*>(raw);
+        if (r && r->m_tokens > 0) m_totalChildTokens.fetch_add(r->m_tokens);
+        if (state->m_parentFile.empty()) return;
+        std::string status = "failed";
+        switch (info.m_status) {
+        case CLFAsyncTaskStatus::Completed: status = "completed"; break;
+        case CLFAsyncTaskStatus::Failed: status = "failed"; break;
+        case CLFAsyncTaskStatus::Cancelled: status = "cancelled"; break;
+        default: break;
+        }
+        std::string text = r ? r->m_text : std::string();
+        if (status == "failed" && text.empty() && r) text = r->m_diagnostic;
+        const std::string cancelSrc = r ? r->m_cancelSource : std::string();
+        const std::string line = CLFMessageCodec::serializeSubagentFinishLine(
+            info.m_taskId, info.m_label, status, text, r ? r->m_tokens : 0,
+            info.m_durationMs, cancelSrc, CLFTextUtil::localNow("%Y-%m-%d %H:%M:%S"));
+        if (!CLFSessionManager::appendSubagentFinish(state->m_parentFile, line)) {
+            CLFLogger::instance().warn("[Subagent] finish 行写盘失败");
         }
     };
 
@@ -361,6 +391,8 @@ void CLFSubagentManager::cancelAll(const char* source) {
 }
 void CLFSubagentManager::cancelAllAndJoin(const char* source) {
     m_tasks.cancelAllAndJoin(source);
+    std::lock_guard<std::mutex> lk(m_recoveredMutex);
+    m_recovered.clear();
 }
 void CLFSubagentManager::setAutoWake(bool on) { m_autoWake.store(on); }
 bool CLFSubagentManager::autoWake() const { return m_autoWake.load(); }
@@ -370,8 +402,90 @@ bool CLFSubagentManager::hasPendingWork() const { return m_tasks.hasPendingWork(
 void CLFSubagentManager::waitForIdle() { m_tasks.waitForIdle(); }
 
 std::vector<CLFSubagentNotice> CLFSubagentManager::reconcileSession(const std::string& sessionFile) {
-    (void)sessionFile;
-    return {};   // S5 持久化对账；S1 骨架保留签名
+    struct Rec {
+        bool hasLaunch = false, hasFinish = false;
+        std::string name, text, status, cancelSource;
+        long long tokens = 0, durationMs = 0;
+        int depth = 1;
+    };
+    std::vector<std::string> order;
+    std::unordered_map<std::string, Rec> recs;
+    std::unordered_set<std::string> delivered;
+    std::ifstream f(std::filesystem::u8path(sessionFile), std::ios::binary);
+    std::string line;
+    while (std::getline(f, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        try {
+            const auto j = nlohmann::json::parse(line);
+            const std::string type = j.value("type", "");
+            if (type == "subagent_launch") {
+                const std::string id = j.value("taskId", "");
+                if (id.empty()) continue;
+                if (!recs.count(id)) order.push_back(id);
+                auto& r = recs[id];
+                r.hasLaunch = true;
+                r.name = j.value("name", "");
+                r.depth = j.value("depth", 1);
+            } else if (type == "subagent_finish") {
+                const std::string id = j.value("taskId", "");
+                if (id.empty()) continue;
+                auto& r = recs[id];   // finish 无 launch 最后忽略
+                r.hasFinish = true;
+                r.name = j.value("name", r.name);
+                r.status = j.value("status", "");
+                r.text = j.value("text", "");
+                r.tokens = j.value("tokens", 0LL);
+                r.durationMs = j.value("durationMs", 0LL);
+                r.cancelSource = j.value("cancelSource", "");
+            } else if (type == "turn" && j.contains("messages") && j["messages"].is_array()) {
+                for (const auto& m : j["messages"]) {
+                    if (m.value("subtype", "") == "subagent-notice") {
+                        const std::string id = m.value("taskId", "");
+                        if (!id.empty()) delivered.insert(id);
+                    }
+                }
+            }
+        } catch (...) {}
+    }
+    std::vector<CLFSubagentNotice> out;
+    for (const auto& id : order) {
+        const auto& r = recs[id];
+        if (!r.hasLaunch || delivered.count(id)) continue;
+        if (r.hasFinish && r.status == "cancelled") continue;
+        CLFSubagentCompletion c;
+        c.m_info.m_taskId = id;
+        c.m_info.m_name = r.name.empty() ? "subagent" : r.name;
+        c.m_info.m_depth = r.depth;
+        c.m_info.m_tokens = r.tokens;
+        c.m_durationMs = r.durationMs;
+        c.m_cancelSource = r.cancelSource;
+        if (!r.hasFinish) {
+            c.m_info.m_status = CLFSubagentStatus::Failed;
+            c.m_diagnostic = "运行期中断，结果不可信";
+        } else if (r.status == "completed") {
+            c.m_info.m_status = CLFSubagentStatus::Completed;
+            c.m_text = r.text;
+        } else if (r.status == "failed") {
+            c.m_info.m_status = CLFSubagentStatus::Failed;
+            c.m_text = r.text;
+        } else {
+            continue;
+        }
+        out.push_back(makeSubagentNotice(c));
+    }
+    if (!out.empty()) {
+        std::lock_guard<std::mutex> lk(m_recoveredMutex);
+        m_recovered.insert(m_recovered.end(), out.begin(), out.end());
+    }
+    return out;
+}
+
+std::vector<CLFSubagentNotice> CLFSubagentManager::takeRecoveredNotices() {
+    std::lock_guard<std::mutex> lk(m_recoveredMutex);
+    std::vector<CLFSubagentNotice> out;
+    out.swap(m_recovered);
+    return out;
 }
 
 namespace {

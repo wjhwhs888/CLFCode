@@ -103,7 +103,7 @@ struct CmdSetup {
 // 注册序全集（registerBuiltinCommands 顺序钉——防误删命令，
 // qa_CLFConfigLoader 26 字段先例）
 const std::vector<std::string> kAllCommands = {
-    "/exit", "/help", "/clear", "/background", "/plugin", "/model", "/vision", "/computer", "/mode",
+"/exit", "/help", "/clear", "/background", "/subagent", "/plugin", "/model", "/vision", "/computer", "/mode",
     "/config", "/context", "/skill", "/history", "/resume", "/init", "/version",
 };
 

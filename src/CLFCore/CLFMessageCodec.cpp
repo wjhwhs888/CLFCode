@@ -1,6 +1,7 @@
 // CLFMessageCodec.cpp — 消息 JSON 编解码器实现
 
 #include "CLFCore/CLFMessageCodec.hpp"
+#include "CLFTypes/CLFTextUtil.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -396,6 +397,44 @@ std::string CLFMessageCodec::serializeBackgroundJobFinishLine(const std::string&
     line["exitCode"]   = exitCode;
     line["durationMs"] = durationMs;
     line["detail"]     = detail;
+    return dumpLine(line);
+}
+
+std::string CLFMessageCodec::serializeSubagentLaunchLine(const std::string& taskId,
+                                                        const std::string& name,
+                                                        const std::string& brief,
+                                                        const std::string& turnId,
+                                                        int depth,
+                                                        const std::string& ts) {
+    nlohmann::json line;
+    line["type"]   = JsonlType::kSubagentLaunch;
+    line["ts"]     = ts;
+    line["taskId"] = taskId;
+    line["name"]   = name;
+    line["brief"]  = CLFTextUtil::utf8SafeHead(brief, 200, "...");
+    line["turnId"] = turnId;
+    line["depth"]  = depth;
+    return dumpLine(line);
+}
+
+std::string CLFMessageCodec::serializeSubagentFinishLine(const std::string& taskId,
+                                                        const std::string& name,
+                                                        const std::string& status,
+                                                        const std::string& text,
+                                                        long long tokens,
+                                                        long long durationMs,
+                                                        const std::string& cancelSource,
+                                                        const std::string& ts) {
+    nlohmann::json line;
+    line["type"]         = JsonlType::kSubagentFinish;
+    line["ts"]           = ts;
+    line["taskId"]       = taskId;
+    line["name"]         = name;
+    line["status"]       = status;
+    line["text"]         = text;
+    line["tokens"]       = tokens;
+    line["durationMs"]   = durationMs;
+    line["cancelSource"] = cancelSource;
     return dumpLine(line);
 }
 

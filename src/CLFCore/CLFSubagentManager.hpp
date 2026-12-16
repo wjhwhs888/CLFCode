@@ -13,6 +13,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -106,6 +107,7 @@ public:
 
     // S5 才实现持久化对账；S1 骨架返回空（保留稳定签名）。
     std::vector<CLFSubagentNotice> reconcileSession(const std::string& sessionFile);
+    std::vector<CLFSubagentNotice> takeRecoveredNotices();
 
 private:
     CLFAgentConfig m_parentConfig;
@@ -120,6 +122,8 @@ private:
     int m_maxDepth = 1;
     int m_maxActive = 2;
     int m_maxResultChars = 4000;
+    mutable std::mutex m_recoveredMutex;
+    std::vector<CLFSubagentNotice> m_recovered;
 };
 
 } // namespace CLF::CLFCore

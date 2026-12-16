@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-namespace CLF::CLFCore { class CLFAgentLoop; class CLFPluginManager; class CLFBackgroundShellManager; }
+namespace CLF::CLFCore { class CLFAgentLoop; class CLFPluginManager; class CLFBackgroundShellManager; class CLFSubagentManager; }
 namespace CLF::CLFTypes { class ICLFOutput; }
 
 namespace CLF::CLFTUI {
@@ -79,6 +79,8 @@ public:
     CLF::CLFCore::CLFBackgroundShellManager* backgroundShellManager() const {
         return m_backgroundShell;
     }
+    void setSubagentManager(CLF::CLFCore::CLFSubagentManager* manager) { m_subagents = manager; }
+    CLF::CLFCore::CLFSubagentManager* subagentManager() const { return m_subagents; }
 
 private:
     CLF::CLFCore::CLFAgentLoop& m_agent;
@@ -88,6 +90,7 @@ private:
     CLF::CLFCore::CLFPluginManager* m_pluginManager;   // 非拥有（可空）
     std::function<bool()> m_isBusy;
     CLF::CLFCore::CLFBackgroundShellManager* m_backgroundShell = nullptr;
+    CLF::CLFCore::CLFSubagentManager* m_subagents = nullptr;
 
     std::vector<CLFCommand> m_commands;  // 注册表（线性搜索，11 个命令性能充足）
 };

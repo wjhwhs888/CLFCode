@@ -32,7 +32,9 @@ inline constexpr const char* kSummary      = "summary";
 inline constexpr const char* kEventLog     = "event_log";
 // B 后台 shell：父会话文件的启动/终态意图行（先落盘再通知；对账见 CLFBackgroundShellManager）
 inline constexpr const char* kBackgroundJobLaunch = "background_job_launch";
-inline constexpr const char* kBackgroundJobFinish = "background_job_finish";
+    inline constexpr const char* kBackgroundJobFinish = "background_job_finish";
+    inline constexpr const char* kSubagentLaunch = "subagent_launch";
+    inline constexpr const char* kSubagentFinish = "subagent_finish";
 } // namespace JsonlType
 
 class CLFMessageCodec {
@@ -107,6 +109,21 @@ public:
                                                         long long durationMs,
                                                         const std::string& detail,
                                                         const std::string& ts);
+    // S5 subagent 持久化（设计 §3.6c）：finish 同 taskId 至多一条
+    static std::string serializeSubagentLaunchLine(const std::string& taskId,
+                                                   const std::string& name,
+                                                   const std::string& brief,
+                                                   const std::string& turnId,
+                                                   int depth,
+                                                   const std::string& ts);
+    static std::string serializeSubagentFinishLine(const std::string& taskId,
+                                                   const std::string& name,
+                                                   const std::string& status,
+                                                   const std::string& text,
+                                                   long long tokens,
+                                                   long long durationMs,
+                                                   const std::string& cancelSource,
+                                                   const std::string& ts);
 
     // 多模态 v2.4 §4.6：图片引用四持久字段往返。绝不序列化/恢复 transient tag。
     static nlohmann::json imagesToJson(const std::vector<CLFImageRef>& images);

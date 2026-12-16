@@ -468,6 +468,14 @@ bool CLFSessionManager::appendBackgroundJobFinish(const std::string& jsonlPath, 
     return appendLine(jsonlPath, line, "background_job_finish");
 }
 
+bool CLFSessionManager::appendSubagentLaunch(const std::string& jsonlPath, const std::string& line) {
+    return appendLine(jsonlPath, line, "subagent_launch");
+}
+
+bool CLFSessionManager::appendSubagentFinish(const std::string& jsonlPath, const std::string& line) {
+    return appendLine(jsonlPath, line, "subagent_finish");
+}
+
 bool CLFSessionManager::loadJsonl(const std::string& filePath,
                                   std::vector<CLFMessage>& outMessages,
                                   std::vector<std::string>* outSkills,
