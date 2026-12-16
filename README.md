@@ -27,7 +27,7 @@ irm https://raw.githubusercontent.com/wjhwhs888/CLFCode/master/upgrade.ps1 | iex
 
 脚本取得后，版本查询或发布包下载遇到 Gitee 故障会自动切换 GitHub 镜像：内部通过 GitHub 匿名 REST API 获取版本标签和安装脚本内容，发布包仍从 GitHub Release 直链下载。正常走 Gitee 时不调用 GitHub API；匿名 API 有每小时 60 次限额。首次下载脚本本身仍需上述入口之一可达，若 GitHub raw 也打不开，可直接从 GitHub 发布页手动下载。
 
-从旧版本升级时，安装器以新包自带的 `config/agent_settings.json` 为模板，检查已有的 `config/agent_settings.json` 和 `config/agent_settings.local.json`（后者不存在时不会创建）：只补缺失字段，不覆盖已有值、不删除自定义字段；没有缺失时不重写文件。新增的 `image_history_rounds`、`computer_use` 等模板字段会补到旧配置中，但沿用模板默认值（例如 `image_input: false`、`computer_use.enabled: false`），不会自动开启图片输入或 CUA。旧的 `README.md`、`tips.txt` 等说明文件不会被新版覆盖。
+从旧版本升级时，安装器以新包自带的 `config/agent_settings.json` 为模板，检查已有的 `config/agent_settings.json` 和 `config/agent_settings.local.json`（后者不存在时不会创建）：只补缺失字段，不覆盖已有值、不删除自定义字段；没有缺失时不重写文件。新增的 `background_command_*`、`subagent_*`、`image_history_rounds`、`computer_use` 等模板字段会补到旧配置中并沿用模板默认值；当前出厂模板默认 `image_input: true`、`computer_use.enabled: true`（旧配置若原本已显式写 `false` 不会被覆盖；字段完全缺失被补入时取新模板值）。`computer_use.enabled` 仅解锁能力，实际 CUA 仍需会话内 `/computer on` 并按确认授权。旧的 `README.md`、`tips.txt` 等说明文件不会被新版覆盖。
 
 卸载：
 

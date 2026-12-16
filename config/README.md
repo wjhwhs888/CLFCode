@@ -86,7 +86,7 @@ CLFCode 自身的运行行为参数，**不传给 API**。
 | `subagent_result_max_chars` | int | `4000` | 子任务结果/通知正文上限；UTF-8 安全按头 60%+尾 40%+截断标记，完整过程只在子会话文件 |
 | `interaction_language` | string | `zh-CN` | 默认交互语言。用于 system prompt 中的语言指令，指导模型用目标语言回复 |
 | `security_mode` | string | `auto` | 安全模式：`auto`（全放行）/ `analyze`（写/命令阻断）/ `edit`（写/命令确认）/ `manual`（每步确认）。运行时可用 `/mode` 切换 |
-| `image_input` | bool | `false` | 会话图片输入开关的启动默认值：`true` 启动即开启、`false` 需用 `/vision on`；运行时切换只影响当前会话、不写回配置，仍受模型视觉能力限制 |
+| `image_input` | bool | `true`（模板；字段缺失时代码兜底 `false`） | 会话图片输入开关的启动默认值：模板默认 `true`，启动即可用（仍受模型视觉能力限制）；显式 `false` 或缺失兜底时需用 `/vision on`；运行时切换只影响当前会话、不写回配置 |
 | `vision_models` | array | `[]` | 支持图片输入的模型名白名单（忽略大小写精确匹配）；另对名称含 `flash`（忽略大小写）的模型有兼容兜底；不在此列且不含 flash 的模型会软跳过图片 |
 | `image_history_rounds` | int | `3` | 发送历史图片时仅保留最近 N 个用户回合内的图片，更早图片在发送副本中替换为文字占位（原会话记录不改）；`<=0` 视为不再回看历史图片 |
 
@@ -96,14 +96,14 @@ CLFCode 自身的运行行为参数，**不传给 API**。
 
 | 字段 | 类型 | 默认值 | 说明 |
 |------|------|--------|------|
-| `enabled` | bool | `false` | 仅解锁 CUA 能力，不会自动开启会话；仍须交互会话内显式 `/computer on` 并逐次确认。`false`/缺失/类型非法均保持关闭；非法已存在值会 warn 一次 |
+| `enabled` | bool | `true`（模板；字段缺失时代码兜底 `false`） | 仅解锁 CUA 能力，不会自动开启会话；仍须交互会话内显式 `/computer on` 并逐次确认。模板默认 `true`，显式 `false`/缺失兜底/类型非法均保持关闭；非法已存在值会 warn 一次 |
 
 使用步骤：
 
 1. 确认使用支持视觉的模型并开启图片输入（`agent.image_input: true`，或会话内 `/vision on`）。
 2. 在交互会话执行 `/computer on`；`/computer status` 查看状态/观察/拒绝计数，`/computer off` 关闭。非交互 one-shot 无确认条，默认拒绝 CUA 动作。
-3. 模型用 `computer_list_windows` 找到目标窗口，再调用 `computer_screenshot`。每次截图和点击/滚动/输入文本/按键都由你逐次确认；允许一次动作后须重新截图，`dispatched_unverified` 只表示已派发、不代表成功。
-4. 确认条显示时：Enter/→ 确认；Esc/返回拒绝并中断 Agent（拒绝或 60 秒超时→`CUA_ACCESS_DENIED`，该窗口 token 被拉黑直到重新列出窗口）；**F12** 取消当前待确认动作或已开始的输入尝试→`CUA_CANCELLED`，不增加 denied、不拉黑 token。
+3. 模型用 `computer_list_windows` 找到目标窗口，再调用 `computer_screenshot`。截图和点击/滚动/输入文本/按键默认由你逐次确认；可选「本次允许」「确认，本会话此类不再询问」「拒绝」，第三项按当前窗口 token+动作类型仅在内存当前会话免人工确认（其他动作/窗口仍确认）；允许动作后须重新截图，`dispatched_unverified` 只表示已派发、不代表成功。`/computer trusts` 查看授权，`/computer reset` 清空授权（不关闭 CUA）。
+4. 确认条显示时：Enter 确认当前选中项；Esc/Ctrl+C 拒绝并中断 Agent（拒绝或 60 秒超时→`CUA_ACCESS_DENIED`，该窗口 token 被拉黑直到重新列出窗口；Esc 还会取消已允许的在途尝试）；**F12** 取消当前待确认动作或已开始的输入尝试→`CUA_CANCELLED`，不增加 denied、不拉黑 token。
 5. 仅适合可接收窗口消息的常规 Windows 窗口；不支持组合键/修饰键、IME、emoji，不保证 WinUI/UWP、提权窗口或安全桌面。屏幕内容可能含敏感信息，确认前核对窗口，勿输入密码、验证码或密钥。
 
 ---
@@ -164,14 +164,18 @@ CLFCode 自身的运行行为参数，**不传给 API**。
         "background_command_max_runtime_sec": 0,
         "background_command_max_output_bytes": 262144,
         "background_command_result_max_chars": 4000,
+        "subagent_max_active": 2,
+        "subagent_max_depth": 1,
+        "subagent_auto_wake": true,
+        "subagent_result_max_chars": 4000,
         "interaction_language": "zh-CN",
         "security_mode": "auto",
-        "image_input": false,
+        "image_input": true,
         "vision_models": ["deepseek-flash"],
         "image_history_rounds": 3
     },
     "computer_use": {
-        "enabled": false
+        "enabled": true
     },
     "logging": {
         "level": "info",

@@ -35,12 +35,12 @@
         "subagent_result_max_chars": 4000,
         "interaction_language": "zh-CN",
         "security_mode": "auto",
-        "image_input": false,
+        "image_input": true,
         "vision_models": ["deepseek-flash"],
         "image_history_rounds": 3
     },
     "computer_use": {
-        "enabled": false
+        "enabled": true
     },
     "logging": {
         "level": "info",
