@@ -1,5 +1,7 @@
 # subagent L2 A01–A08 实测报告（用户“授权重建”后）
 
+- **最终结果更新（同日，用户批准加强触发引导后）**：已在 `config/system_prompt_template.md` 增补「强制触发」条并在 `CLFSubagentTool` 描述前置“3 个及以上文件/明确要求子代理必须先派发，不要自己逐个读文件代劳”。仅此批准的设计修订后重跑 A01：**PASS**（launch=1、notices=1、唤醒回合无 subagent 调用、唤醒后 assistant 3649 字符、子代理最终文本 7327 字符）。随后**最终全量重跑 A01–A08：8/8 PASS，0 FAIL，0 SKIP**（`final_run.log`、`results.json`）。本报告下方“7 PASS /1 FAIL”是修订前历史记录；最终门槛已满足。全量 ctest 69/69、`--version` v0.11.0。M/L3 手工边界与最终用户签认另行记录。
+
 - **日期**：2026-12-16；**执行器重建**：`testCLFCode/subagent_test/run_e2e.js`、`cases.js`（按批准测试 v1.2 §四）。
 - **执行**：`node testCLFCode/subagent_test/run_e2e.js [--only A0x]`；每用例独立临时配置、独立 `--prompt-file` + `--record` 子进程，真实 local `deepseek-flash`（不打印 Key）。缺的 A01/A05/A06 仓库根 `test_ai.js`/`五子棋.html` 由 runner 临时生成较真实 fixture、结束删除；A04 快照 README 防越权写并恢复。
 - **Windows 发现**：Node 以窄 argv 传中文 `--prompt` 触发 CLI 标题编码崩溃（exit3）；改用 UTF-8 `--prompt-file` 全部正常。这是执行器适配，不是产品回归。

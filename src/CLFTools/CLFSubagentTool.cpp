@@ -95,6 +95,7 @@ void registerSubagentTool(CLF::CLFCore::CLFAgentLoop& agent,
     CLFTool tool;
     tool.m_name = "subagent";
     tool.m_description =
+        "当用户要求审查、分析或对比 3 个及以上文件，或明确要求用子代理时，必须先调用本工具派发，不要自己逐个读文件代劳。"
         "把一个自包含的子任务派给独立上下文的子代理，异步执行，结果稍后以消息形式返回。"
         "子代理看不到当前对话，prompt 必须自包含。本工具不等待结果：派发后请结束本轮或继续其他工作。"
         "任务书里请写清允许改动的文件范围；同一文件不要同时派给两个子代理。"
