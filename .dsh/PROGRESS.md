@@ -5,6 +5,7 @@
 
 ## 当前阶段
 
+- **UI 线 V1-B：CLFViewText 净化/宽度（2026-12-16）**：新增 `CLFView/CLFViewText.hpp/.cpp`（clf_view 纯工具，只依赖 clf_types）：`sanitizeUntrusted`（非法 UTF-8→U+FFFD、CRLF/CR→LF、TAB 4列停靠、除 LF/TAB 外 C0/DEL/C1→两位大写 `\xHH`、U+202A–202E/U+2066–2069→`\uXXXX`、合法 Unicode/零宽组合符保留）；`displayWidth`（renderDisplayWidth 口径）；`truncateToWidth`（省略号计宽/不劈 UTF-8/宽 emoji 不半切）；`wrapToWidth`（单遍硬换行不丢内容）。新增 `qa_CLFViewText` **10 tests/132 asserts** 全过；全量构建 exit0、ctest **76/76 passed，11.82s**、`--version` v0.13.1。**仅纯函数，未接 renderer，界面无变化；UI-DET-09/08 仅纯函数层覆盖，不宣称整条/阶段 PASS。** 报告 `.dsh/plans/test/报告-UI界面信息显示优化-V1-B-ViewText验证.md`。下一步 V1-B 继续 projector 域事件映射 + 后端工具 facts。
 - **UI 线 V1-A：CLFViewStore 纯状态机（2026-12-16）**：新增 `CLFTUI/CLFViewStore.hpp/.cpp`（只消费 `CLFView` 类型，无 FTXUI/core/I/O）：`(turnId,blockId)` 索引与开始顺序保持；Started→就地终态、Closed 无 Started 直接终态；首个终态冻结（迟到 Updated/相反终态忽略）；同块重复更新/Repeated Started 幂等；Assistant delta 同块追加、final 全文替换、重复/冲突 final 不覆盖已接受终态；TransientStatus 独立槽不改内容 revision，FinalError 清槽仅落一个 Error/Failed 块，被接受块变化清槽；`reset`/`findBlock`。新增 `qa_CLFViewStore` **10 tests/152 asserts** 全过；全量构建 exit0、ctest **75/75 passed，11.84s**、`--version` v0.13.1。**仅为纯 Store，未接 Repl/renderer/projector，界面输出无变化；90 项正式方案未整体 PASS。** 报告 `.dsh/plans/test/报告-UI界面信息显示优化-V1-A-ViewStore验证.md`。下一步 V1-B：净化/宽度与 projector 域事件映射。
 - **UI 线开工：V0 基础落地（2026-12-16，用户“进入UI设计部分”）**：已批准的分析/设计 v1.2/测试 v1.0 进入实现。本批：新增 `CLFTypes/CLFUiConfig.hpp`（render_mode/color/activity_bar/verbose + 非法字符串诊断，`CLFAgentConfig::m_ui` 末尾追加）；`CLFConfigLoader` 解析可选 `ui` 节（非法枚举回退 Auto + warning 列表恰一次、类型不符/未知字段忽略）；新增 `CLFView/CLFViewTypes.hpp`（合同 v1 纯类型、附件四字段、块身份字段、`CLFUiLimits` 24/12/6/60、256KiB/块、8MiB/store 等冻结值）、`CLFUiPolicy.hpp/.cpp`（§13.7 纯决策：非交互/--plain/配置 auto/rich/plain/legacy、TTY、NO_COLOR/--no-color/always/never；warning 文案列表）、`CLFUiProjector.hpp` 骨架（仅协议版本/单调 revision）；新 `clf_view` target 只链 `clf_types`，`clf_tui` 增链 `clf_view`；`CLFPlatform::stdinIsTty/stdoutIsTty`；`CLFArgParser/main` 识别 `--plain`/`--no-color`（未写入 `--help`，V1 生效后再公开）并记录 `UI display policy resolved`，main 在 logger init 后输出每条 warning 一次。测试：新增 `qa_CLFViewContract` **6 tests/49 asserts**、`qa_CLFUiPolicy` **11 tests/230 asserts** 全过；全量构建 exit0、ctest **74/74 passed，11.68s**（原 72+2）、`--version` v0.13.1。**仅 V0 基础，不是 V0/V1 验收**：无 rich/plain renderer、无 `CLFViewStore`、projector 无领域映射、无活动条/详情；`--plain/--no-color` 仅解析并折算策略/记日志，**不改变现有 TUI 输出**；config 模板/本地 config 未改；90 项正式测试未整体执行、无正式 PASS 回填。报告 `.dsh/plans/test/报告-UI界面信息显示优化-V0基础验证.md`。下一步 V1：后端工具事实字段 + projector/store/renderer 接线。
 - **v0.13.1 发布收尾（2026-12-16，用户确认“需要”）**：`VERSION` v0.13.0→**v0.13.1**；`CHANGELOG.md` “未发布”转正为 `## v0.13.1 (2026-12-16)`（唯一变更：升级脚本 `irm .../upgrade.ps1 | iex` 热修，宿主 PowerShell 会话不再被 `exit` 关闭）；README 当前版本与验收证据同步。发布前复验：`cmake --build build --config Debug -j6` exit0；ctest **72/72 passed，12.31s**；`.\bin\Debug\CLFCode.exe --version` → `v0.13.1`。annotated tag `v0.13.1` 已打并推送 Gitee master/tag；用户已运行 release.ps1 并确认发布（“OK，已发布”；本地 `release/CLFCode-v0.13.1-win64.zip` 已生成，2026-12-16 14:52:42）。
@@ -55,7 +56,7 @@
 | S3 | subagent 通知格式化与摘要/标题跳过 | **代码/自动化通过（`ebaa2b2`，6 tests/51 asserts）**；Repl 消费/无头 L2 验收待 S4/S4b |
 | S4 | subagent Repl 唤醒与通知注入 | **核心自动唤醒/注入已实现并单测通过（`d795cea`，8 tests/126 asserts）**；CUA/真实 TUI、`/subagent` 命令、S4b 无头 drain 未做 |
 | S5–S9 | subagent 持久化/命令/配置/验收 | 未开工；测试 v1.2 的 A01-A08/M01-M11 未执行，仅 L0 预演有历史结果 |
-| UI-L | 长期 UI 信息显示优化 | **进行中**：V0 基础（合同/ui 配置/纯策略）已落；V1-A `CLFViewStore` 纯状态机已落并单测；rich/plain renderer、projector 域映射、后端事实字段、活动条未实现（见首条及报告） |
+| UI-L | 长期 UI 信息显示优化 | **进行中**：V0 基础（合同/ui 配置/纯策略）已落；V1-A `CLFViewStore` 纯状态机、V1-B `CLFViewText` 净化/宽度已落并单测；rich/plain renderer、projector 域映射、后端事实字段、活动条未实现（见首条及报告） |
 | 安装脚本次线 | GitHub 兜底 + 配置补缺 | 已完成并验证（2026-12-16）；不影响 C++ 主线排期 |
 
 ## 文档状态（当前事实）
@@ -66,11 +67,13 @@
 | 共享异步任务底座 + 后台 shell | `.dsh/plans/analysis/分析-共享异步任务底座与后台shell.md`（**已批准，2026-12-16**） | `.dsh/plans/design/设计-共享异步任务底座与后台shell.md`（**已批准，2026-12-16**，`e930a59`+自审`f3520c6`） | `.dsh/plans/test/测试-共享异步任务底座与后台shell.md`（**已批准，2026-12-16 用户“批准”**）；验证报告 `test/报告-共享异步任务底座与后台shell验证.md` | **B1/B2 已实现、自动化验证通过（`34c9c00`）**；真实 FTXUI/API 人工 smoke 未执行，待用户签认；S1 可开工 |
 | 多模态图片输入 | 已批准 | `.dsh/plans/design/archive/归档-设计-多模态图片输入.md`（已批准 v2.4） | V1–V7 实机签认 PASS | **已完成，随 v0.11.0 发布，已签收** |
 | CUA 电脑自动操作 | `analysis/archive/归档-分析-CUA电脑自动操作.md`（已归档） | `design/archive/归档-设计-CUA电脑自动操作.md`（已归档） | `test/archive/归档-测试-CUA电脑自动操作.md`；三份签收报告同为 `test/archive/归档-CUA-*.md`；截图 `test/screen/` | **已完成并签收 PASS，随 v0.11.0 发布**；93 项以三份汇总报告签收，未逐项回填 |
-| UI 界面信息显示优化（长期） | 已批准 | `.dsh/plans/design/设计-UI界面信息显示优化.md`（已批准 v1.2） | `.dsh/plans/test/测试-UI界面信息显示优化.md`（已批准 v1.0；90 项未整体执行）；V0 基础报告 `.dsh/plans/test/报告-UI界面信息显示优化-V0基础验证.md` | **进行中（2026-12-16）**：V0 基础合同/配置/策略已落；V1-A `CLFViewStore` 纯状态机已落（新增自动化合计 27 tests 全过）；富渲染/projector/后端事实未接、无正式 PASS 回填 |
+| UI 界面信息显示优化（长期） | 已批准 | `.dsh/plans/design/设计-UI界面信息显示优化.md`（已批准 v1.2） | `.dsh/plans/test/测试-UI界面信息显示优化.md`（已批准 v1.0；90 项未整体执行）；V0 基础报告 `.dsh/plans/test/报告-UI界面信息显示优化-V0基础验证.md` | **进行中（2026-12-16）**：V0 基础合同/配置/策略已落；V1-A `CLFViewStore`、V1-B `CLFViewText` 纯函数已落（新增自动化合计 37 tests 全过）；富渲染/projector/后端事实未接、无正式 PASS 回填 |
 | 安装升级脚本 GitHub 兜底 | 已批准并执行 | 已批准并执行 | `test/archive/归档-报告-安装升级脚本GitHub兜底验证.md` | 已完成并验证（2026-12-16） |
 | 升级配置缺失字段补齐 | 已批准并执行 | 已批准并执行 | `test/archive/归档-报告-升级配置缺失字段补齐验证.md` | 已完成并验证（2026-12-16） |
 
 ## 验证基线与记录
+
+- **UI V1-B ViewText（2026-12-16 实测）**：`cmake --build build --config Debug -j6` exit0；`qa_CLFViewText` **10 tests/132 asserts** 全过；全量 `ctest --test-dir build -C Debug --output-on-failure -j6` **76/76 passed，11.82s**；`--version` v0.13.1。纯函数，无界面变化；仅 UI-DET-09/08 纯函数层。报告 `.dsh/plans/test/报告-UI界面信息显示优化-V1-B-ViewText验证.md`。
 
 - **UI V1-A ViewStore（2026-12-16 实测）**：`cmake --build build --config Debug -j6` exit0；`qa_CLFViewStore` **10 tests/152 asserts** 全过；全量 `ctest --test-dir build -C Debug --output-on-failure -j6` **75/75 passed，11.84s**；`--version` v0.13.1。纯 Store，无界面变化。报告 `.dsh/plans/test/报告-UI界面信息显示优化-V1-A-ViewStore验证.md`。
 
