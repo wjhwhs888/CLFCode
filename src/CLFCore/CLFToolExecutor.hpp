@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "CLFTypes/CLFTypes.hpp"
+#include "CLFTypes/CLFToolFacts.hpp"   // UI facts 前置声明（emitToolFinished 尾参）
 #include "CLFTypes/ICLFOutput.hpp"
 #include "CLFCore/CLFSecurityPolicy.hpp"
 
@@ -133,6 +134,7 @@ public:
         std::string resultText;     // 展示文本（formatToolResult 或 displayError）
         int resultLines = 0;        // ✓ 行显示用（成功大结果 "N lines, M chars"）
         int resultChars = 0;
+        long long durationMs = -1;  // UI facts：handler 实际执行耗时（单调 ms；-1 未测/fallback）
     };
 
     // finalize 产物：提交结果 + ok（false = handler 失败/异常——调度器
@@ -195,7 +197,9 @@ private:
                           const std::string& displayResult,
                           const std::string& displayError,
                           const std::string& warningText,
-                          const std::string& arguments);
+                          const std::string& arguments,
+                          const CLF::CLFTypes::CLFToolOutcomeMeta* outcomeMeta = nullptr,
+                          const CLF::CLFTypes::CLFToolInvocationMeta* invocationMeta = nullptr);
     // 分册 4：ToolStarted 事件发射（prepare 内——header 条件 core 算好）
     void emitToolStarted(const CLFToolCall& call, const std::string& keyParam,
                          bool showHeader);

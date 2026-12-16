@@ -5,6 +5,7 @@
 #include <boost/ut.hpp>
 
 #include <atomic>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <nlohmann/json.hpp>
@@ -530,6 +531,220 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
         auto j = nlohmann::json::parse(results[0].m_content);
         expect(!j.contains("images"));
         expect(j.value("content", "") == std::string("other"));
+    };
+
+    "UI-FACTS：typed outcome/failureKind/duration/exitCode/invocation 事实（成功/白名单exit1/失败/超时/取消/异常/fallback）"_test = [] {
+        using CLF::CLFTypes::CLFAgentEvent;
+        using CLF::CLFTypes::CLFToolOutcome;
+        using CLF::CLFTypes::CLFToolFailureKind;
+        struct Captured {
+            std::vector<CLFAgentEvent> started;
+            std::vector<CLFAgentEvent> finished;
+            std::vector<CLF::CLFCore::CLFToolResult> results;
+        };
+        auto runTool = [](const std::string& name, const std::string& resultJson,
+                          bool throws) -> Captured {
+            std::vector<CLFTool> tools;
+            CLFTool t;
+            t.m_name = name;
+            t.m_risk = CLF::CLFCore::CLFToolRisk::Read;
+            t.m_isRead = true;
+            t.m_handler = [resultJson, throws](const std::string&) -> std::string {
+                if (throws) throw std::runtime_error("kaboom");
+                return resultJson;
+            };
+            tools.push_back(t);
+
+            MockOutput out;
+            std::atomic<int> thinkingSec{5};
+            CLF::CLFCore::ToolStats stats;
+            auto h = makeExecutor(tools, out, thinkingSec, stats);
+            Captured cap;
+            auto sub = h.bus.subscribe([&](const CLFAgentEvent& ev) {
+                if (ev.m_type == CLF::CLFTypes::CLFEventType::ToolStarted)
+                    cap.started.push_back(ev);
+                if (ev.m_type == CLF::CLFTypes::CLFEventType::ToolFinished)
+                    cap.finished.push_back(ev);
+            }, CLF::CLFTypes::ChannelPolicy::Lossless);
+            CLF::CLFCore::CLFToolCall call;
+            call.m_id = "call-ui";
+            call.m_name = name;
+            call.m_arguments = R"({"path":"note.txt"})";
+            cap.results = h.execute({call});
+            h.bus.drainAll();
+            sub.unsubscribe();
+            return cap;
+        };
+
+        // 普通成功：outcome Success / 无退出码 / duration>=0 / invocation 安全元数据
+        {
+            Captured c = runTool("read_file", R"({"success":true,"content":"data"})", false);
+            expect(c.started.size() == 1_ul);
+            expect(c.finished.size() == 1_ul);
+            if (!c.finished.empty()) {
+                const CLFAgentEvent& ev = c.finished[0];
+                expect(ev.m_toolOutcome.has_value());
+                if (ev.m_toolOutcome) {
+                    const auto& m = *ev.m_toolOutcome;
+                    expect(m.m_outcome == CLFToolOutcome::Success);
+                    expect(m.m_failureKind == CLFToolFailureKind::None);
+                    expect(!m.m_processExitCode.has_value());
+                    expect(m.m_durationMs >= 0);
+                    expect(!m.m_notExecuted);
+                    expect(!m.m_blocked);
+                }
+                expect(ev.m_toolInvocation.has_value());
+                if (ev.m_toolInvocation) {
+                    expect(ev.m_toolInvocation->m_safeName == std::string("read_file"));
+                    expect(ev.m_toolInvocation->m_safeTarget == std::string("note.txt"));
+                    expect(ev.m_toolInvocation->m_detailAllowed);
+                    expect(!ev.m_toolInvocation->m_redacted);
+                }
+            }
+            expect(c.started.size() == 1_ul && c.started[0].m_toolInvocation.has_value());
+            if (!c.started.empty() && c.started[0].m_toolInvocation) {
+                expect(c.started[0].m_toolInvocation->m_safeName == std::string("read_file"));
+                expect(c.started[0].m_toolInvocation->m_safeTarget == std::string("note.txt"));
+            }
+        }
+
+        // 进程退出 0：Success + processExitCode=0
+        {
+            Captured c = runTool("execute_command",
+                R"({"success":true,"exitCode":0,"stdout":"hi","stderr":""})", false);
+            expect(c.finished.size() == 1_ul && c.finished[0].m_toolOutcome.has_value());
+            if (!c.finished.empty() && c.finished[0].m_toolOutcome) {
+                const auto& m = *c.finished[0].m_toolOutcome;
+                expect(m.m_outcome == CLFToolOutcome::Success);
+                expect(m.m_processExitCode.has_value() && *m.m_processExitCode == 0);
+                expect(m.m_failureKind == CLFToolFailureKind::None);
+            }
+        }
+
+        // 白名单 exit 1（handler 判 success=true）：必须 Success + exitCode=1，不误红
+        {
+            Captured c = runTool("execute_command",
+                R"({"success":true,"exitCode":1,"stdout":"no match","stderr":""})", false);
+            expect(c.results.size() == 1_ul);
+            expect(c.finished.size() == 1_ul);
+            if (!c.finished.empty()) {
+                expect(c.finished[0].m_ok);
+                expect(c.finished[0].m_toolOutcome.has_value());
+                if (c.finished[0].m_toolOutcome) {
+                    const auto& m = *c.finished[0].m_toolOutcome;
+                    expect(m.m_outcome == CLFToolOutcome::Success);
+                    expect(m.m_failureKind == CLFToolFailureKind::None);
+                    expect(m.m_processExitCode.has_value() && *m.m_processExitCode == 1);
+                }
+            }
+        }
+
+        // 非白名单普通非零退出：Failure/ProcessExit + 真实退出码 + reason
+        {
+            Captured c = runTool("execute_command",
+                R"({"success":false,"exitCode":3,"stdout":"","stderr":"boom","errorKind":"non_zero_exit"})", false);
+            expect(c.finished.size() == 1_ul && c.finished[0].m_toolOutcome.has_value());
+            if (!c.finished.empty() && c.finished[0].m_toolOutcome) {
+                const auto& m = *c.finished[0].m_toolOutcome;
+                expect(!c.finished[0].m_ok);
+                expect(m.m_outcome == CLFToolOutcome::Failure);
+                expect(m.m_failureKind == CLFToolFailureKind::ProcessExit);
+                expect(m.m_processExitCode.has_value() && *m.m_processExitCode == 3);
+                expect(m.m_reason.find("boom") != std::string::npos);
+                expect(m.m_durationMs >= 0);
+            }
+        }
+
+        // 超时：Failure/Timeout；取消/超时不显示伪退出码
+        {
+            Captured c = runTool("execute_command",
+                R"({"success":false,"exitCode":-1,"timedOut":true,"errorKind":"timeout","stderr":"timed out"})", false);
+            expect(c.finished.size() == 1_ul && c.finished[0].m_toolOutcome.has_value());
+            if (!c.finished.empty() && c.finished[0].m_toolOutcome) {
+                const auto& m = *c.finished[0].m_toolOutcome;
+                expect(m.m_outcome == CLFToolOutcome::Failure);
+                expect(m.m_failureKind == CLFToolFailureKind::Timeout);
+                expect(!m.m_processExitCode.has_value());
+                expect(m.m_reason.find("timed out") != std::string::npos);
+            }
+        }
+        {
+            Captured c = runTool("execute_command",
+                R"({"success":false,"interrupted":true,"exitCode":-1,"errorKind":"interrupted","stderr":"stopped"})", false);
+            expect(c.finished.size() == 1_ul && c.finished[0].m_toolOutcome.has_value());
+            if (!c.finished.empty() && c.finished[0].m_toolOutcome) {
+                const auto& m = *c.finished[0].m_toolOutcome;
+                expect(m.m_outcome == CLFToolOutcome::Cancelled);
+                expect(m.m_failureKind == CLFToolFailureKind::Cancelled);
+                expect(!m.m_processExitCode.has_value());
+            }
+        }
+
+        // 普通 tool error（无退出码）→ ToolError + errorCode + reason，不造退出码
+        {
+            Captured c = runTool("read_file",
+                R"({"success":false,"error":"bad input"})", false);
+            expect(c.finished.size() == 1_ul && c.finished[0].m_toolOutcome.has_value());
+            if (!c.finished.empty() && c.finished[0].m_toolOutcome) {
+                const auto& m = *c.finished[0].m_toolOutcome;
+                expect(m.m_outcome == CLFToolOutcome::Failure);
+                expect(m.m_failureKind == CLFToolFailureKind::ToolError);
+                expect(!m.m_processExitCode.has_value());
+                expect(m.m_errorCode == std::string("tool_error"));
+                expect(m.m_reason == std::string("bad input"));
+            }
+        }
+
+        // handler 异常 → Failure/ToolError errorCode=exception，duration 仍测
+        {
+            Captured c = runTool("read_file", "", true);
+            expect(c.finished.size() == 1_ul && c.finished[0].m_toolOutcome.has_value());
+            if (!c.finished.empty() && c.finished[0].m_toolOutcome) {
+                const auto& m = *c.finished[0].m_toolOutcome;
+                expect(m.m_outcome == CLFToolOutcome::Failure);
+                expect(m.m_failureKind == CLFToolFailureKind::ToolError);
+                expect(m.m_errorCode == std::string("exception"));
+                expect(m.m_reason.find("kaboom") != std::string::npos);
+                expect(!m.m_processExitCode.has_value());
+                expect(m.m_durationMs >= 0);
+            }
+        }
+
+        // fallback（未知工具）：Unknown / notExecuted / duration=-1 / 无退出码
+        {
+            std::vector<CLFTool> tools;
+            MockOutput out;
+            std::atomic<int> thinkingSec{5};
+            CLF::CLFCore::ToolStats stats;
+            auto h = makeExecutor(tools, out, thinkingSec, stats);
+            std::vector<CLFAgentEvent> finished;
+            auto sub = h.bus.subscribe([&](const CLFAgentEvent& ev) {
+                if (ev.m_type == CLF::CLFTypes::CLFEventType::ToolFinished)
+                    finished.push_back(ev);
+            }, CLF::CLFTypes::ChannelPolicy::Lossless);
+            CLF::CLFCore::CLFToolCall call;
+            call.m_id = "call-missing";
+            call.m_name = "no_such_tool";
+            call.m_arguments = R"({"path":"x.txt"})";
+            auto results = h.execute({call});
+            h.bus.drainAll();
+            sub.unsubscribe();
+            expect(results.size() == 1_ul);
+            expect(finished.size() == 1_ul);
+            if (!finished.empty()) {
+                expect(finished[0].m_toolOutcome.has_value());
+                if (finished[0].m_toolOutcome) {
+                    const auto& m = *finished[0].m_toolOutcome;
+                    expect(m.m_outcome == CLFToolOutcome::Failure);
+                    expect(m.m_failureKind == CLFToolFailureKind::Unknown);
+                    expect(m.m_errorCode == std::string("tool_not_found"));
+                    expect(m.m_notExecuted);
+                    expect(m.m_durationMs == -1);
+                    expect(!m.m_processExitCode.has_value());
+                    expect(m.m_reason.find("Tool not found") != std::string::npos);
+                }
+            }
+        }
     };
 };
 

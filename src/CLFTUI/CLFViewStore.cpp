@@ -18,6 +18,8 @@ bool isTerminalStatus(CLFViewBlockStatus status) {
         case CLFViewBlockStatus::Uncertain:
         case CLFViewBlockStatus::Interrupted:
         case CLFViewBlockStatus::Notice:
+        case CLFViewBlockStatus::DispatchedUnverified:
+        case CLFViewBlockStatus::Partial:
             return true;
         case CLFViewBlockStatus::Streaming:
         case CLFViewBlockStatus::Running:

@@ -9,6 +9,7 @@
 
 #include "CLFTypes/CLFEvents.hpp"
 #include "CLFView/CLFViewText.hpp"
+#include "CLFView/CLFViewToolOutcome.hpp"
 
 namespace CLF::CLFView {
 
@@ -197,7 +198,12 @@ std::vector<CLFViewEvent> CLFUiProjector::onTurnFailed(const CLFAgentEvent& ev) 
 
 std::vector<CLFViewEvent> CLFUiProjector::onToolStarted(const CLFAgentEvent& ev) {
     if (ev.m_turnId.empty() || ev.m_callId.empty()) return {};
-    const std::string targetSafe = safeTitlePart(ev.m_argsPreview);
+    // 优先消费后端已脱敏的 invocation meta；旧事件回退 m_name/m_argsPreview。
+    const std::string name = (ev.m_toolInvocation && !ev.m_toolInvocation->m_safeName.empty())
+        ? ev.m_toolInvocation->m_safeName : ev.m_name;
+    const std::string target = ev.m_toolInvocation
+        ? ev.m_toolInvocation->m_safeTarget : ev.m_argsPreview;
+    const std::string targetSafe = safeTitlePart(target);
     m_toolTargets[ToolKey{ev.m_turnId, ev.m_callId}] = targetSafe;
 
     CLFViewBlock b;
@@ -206,7 +212,7 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolStarted(const CLFAgentEvent& ev)
     b.m_callId = ev.m_callId;
     b.m_kind = CLFViewBlockKind::ToolInvocation;
     b.m_status = CLFViewBlockStatus::Running;
-    b.m_title = makeToolTitle("⋯ ", ev.m_name, targetSafe);
+    b.m_title = makeToolTitle("⋯ ", name, targetSafe);
     b.m_trusted = true;
     b.m_sanitizeAsData = false;
     return {emit(CLFViewEventKind::BlockOpened, b)};
@@ -216,14 +222,30 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
     if (ev.m_turnId.empty() || ev.m_callId.empty()) return {};
     const ToolKey key{ev.m_turnId, ev.m_callId};
     auto targetIt = m_toolTargets.find(key);
-    const std::string targetSafe = targetIt == m_toolTargets.end() ? std::string() : targetIt->second;
+    std::string targetSafe = targetIt == m_toolTargets.end() ? std::string() : targetIt->second;
     if (targetIt != m_toolTargets.end()) m_toolTargets.erase(targetIt);
+    if (targetSafe.empty() && ev.m_toolInvocation) {
+        targetSafe = safeTitlePart(ev.m_toolInvocation->m_safeTarget);
+    }
 
-    const bool cancelled = !ev.m_ok && ev.m_errorKind == "interrupted";
-    const CLFViewBlockStatus status = ev.m_ok ? CLFViewBlockStatus::Ok
-                                       : (cancelled ? CLFViewBlockStatus::Cancelled
-                                                    : CLFViewBlockStatus::Failed);
-    const char* prefix = ev.m_ok ? "✓ " : (cancelled ? "⏹ " : "✗ ");
+    const std::string name = (ev.m_toolInvocation && !ev.m_toolInvocation->m_safeName.empty())
+        ? ev.m_toolInvocation->m_safeName : ev.m_name;
+
+    // 正式路径：后端 typed outcome 决定状态/符号，UI 不从退出码/工具名猜。
+    // 无 typed outcome 的旧事件保留过渡 fallback（m_ok / errorKind=="interrupted"）。
+    CLFViewBlockStatus status = CLFViewBlockStatus::Uncertain;
+    std::string prefix;
+    if (ev.m_toolOutcome) {
+        const CLF::CLFTypes::CLFToolOutcome outcome = ev.m_toolOutcome->m_outcome;
+        status = viewStatusForToolOutcome(outcome);
+        prefix = std::string(toolOutcomeGlyph(outcome)) + " ";
+    } else {
+        const bool cancelled = !ev.m_ok && ev.m_errorKind == "interrupted";
+        status = ev.m_ok ? CLFViewBlockStatus::Ok
+                         : (cancelled ? CLFViewBlockStatus::Cancelled
+                                      : CLFViewBlockStatus::Failed);
+        prefix = ev.m_ok ? "✓ " : (cancelled ? "⏹ " : "✗ ");
+    }
 
     CLFViewBlock b;
     b.m_blockId = "tool:" + ev.m_callId;
@@ -231,24 +253,52 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
     b.m_callId = ev.m_callId;
     b.m_kind = CLFViewBlockKind::ToolInvocation;
     b.m_status = status;
-    b.m_title = makeToolTitle(prefix, ev.m_name, targetSafe);
+    b.m_title = makeToolTitle(prefix.c_str(), name, targetSafe);
     b.m_trusted = true;
     b.m_sanitizeAsData = false;
 
-    if (!ev.m_warningText.empty()) {
-        const std::string safeWarn = CLFViewText::sanitizeUntrusted(ev.m_warningText);
-        const auto warnLines = splitToneLines(safeWarn, CLFViewTone::Warning);
-        b.m_lines.insert(b.m_lines.end(), warnLines.begin(), warnLines.end());
-    }
-    if (!ev.m_ok) {
-        // 过渡 fallback：typed outcome/errorCode/reason 尚未由后端追加前，用 legacy
-        // displayError（或原始 summary）作为失败诊断数据行；仅净化不改写语义。
-        const std::string& diagnosticRaw =
-            !ev.m_displayError.empty() ? ev.m_displayError : ev.m_summary;
-        if (!diagnosticRaw.empty()) {
-            const std::string safe = CLFViewText::sanitizeUntrusted(diagnosticRaw);
-            const auto diagLines = splitToneLines(safe, CLFViewTone::Error);
-            b.m_lines.insert(b.m_lines.end(), diagLines.begin(), diagLines.end());
+    if (ev.m_toolOutcome) {
+        const CLF::CLFTypes::CLFToolOutcomeMeta& meta = *ev.m_toolOutcome;
+        // typed warnings 优先；仅 typed 缺省时回退 legacy warningText 原文。
+        if (!meta.m_warnings.empty()) {
+            for (const auto& w : meta.m_warnings) {
+                const auto warnLines = splitToneLines(
+                    CLFViewText::sanitizeUntrusted(w.m_text), CLFViewTone::Warning);
+                b.m_lines.insert(b.m_lines.end(), warnLines.begin(), warnLines.end());
+            }
+        } else if (!ev.m_warningText.empty()) {
+            const auto warnLines = splitToneLines(
+                CLFViewText::sanitizeUntrusted(ev.m_warningText), CLFViewTone::Warning);
+            b.m_lines.insert(b.m_lines.end(), warnLines.begin(), warnLines.end());
+        }
+        if (meta.m_outcome != CLF::CLFTypes::CLFToolOutcome::Success && !meta.m_reason.empty()) {
+            const CLFViewTone tone =
+                (meta.m_outcome == CLF::CLFTypes::CLFToolOutcome::Failure
+                 || meta.m_outcome == CLF::CLFTypes::CLFToolOutcome::Uncertain)
+                    ? CLFViewTone::Error : CLFViewTone::Warning;
+            const auto reasonLines = splitToneLines(
+                CLFViewText::sanitizeUntrusted(meta.m_reason), tone);
+            b.m_lines.insert(b.m_lines.end(), reasonLines.begin(), reasonLines.end());
+        }
+        if (meta.m_cuaStatus == "captured") {
+            b.m_lines.push_back(CLFViewLine{"已捕获（不代表动作成功）", CLFViewTone::Muted});
+        }
+    } else {
+        if (!ev.m_warningText.empty()) {
+            const std::string safeWarn = CLFViewText::sanitizeUntrusted(ev.m_warningText);
+            const auto warnLines = splitToneLines(safeWarn, CLFViewTone::Warning);
+            b.m_lines.insert(b.m_lines.end(), warnLines.begin(), warnLines.end());
+        }
+        if (!ev.m_ok) {
+            // 过渡 fallback：无 typed outcome 时用 legacy displayError（或原始 summary）
+            // 作为失败诊断数据行；仅净化不改写语义。
+            const std::string& diagnosticRaw =
+                !ev.m_displayError.empty() ? ev.m_displayError : ev.m_summary;
+            if (!diagnosticRaw.empty()) {
+                const std::string safe = CLFViewText::sanitizeUntrusted(diagnosticRaw);
+                const auto diagLines = splitToneLines(safe, CLFViewTone::Error);
+                b.m_lines.insert(b.m_lines.end(), diagLines.begin(), diagLines.end());
+            }
         }
     }
     if (!ev.m_summary.empty()) {

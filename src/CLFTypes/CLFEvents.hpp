@@ -26,10 +26,12 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "CLFTypes/CLFTypes.hpp"   // CLFTodoItem（同层既有 POD）
+#include "CLFTypes/CLFToolFacts.hpp"   // UI 线 §13.1/§13.4 纯领域事实（末尾追加字段使用）
 
 namespace CLF::CLFTypes {
 
@@ -196,6 +198,14 @@ struct CLFAgentEvent {
     bool        m_questionAllowFreeText{false};
     std::string m_questionAnswer;                      // Response：自由文本回答
     std::vector<std::string> m_questionSelected;       // Response：选中的 label
+
+    // —— UI 界面信息显示优化 v1.2 §13.1/§13.4（末尾追加；默认 nullopt/None=旧行为）——
+    // ToolStarted/ToolFinished：安全调用元数据（新 projector 不读原始 m_arguments）。
+    std::optional<CLFToolInvocationMeta> m_toolInvocation;
+    // ToolFinished：后端判定的 outcome/failure/duration/exit code/typed warnings 等。
+    std::optional<CLFToolOutcomeMeta> m_toolOutcome;
+    // TurnError：后端分类（TransientStatus 只进状态槽；FinalError 才落块）。
+    CLFNoticeClass m_noticeClass = CLFNoticeClass::None;
 };
 
 } // namespace CLF::CLFTypes

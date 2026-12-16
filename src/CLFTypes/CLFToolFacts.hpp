@@ -1,0 +1,93 @@
+// CLFToolFacts.hpp — 工具调用/结果的纯领域事实类型（设计-UI界面信息显示优化 v1.2 §13.1/§13.4）
+//
+// 归属 clf_types：后端（ToolExecutor/AgentLoop）产出事实，clf_view 只做显示归一；
+// 不依赖 FTXUI/ANSI/视图文案。所有字段只追加，默认值=旧行为/事实缺失。
+//
+// 约束：
+//   - m_outcome 由后端判定，UI 不得从退出码/工具名猜；白名单 grep/rg/findstr/diff/fc
+//     的 exit 1 若后端判 Success，则必须 m_outcome=Success 且带 m_processExitCode=1。
+//   - 无进程（权限/校验/未知工具/超时/取消）m_processExitCode 保持 nullopt，不造退出码。
+//   - CUA 脱敏：m_detailAllowed=false 时正文/原始参数/截图文字绝不进详情或复制；
+//     m_cuaStatus 仅保留原始 CUA 语义状态（ok/captured/dispatched_unverified/partial/
+//     uncertain/cancelled/error），由 clf_view 独立映射，不与普通 failureKind 合并。
+//   - m_factsComplete=false 或字段缺失=统计/明细不完整，projector 不补造精确计数。
+
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace CLF::CLFTypes {
+
+// 工具结果总体语义（§13.1）。Success→✓；Failure→✗；Cancelled→⏹；
+// Uncertain→?；DispatchedUnverified→↗「已派发·未验证」；Partial→◐「部分完成」。
+enum class CLFToolOutcome : std::uint8_t {
+    Success = 0,
+    Failure,
+    Cancelled,
+    Uncertain,
+    DispatchedUnverified,
+    Partial
+};
+
+// Failure 的细分类别；Success/Cancelled/... 时为 None 或不适用。
+enum class CLFToolFailureKind : std::uint8_t {
+    None = 0,
+    ProcessExit,
+    ToolError,
+    Timeout,
+    Cancelled,
+    PermissionDenied,
+    Validation,
+    SpawnFailed,
+    Unknown
+};
+
+// 回合内错误/重试文案分类（§13.4）：只由后端判定，不靠 projector 匹配文本。
+// None = 旧事件/未分类（新 projector 不据此造瞬态/最终失败块）。
+enum class CLFNoticeClass : std::uint8_t {
+    None = 0,
+    TransientStatus,
+    FinalError,
+    HistoryNotice
+};
+
+struct CLFToolWarning {
+    std::string m_code;      // 稳定类别码（后端给出；如危险命令/远端副作用）
+    std::string m_text;      // 已净化可显示文本（仅数据；projector 再安全净化）
+    bool m_needsConfirm = false;
+};
+
+// ToolStarted/ToolFinished 的安全调用元数据（§13.1）：projector 只消费此视图，
+// 不直接把原始 m_arguments 广播给新视图。
+struct CLFToolInvocationMeta {
+    std::string m_safeName;      // 工具名
+    std::string m_safeTarget;    // 安全目标摘要（路径/命令首行/pattern/等，已截断）
+    bool m_redacted = false;     // 参数含敏感内容、已脱敏
+    bool m_detailAllowed = true; // CUA computer_* 为 false：详情/verbose/复制永不显示原始输入
+    std::string m_safeInput;     // 可安全显示给详情/verbose 的输入文本；空=无/禁止
+};
+
+// ToolFinished 的结构化结果事实（§13.1 核心字段；工具专属统计后续只追加）。
+struct CLFToolOutcomeMeta {
+    CLFToolOutcome m_outcome = CLFToolOutcome::Success;
+    CLFToolFailureKind m_failureKind = CLFToolFailureKind::None;
+
+    std::string m_cuaStatus;                  // 仅 CUA：ok/captured/dispatched_unverified/partial/uncertain/cancelled/error
+    std::optional<int> m_processExitCode;     // 仅真实进程退出码；无进程=nullopt
+    long long m_durationMs = -1;              // 实际 handler 执行耗时（单调 ms，不含确认/排队）；-1=未知
+    bool m_factsComplete = false;             // false=统计/明细不完整（不显示精确计数/耗时推断）
+
+    bool m_blocked = false;                   // 被安全/确认/策略阻止
+    bool m_notExecuted = false;               // 未执行 handler（fallback/拒绝/预览失败）
+    std::string m_errorCode;                  // 稳定错误码（可空）
+    std::string m_reason;                     // 可显示的失败/原因文本（后端给出；可为空）
+    std::vector<CLFToolWarning> m_warnings;   // typed 安全/副作用提示
+
+    std::string m_operation;                  // 写操作事实：create/update/delete/binary（空=非写）
+    std::string m_path;                       // 写操作目标路径
+};
+
+} // namespace CLF::CLFTypes

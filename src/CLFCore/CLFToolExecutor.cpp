@@ -11,6 +11,7 @@
 #include "CLFTypes/CLFEvents.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <nlohmann/json.hpp>
 
@@ -944,6 +945,7 @@ CLFToolExecutor::RunOutcome CLFToolExecutor::run(
     out.result.m_toolCallId = call.m_id;
     out.result.m_name       = call.m_name;
     const CLFTool& tool = m_tools[pc.toolIndex];
+    const auto handlerStart = std::chrono::steady_clock::now();
     try {
         CLFLogger::instance().info(
             "[ToolExec] executing: " + call.m_name
@@ -997,6 +999,10 @@ CLFToolExecutor::RunOutcome CLFToolExecutor::run(
             "[ToolExec] " + call.m_name + " failed: " + e.what());
     }
 
+    // UI 事实：handler 实际执行耗时（单调 ms，不含确认/排队；fallback 不经 run）。
+    out.durationMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - handlerStart).count();
+
     // 失败判定（settle 时信号——调度器 fail-fast 依据；并发段内纯函数安全）
     if (out.exceptionCaught) {
         out.ok = false;
@@ -1024,6 +1030,166 @@ CLFToolExecutor::RunOutcome CLFToolExecutor::run(
     return out;
 }
 
+// ============================================================================
+// UI 视图领域事实（设计 v1.2 §13.1）：核心 outcome/failureKind/duration/exit code
+// 仅追加字段；工具专属统计/Diff 事实在后续批次补齐（当前 m_factsComplete=false）。
+// ============================================================================
+namespace {
+
+CLF::CLFTypes::CLFToolInvocationMeta makeInvocationMeta(
+    const CLFToolCall& call, const std::string& keyParam, bool isCua) {
+    CLF::CLFTypes::CLFToolInvocationMeta m;
+    m.m_safeName = call.m_name;
+    m.m_safeTarget = keyParam;
+    m.m_redacted = isCua;          // CUA 原始参数/type_text/窗口消息绝不进新视图
+    m.m_detailAllowed = !isCua;    // 普通工具详情权限后续携带安全输入
+    return m;
+}
+
+CLF::CLFTypes::CLFToolOutcomeMeta buildFallbackOutcomeMeta(
+    const std::string& errorKind, const std::string& resultContent) {
+    using namespace CLF::CLFTypes;
+    CLFToolOutcomeMeta m;
+    m.m_outcome = CLFToolOutcome::Failure;
+    m.m_failureKind = CLFToolFailureKind::Validation;
+    m.m_durationMs = -1;           // fallback 未执行 handler
+    m.m_factsComplete = false;
+    m.m_notExecuted = true;
+    m.m_blocked = false;
+    if (errorKind == "permission") {
+        m.m_failureKind = CLFToolFailureKind::PermissionDenied;
+        m.m_errorCode = "permission_denied";
+        m.m_blocked = true;
+    } else if (errorKind == "not_found") {
+        m.m_failureKind = CLFToolFailureKind::Unknown;
+        m.m_errorCode = "tool_not_found";
+    } else if (errorKind == "cua") {
+        m.m_failureKind = CLFToolFailureKind::Validation;
+        m.m_errorCode = "cua_precheck_failed";
+        m.m_blocked = true;
+    } else {
+        m.m_failureKind = CLFToolFailureKind::Validation;
+        m.m_errorCode = "validation_failed";
+    }
+    m.m_reason = resultContent;    // 可显示原因（空则由渲染缺省）
+    return m;
+}
+
+CLF::CLFTypes::CLFToolOutcomeMeta buildHandlerOutcomeMeta(
+    const CLFToolExecutor::RunOutcome& raw,
+    const CLFToolExecutor::CuaResultView& cuaView,
+    bool cuaHasStatus,
+    const std::string& resultContent) {
+    using namespace CLF::CLFTypes;
+    CLFToolOutcomeMeta m;
+    m.m_durationMs = raw.durationMs;
+    m.m_factsComplete = false;     // 工具专属统计尚未填充：不声称事实完整
+
+    if (cuaHasStatus) {
+        m.m_cuaStatus = cuaView.status;
+        m.m_failureKind = CLFToolFailureKind::None;
+        if (cuaView.status == "ok" || cuaView.status == "captured") {
+            m.m_outcome = CLFToolOutcome::Success;
+        } else if (cuaView.status == "dispatched_unverified") {
+            m.m_outcome = CLFToolOutcome::DispatchedUnverified;
+        } else if (cuaView.status == "partial") {
+            m.m_outcome = CLFToolOutcome::Partial;
+        } else if (cuaView.status == "uncertain") {
+            m.m_outcome = CLFToolOutcome::Uncertain;
+        } else if (cuaView.status == "cancelled") {
+            m.m_outcome = CLFToolOutcome::Cancelled;
+            m.m_failureKind = CLFToolFailureKind::Cancelled;
+            m.m_errorCode = cuaView.errorCode.empty() ? "cancelled" : cuaView.errorCode;
+            m.m_reason = raw.resultText;
+        } else {   // error 或未知 CUA 状态（fail-closed）
+            m.m_outcome = CLFToolOutcome::Failure;
+            m.m_failureKind = CLFToolFailureKind::ToolError;
+            m.m_errorCode = cuaView.errorCode.empty() ? "cua_error" : cuaView.errorCode;
+            m.m_reason = !raw.resultText.empty() ? raw.resultText : cuaView.errorCode;
+        }
+        return m;
+    }
+
+    if (raw.exceptionCaught) {
+        m.m_outcome = CLFToolOutcome::Failure;
+        m.m_failureKind = CLFToolFailureKind::ToolError;
+        m.m_errorCode = "exception";
+        m.m_reason = raw.resultText;
+        return m;
+    }
+
+    bool parsed = false;
+    try {
+        const auto j = nlohmann::json::parse(resultContent);
+        if (j.is_object()) {
+            parsed = true;
+            const std::string errKind = j.value("errorKind", std::string());
+            const bool timedOut = j.value("timedOut", false);
+            const bool interrupted = j.value("interrupted", false)
+                                  || errKind == "interrupted";
+            const bool hasExit = j.contains("exitCode") && j["exitCode"].is_number_integer();
+            const int exitCode = hasExit ? j["exitCode"].get<int>() : 0;
+            bool success = raw.ok;
+            if (j.contains("success") && j["success"].is_boolean()) {
+                success = j["success"].get<bool>();
+            } else if (hasExit) {
+                success = (exitCode == 0);
+            }
+
+            m.m_outcome = CLFToolOutcome::Success;
+            m.m_failureKind = CLFToolFailureKind::None;
+            if (interrupted) {
+                m.m_outcome = CLFToolOutcome::Cancelled;
+                m.m_failureKind = CLFToolFailureKind::Cancelled;
+                m.m_errorCode = "cancelled";
+                m.m_reason = raw.resultText;
+            } else if (timedOut || errKind == "timeout") {
+                m.m_outcome = CLFToolOutcome::Failure;
+                m.m_failureKind = CLFToolFailureKind::Timeout;
+                m.m_errorCode = errKind.empty() ? "timeout" : errKind;
+                m.m_reason = raw.resultText;
+            } else if (!success) {
+                m.m_outcome = CLFToolOutcome::Failure;
+                if (errKind == "not_found") {
+                    m.m_failureKind = CLFToolFailureKind::SpawnFailed;
+                    m.m_errorCode = "not_found";
+                } else if (hasExit) {
+                    m.m_failureKind = CLFToolFailureKind::ProcessExit;
+                    m.m_errorCode = errKind.empty() ? "non_zero_exit" : errKind;
+                } else {
+                    m.m_failureKind = CLFToolFailureKind::ToolError;
+                    m.m_errorCode = errKind.empty() ? "tool_error" : errKind;
+                }
+                m.m_reason = raw.resultText;
+            }
+            // 仅真实进程结果带退出码：Success（含白名单 exit1 正常结果）或
+            // ProcessExit 失败；取消/超时/无进程一律 nullopt，不显示“退出 N”。
+            if (hasExit && (m.m_outcome == CLFToolOutcome::Success
+                            || (m.m_outcome == CLFToolOutcome::Failure
+                                && m.m_failureKind == CLFToolFailureKind::ProcessExit))) {
+                m.m_processExitCode = exitCode;
+            }
+        }
+    } catch (...) {
+        parsed = false;
+    }
+
+    if (!parsed) {
+        if (raw.ok) {
+            m.m_outcome = CLFToolOutcome::Success;
+            m.m_failureKind = CLFToolFailureKind::None;
+        } else {
+            m.m_outcome = CLFToolOutcome::Failure;
+            m.m_failureKind = CLFToolFailureKind::ToolError;
+            m.m_errorCode = "tool_error";
+            m.m_reason = raw.resultText;
+        }
+    }
+    return m;
+}
+
+} // namespace
+
 // finalize — 提交游标内（模型序串行）：结果格式化 + 统计/详情行 +
 // ToolFinished 事件（✓/✗ 行全文 core 拼好——displayResult）。Fallback
 // 结果不经 run（prepare 合成），ok 恒 true——不触发失败静默（denied/
@@ -1034,12 +1200,16 @@ CLFToolExecutor::FinalizeOutcome CLFToolExecutor::finalize(
     const std::string& displayError, const std::string& warningText) {
     FinalizeOutcome out;
     out.result = std::move(raw.result);
+    const CLF::CLFTypes::CLFToolInvocationMeta invocationMeta =
+        makeInvocationMeta(call, pc.keyParam, pc.isCuaTool);
 
     if (isFallback) {
         // 分册 4：✗ 行全文随事件（prepare 拼好——displayError）；渲染序
         // ⚠ → ✗ 由适配器按字段序直显
+        const CLF::CLFTypes::CLFToolOutcomeMeta fallbackMeta =
+            buildFallbackOutcomeMeta(errorKind, out.result.m_content);
         emitToolFinished(out.result, false, errorKind, "", displayError,
-                         warningText, call.m_arguments);
+                         warningText, call.m_arguments, &fallbackMeta, &invocationMeta);
     } else {
         const CLFTool& tool = m_tools[pc.toolIndex];
         // ok/展示文本已在 run 内判定（settle 时信号——调度器 fail-fast）
@@ -1056,6 +1226,10 @@ CLFToolExecutor::FinalizeOutcome CLFToolExecutor::finalize(
         std::string displayResult;
         const auto cuaView = pc.isCuaTool ? classifyComputerUseResult(out.result.m_content)
                                           : CLFToolExecutor::CuaResultView{};
+        const CLF::CLFTypes::CLFToolOutcomeMeta outcomeMeta =
+            buildHandlerOutcomeMeta(raw, cuaView,
+                                    pc.isCuaTool && !cuaView.status.empty(),
+                                    out.result.m_content);
         if (pc.isCuaTool && !cuaView.status.empty()) {
             const std::string tail = "(" + pc.keyParam + ")";
             if (cuaView.status == "captured") {
@@ -1125,9 +1299,9 @@ CLFToolExecutor::FinalizeOutcome CLFToolExecutor::finalize(
         }
 
         // ToolFinished（errorKind 为空——handler 路径的失败/成功由 ok 表达；
-        // 分册 4：✓/✗ 行全文 + ⚠ 行随事件）
+        // 分册 4：✓/✗ 行全文 + ⚠ 行随事件；UI facts 只追加字段）
         emitToolFinished(out.result, toolOk, "", displayResult, "", warningText,
-                         call.m_arguments);
+                         call.m_arguments, &outcomeMeta, &invocationMeta);
     }
 
     // T3: 每次调用末刷新（设计-任务清单UI显示 §3.4）——todo_write 等状态类
@@ -1149,6 +1323,8 @@ void CLFToolExecutor::emitToolStarted(const CLFToolCall& call,
     ev.m_name = call.m_name;
     ev.m_argsPreview = keyParam;
     ev.m_showHeader = showHeader;
+    ev.m_toolInvocation = makeInvocationMeta(
+        call, keyParam, call.m_name.rfind("computer_", 0) == 0);
     m_eventBus->publish(ev);
 }
 
@@ -1157,7 +1333,9 @@ void CLFToolExecutor::emitToolFinished(const CLFToolResult& r, bool ok,
                                        const std::string& displayResult,
                                        const std::string& displayError,
                                        const std::string& warningText,
-                                       const std::string& arguments) {
+                                       const std::string& arguments,
+                                       const CLF::CLFTypes::CLFToolOutcomeMeta* outcomeMeta,
+                                       const CLF::CLFTypes::CLFToolInvocationMeta* invocationMeta) {
     if (!m_eventBus) return;
     CLF::CLFTypes::CLFAgentEvent ev;
     ev.m_type = CLF::CLFTypes::CLFEventType::ToolFinished;
@@ -1172,6 +1350,8 @@ void CLFToolExecutor::emitToolFinished(const CLFToolResult& r, bool ok,
     ev.m_displayError = displayError;
     ev.m_warningText = warningText;
     ev.m_images = r.m_images;   // 多模态 v2.4：ToolFinished 与落库/UI 共用引用
+    if (outcomeMeta) ev.m_toolOutcome = *outcomeMeta;          // UI facts（只追加）
+    if (invocationMeta) ev.m_toolInvocation = *invocationMeta; // UI 安全调用元数据
     m_eventBus->publish(ev);
 }
 

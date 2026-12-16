@@ -11,6 +11,7 @@
 #include "CLFTUI/CLFViewStore.hpp"
 #include "CLFTypes/CLFEvents.hpp"
 #include "CLFView/CLFUiProjector.hpp"
+#include "CLFView/CLFViewToolOutcome.hpp"
 
 using namespace boost::ut;
 using CLF::CLFTUI::CLFViewStore;
@@ -377,6 +378,115 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
         expect(after.size() == 1_ul);
         expect(after[0].m_revision == 1_u64);
         expect(!contains(after[0].m_block.m_title, "zzz-target"));   // reset 清掉已存目标
+    };
+
+    "Typed outcome：六态→块状态/符号/ASCII 逐项；终态冻结（含新增两态）；typed 优先 legacy"_test = [] {
+        using CLF::CLFTypes::CLFToolOutcome;
+        struct Row {
+            CLFToolOutcome outcome;
+            CLFViewBlockStatus status;
+            const char* glyph;
+            const char* ascii;
+        };
+        const Row rows[] = {
+            {CLFToolOutcome::Success, CLFViewBlockStatus::Ok, "✓", "[OK]"},
+            {CLFToolOutcome::Failure, CLFViewBlockStatus::Failed, "✗", "[FAIL]"},
+            {CLFToolOutcome::Cancelled, CLFViewBlockStatus::Cancelled, "⏹", "[STOP]"},
+            {CLFToolOutcome::Uncertain, CLFViewBlockStatus::Uncertain, "?", "?"},
+            {CLFToolOutcome::DispatchedUnverified, CLFViewBlockStatus::DispatchedUnverified,
+             "↗", "[sent-unverified]"},
+            {CLFToolOutcome::Partial, CLFViewBlockStatus::Partial, "◐", "[partial]"}
+        };
+        for (const Row& row : rows) {
+            expect(viewStatusForToolOutcome(row.outcome) == row.status);
+            expect(std::string(toolOutcomeGlyph(row.outcome)) == std::string(row.glyph));
+            expect(std::string(toolOutcomeAsciiLabel(row.outcome)) == std::string(row.ascii));
+            if (row.outcome != CLFToolOutcome::Success) {
+                expect(std::string(toolOutcomeGlyph(row.outcome)) != std::string("✓"));
+            }
+
+            CLFUiProjector p;
+            CLFViewStore s;
+            auto opened = p.project(toolStarted("t", "c", "some_tool", "target"));
+            CLFAgentEvent fin = toolFinished("t", "c", "some_tool", true);  // m_ok 被 typed 覆盖
+            CLF::CLFTypes::CLFToolOutcomeMeta meta;
+            meta.m_outcome = row.outcome;
+            meta.m_failureKind = row.outcome == CLFToolOutcome::Failure
+                ? CLF::CLFTypes::CLFToolFailureKind::ToolError
+                : CLF::CLFTypes::CLFToolFailureKind::None;
+            meta.m_durationMs = 42;
+            fin.m_toolOutcome = meta;
+            auto closed = p.project(fin);
+            expect(closed.size() == 1_ul);
+            expect(closed[0].m_kind == CLFViewEventKind::BlockClosed);
+            expect(closed[0].m_block.m_status == row.status);
+            expect(closed[0].m_block.m_blockId == std::string("tool:c"));
+            expect(closed[0].m_block.m_title.rfind(std::string(row.glyph) + " ", 0) == 0);
+            expect(contains(closed[0].m_block.m_title, "some_tool"));
+            expect(contains(closed[0].m_block.m_title, "target"));
+
+            feed(s, opened);
+            for (const auto& e : closed) expect(s.apply(e));
+            expect(s.blocks()[0].m_status == row.status);
+            // 六态均为终态（含 DispatchedUnverified/Partial）：迟到 Running 更新不得复活
+            CLFViewBlock late = s.blocks()[0];
+            late.m_status = CLFViewBlockStatus::Running;
+            late.m_title = "late";
+            CLFViewEvent up;
+            up.m_kind = CLFViewEventKind::BlockUpdated;
+            up.m_block = late;
+            expect(!s.apply(up));
+            expect(s.blocks()[0].m_status == row.status);
+            expect(s.blocks()[0].m_title != std::string("late"));
+        }
+
+        // typed reason/warnings 优先于 legacy 文本；无 typed outcome 才用 legacy fallback
+        CLFUiProjector p;
+        p.project(toolStarted("t2", "c2", "some_tool", "target"));
+        CLFAgentEvent f = toolFinished("t2", "c2", "some_tool", false);
+        f.m_displayError = "legacy error must not show";
+        f.m_warningText = "legacy warning must not show";
+        CLF::CLFTypes::CLFToolOutcomeMeta meta;
+        meta.m_outcome = CLFToolOutcome::Failure;
+        meta.m_failureKind = CLF::CLFTypes::CLFToolFailureKind::ToolError;
+        meta.m_reason = "typed boom \x1B[31m";
+        meta.m_warnings.push_back(CLF::CLFTypes::CLFToolWarning{"wcode", "typed warning", false});
+        f.m_toolOutcome = meta;
+        auto out = p.project(f);
+        expect(out.size() == 1_ul);
+        expect(out[0].m_block.m_status == CLFViewBlockStatus::Failed);
+        std::string joined;
+        bool sawTypedWarn = false, sawTypedReason = false;
+        for (const auto& line : out[0].m_block.m_lines) {
+            joined += line.m_text + "\n";
+            if (line.m_text == std::string("typed warning")
+                && line.m_tone == CLFViewTone::Warning) sawTypedWarn = true;
+            if (line.m_text == std::string("typed boom \\x1B[31m")
+                && line.m_tone == CLFViewTone::Error) sawTypedReason = true;
+        }
+        expect(sawTypedWarn);
+        expect(sawTypedReason);
+        expect(!contains(joined, "legacy error must not show"));
+        expect(!contains(joined, "legacy warning must not show"));
+        expect(!contains(joined, std::string("\x1B")));
+
+        // CUA captured：Success/✓ 但明确“已捕获（不代表动作成功）”；不泄露不存在的 raw args
+        CLFUiProjector pc;
+        pc.project(toolStarted("tc", "cc", "computer_screenshot", "screenshot window=win-1"));
+        CLFAgentEvent fc = toolFinished("tc", "cc", "computer_screenshot", true);
+        CLF::CLFTypes::CLFToolOutcomeMeta cua;
+        cua.m_outcome = CLFToolOutcome::Success;
+        cua.m_cuaStatus = "captured";
+        fc.m_toolOutcome = cua;
+        auto cout = pc.project(fc);
+        expect(cout.size() == 1_ul);
+        expect(cout[0].m_block.m_status == CLFViewBlockStatus::Ok);
+        expect(contains(cout[0].m_block.m_title, "✓ "));
+        bool sawCapturedNote = false;
+        for (const auto& line : cout[0].m_block.m_lines) {
+            if (line.m_text == std::string("已捕获（不代表动作成功）")) sawCapturedNote = true;
+        }
+        expect(sawCapturedNote);
     };
 };
 

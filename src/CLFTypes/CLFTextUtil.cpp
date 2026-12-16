@@ -380,7 +380,12 @@ CLFToolResultDisplay formatToolResult(const std::string& resultJson) {
         auto r = nlohmann::json::parse(resultJson);
         if (r.contains("exitCode")) {
             int code = r["exitCode"].get<int>();
-            if (code == 0) return {true, "ok", 0, 0};
+            // UI 设计 v1.2 §13.1：白名单命令（grep/rg/findstr/diff/fc）exit 1 由
+            // handler 判 success=true 为正常结果；不得仅凭退出码非零误判失败。
+            const bool declaredSuccess = r.value("success", code == 0);
+            if (code == 0 || (declaredSuccess && r.contains("success"))) {
+                return {true, code == 0 ? "ok" : "exit " + std::to_string(code) + "（正常结果）", 0, 0};
+            }
             std::string detail;
             if (r.contains("stderr") && !r["stderr"].get<std::string>().empty())
                 detail = r["stderr"].get<std::string>();

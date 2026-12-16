@@ -49,7 +49,9 @@ enum class CLFViewBlockStatus : std::uint8_t {
     Cancelled,
     Uncertain,
     Interrupted,
-    Notice
+    Notice,
+    DispatchedUnverified,   // 工具 outcome：↗ 已派发·未验证（终态，不显示 ✓）
+    Partial                 // 工具 outcome：◐ 部分完成（终态，不显示 ✓）
 };
 
 // 语义 tone：renderer 映射到颜色/无色文本标记；不得仅靠颜色表达状态。
