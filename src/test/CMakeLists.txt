@@ -44,6 +44,7 @@ clf_add_test(qa_CLFUiPolicy         clf_view clf_core)
 clf_add_test(qa_CLFUiProjector      clf_view clf_tui)
 clf_add_test(qa_CLFActivityHub      clf_view)
 clf_add_test(qa_CLFActivityText     clf_view)
+clf_add_test(qa_CLFActivityPanel    clf_view)
 
 # —— CUA 独立底层（C-low 新 target；不触共享 core/tui）——
 clf_add_test(qa_CLFCuaProtocol      clf_cua)

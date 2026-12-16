@@ -134,6 +134,7 @@ endif()
 # ============================================================================
 add_library(clf_view STATIC
     CLFView/CLFActivityHub.cpp
+    CLFView/CLFActivityPanel.cpp
     CLFView/CLFActivityText.cpp
     CLFView/CLFUiPolicy.cpp
     CLFView/CLFUiProjector.cpp
