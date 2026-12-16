@@ -433,7 +433,8 @@ CLFToolExecutor::CLFToolExecutor(std::vector<CLFTool>& tools,
                                  std::function<bool()> imageInputAllowed,
                                  CLFComputerUseManager* cuaManager,
                                  std::function<void(std::shared_ptr<CLFComputerUseAttempt>)> cuaAttemptObserver,
-                                 CLFConsentManager* consentManager)
+                                 CLFConsentManager* consentManager,
+                                 std::string currentTurnId)
     : m_tools(tools)
     , m_securityPolicy(policy)
     , m_confirmCallback(std::move(confirmCallback))
@@ -448,7 +449,8 @@ CLFToolExecutor::CLFToolExecutor(std::vector<CLFTool>& tools,
     , m_imageInputAllowed(std::move(imageInputAllowed))
     , m_cuaManager(cuaManager)
     , m_cuaAttemptObserver(std::move(cuaAttemptObserver))
-    , m_consentManager(consentManager) {
+    , m_consentManager(consentManager)
+    , m_currentTurnId(std::move(currentTurnId)) {
 }
 
 // ============================================================================
@@ -1142,6 +1144,7 @@ void CLFToolExecutor::emitToolStarted(const CLFToolCall& call,
     if (!m_eventBus) return;
     CLF::CLFTypes::CLFAgentEvent ev;
     ev.m_type = CLF::CLFTypes::CLFEventType::ToolStarted;
+    ev.m_turnId = m_currentTurnId;   // UI 块身份 (turnId,callId)；旧调用为空保持兼容
     ev.m_callId = call.m_id;
     ev.m_name = call.m_name;
     ev.m_argsPreview = keyParam;
@@ -1158,6 +1161,7 @@ void CLFToolExecutor::emitToolFinished(const CLFToolResult& r, bool ok,
     if (!m_eventBus) return;
     CLF::CLFTypes::CLFAgentEvent ev;
     ev.m_type = CLF::CLFTypes::CLFEventType::ToolFinished;
+    ev.m_turnId = m_currentTurnId;   // UI 块身份 (turnId,callId)；旧调用为空保持兼容
     ev.m_callId = r.m_toolCallId;
     ev.m_name = r.m_name;
     ev.m_ok = ok;
@@ -1177,6 +1181,7 @@ void CLFToolExecutor::emitDiffPreview(const PreparedCall& pc) {
     if (!m_eventBus) return;
     CLF::CLFTypes::CLFAgentEvent ev;
     ev.m_type = CLF::CLFTypes::CLFEventType::DiffPreview;
+    ev.m_turnId = m_currentTurnId;
     ev.m_text = pc.previewFilePath;
     ev.m_lines = pc.previewDiffLines;
     ev.m_diffAdded = pc.previewAdded;

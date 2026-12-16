@@ -371,11 +371,17 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
         int gateCalls = 0;
         CLFToolExecutor executor(tools, policy, nullptr, stats, &fileService,
                                  &out, &out, &interrupt, &labels, &thinkingSec, &bus,
-                                 [&gateCalls]() { ++gateCalls; return true; });
+                                 [&gateCalls]() { ++gateCalls; return true; },
+                                 nullptr, {}, nullptr, "turn-ui-qa");
         std::vector<CLF::CLFTypes::CLFAgentEvent> finishedEvents;
+        bool startedHasTurnId = false;
         auto sub = bus.subscribe([&](const CLF::CLFTypes::CLFAgentEvent& ev) {
             if (ev.m_type == CLF::CLFTypes::CLFEventType::ToolFinished)
                 finishedEvents.push_back(ev);
+            if (ev.m_type == CLF::CLFTypes::CLFEventType::ToolStarted
+                && ev.m_turnId == std::string("turn-ui-qa")) {
+                startedHasTurnId = true;
+            }
         }, CLF::CLFTypes::ChannelPolicy::Lossless);
         CLF::CLFCore::CLFToolCall call;
         call.m_id = "call_img";
@@ -403,6 +409,9 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
         expect(finishedEvents.size() == 1u);
         expect(finishedEvents[0].m_images.size() == 1u);
         expect(finishedEvents[0].m_images[0].m_source == std::string("tool:read_file"));
+        // UI 视图合同（设计 v1.2 §13.3）：工具事件须带当前回合 turnId 供块身份使用。
+        expect(startedHasTurnId);
+        expect(finishedEvents[0].m_turnId == std::string("turn-ui-qa"));
     };
 
     "A2/A3 gate 拒绝或回调缺省 → fail-closed 软跳过，仍 success 文本提示"_test = [] {

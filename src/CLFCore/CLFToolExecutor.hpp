@@ -67,7 +67,10 @@ public:
                     std::function<bool()> imageInputAllowed = {},
                     CLFComputerUseManager* cuaManager = nullptr,
                     std::function<void(std::shared_ptr<CLFComputerUseAttempt>)> cuaAttemptObserver = {},
-                    CLFConsentManager* consentManager = nullptr);
+                    CLFConsentManager* consentManager = nullptr,
+                    // UI 视图身份（设计 v1.2 §13.3）：ToolStarted/ToolFinished/
+                    // DiffPreview 事件须带本回合 turnId（新增尾参默认空=旧调用兼容）。
+                    std::string currentTurnId = {});
     ~CLFToolExecutor();   // cpp 定义（unique_ptr<BatchProgressGuard> 需完整类型）
     CLFToolExecutor(CLFToolExecutor&&) = default;   // 引用成员可移（= 引用拷贝）；
                                                     // 拷贝构造保持删除（不可拷贝）
@@ -214,6 +217,7 @@ private:
     CLFComputerUseManager* m_cuaManager = nullptr;      // 非拥有；nullptr=未装配 CUA
     std::function<void(std::shared_ptr<CLFComputerUseAttempt>)> m_cuaAttemptObserver;
     CLFConsentManager* m_consentManager = nullptr;      // 非拥有；生产经 AgentLoop 会话授权模块
+    std::string m_currentTurnId;                        // 事件 turnId（UI 视图块身份；空=旧调用）
 
     // ---- 批次状态（beginBatch 重置；单线程批次假设——§3.4 提交游标/
     // 串行闸门内执行，天然串行安全）----

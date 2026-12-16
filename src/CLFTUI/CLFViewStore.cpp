@@ -2,6 +2,8 @@
 
 #include "CLFTUI/CLFViewStore.hpp"
 
+#include "CLFView/CLFViewText.hpp"
+
 namespace CLF::CLFTUI {
 
 using namespace CLF::CLFView;
@@ -71,6 +73,7 @@ void CLFViewStore::clearTransient() noexcept {
 void CLFViewStore::reset() {
     m_blocks.clear();
     m_index.clear();
+    m_rawAssistantText.clear();
     m_revision = 0;
     clearTransient();
 }
@@ -98,6 +101,9 @@ bool CLFViewStore::replaceActive(std::size_t index, const CLFViewBlock& incoming
     if (isTerminalStatus(current.m_status)) return false;   // 首个终态后冻结
     if (sameBlock(current, incoming)) return false;         // 同态重复不改 revision
     current = incoming;
+    if (isTerminalStatus(incoming.m_status)) {
+        m_rawAssistantText.erase(keyOf(incoming));          // final 替换后丢弃 raw 累积
+    }
     ++m_revision;
     clearTransient();
     return true;
@@ -112,12 +118,17 @@ bool CLFViewStore::applyAssistantDelta(const CLFViewEvent& ev) {
     if (it == m_index.end()) {
         incoming.m_kind = CLFViewBlockKind::Assistant;
         incoming.m_status = CLFViewBlockStatus::Streaming;
-        incoming.m_copyText = ev.m_text;
+        const std::string safe = CLFViewText::sanitizeUntrusted(ev.m_text);
+        incoming.m_copyText = safe;
         incoming.m_lines.clear();
-        if (!ev.m_text.empty()) {
-            incoming.m_lines.push_back(CLFViewLine{ev.m_text, ev.m_tone});
+        if (!safe.empty()) {
+            incoming.m_lines.push_back(CLFViewLine{safe, ev.m_tone});
         }
-        return insertNew(incoming);
+        if (insertNew(incoming)) {
+            m_rawAssistantText[keyOf(incoming)] = ev.m_text;
+            return true;
+        }
+        return false;
     }
 
     CLFViewBlock& current = m_blocks[it->second];
@@ -125,8 +136,12 @@ bool CLFViewStore::applyAssistantDelta(const CLFViewEvent& ev) {
     if (current.m_kind != CLFViewBlockKind::Assistant) return false;
     if (isTerminalStatus(current.m_status)) return false;
     if (ev.m_text.empty()) return false;
-    current.m_copyText += ev.m_text;
-    current.m_lines.assign(1, CLFViewLine{current.m_copyText, ev.m_tone});
+    // raw 跨 delta 累积后再整体净化：跨分片的 UTF-8 码点/控制序列也能正确处理。
+    std::string& raw = m_rawAssistantText[keyOf(current)];
+    raw += ev.m_text;
+    const std::string safe = CLFViewText::sanitizeUntrusted(raw);
+    current.m_copyText = safe;
+    current.m_lines.assign(1, CLFViewLine{safe, ev.m_tone});
     ++m_revision;
     clearTransient();
     return true;

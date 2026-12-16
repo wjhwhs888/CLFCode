@@ -1,0 +1,383 @@
+// qa_CLFUiProjector.cpp — UI V1-B 投影第一阶段：领域事件→CLFViewEvent（含接 Store）
+// 覆盖对话生命周期（User/Assistant 流式/final/中断/失败）与工具卡过渡投影、
+// 块身份/终态/净化接缝。正式 UI-VIEW/ID 全量 oracle（outcome/facts/diff/通知）
+// 待后端元数据与后续批次，不在此宣称整体 PASS。
+
+#include <boost/ut.hpp>
+
+#include <string>
+#include <vector>
+
+#include "CLFTUI/CLFViewStore.hpp"
+#include "CLFTypes/CLFEvents.hpp"
+#include "CLFView/CLFUiProjector.hpp"
+
+using namespace boost::ut;
+using CLF::CLFTUI::CLFViewStore;
+using CLF::CLFTypes::CLFAgentEvent;
+using CLF::CLFTypes::CLFEventType;
+using namespace CLF::CLFView;
+
+namespace {
+
+CLFAgentEvent turnStarted(const std::string& turnId, const std::string& text) {
+    CLFAgentEvent ev;
+    ev.m_type = CLFEventType::TurnStarted;
+    ev.m_turnId = turnId;
+    ev.m_text = text;
+    return ev;
+}
+
+CLFAgentEvent contentDelta(const std::string& turnId, const std::string& text) {
+    CLFAgentEvent ev;
+    ev.m_type = CLFEventType::ContentDelta;
+    ev.m_turnId = turnId;
+    ev.m_text = text;
+    return ev;
+}
+
+CLFAgentEvent turnFinished(const std::string& turnId, const std::string& text) {
+    CLFAgentEvent ev;
+    ev.m_type = CLFEventType::TurnFinished;
+    ev.m_turnId = turnId;
+    ev.m_text = text;
+    return ev;
+}
+
+CLFAgentEvent interrupted(const std::string& turnId, bool inputCommitted = true) {
+    CLFAgentEvent ev;
+    ev.m_type = CLFEventType::Interrupted;
+    ev.m_turnId = turnId;
+    ev.m_inputCommitted = inputCommitted;
+    return ev;
+}
+
+CLFAgentEvent turnFailed(const std::string& turnId, const std::string& errorText) {
+    CLFAgentEvent ev;
+    ev.m_type = CLFEventType::TurnFailed;
+    ev.m_turnId = turnId;
+    ev.m_errorText = errorText;
+    return ev;
+}
+
+CLFAgentEvent toolStarted(const std::string& turnId, const std::string& callId,
+                          const std::string& name, const std::string& preview) {
+    CLFAgentEvent ev;
+    ev.m_type = CLFEventType::ToolStarted;
+    ev.m_turnId = turnId;
+    ev.m_callId = callId;
+    ev.m_name = name;
+    ev.m_argsPreview = preview;
+    return ev;
+}
+
+CLFAgentEvent toolFinished(const std::string& turnId, const std::string& callId,
+                           const std::string& name, bool ok) {
+    CLFAgentEvent ev;
+    ev.m_type = CLFEventType::ToolFinished;
+    ev.m_turnId = turnId;
+    ev.m_callId = callId;
+    ev.m_name = name;
+    ev.m_ok = ok;
+    return ev;
+}
+
+bool contains(const std::string& haystack, const std::string& needle) {
+    return haystack.find(needle) != std::string::npos;
+}
+
+void feed(CLFViewStore& store, const std::vector<CLFViewEvent>& events) {
+    for (const auto& e : events) expect(store.apply(e));
+}
+
+} // anonymous namespace
+
+const boost::ut::suite<"CLFUiProjector"> tests = [] {
+    "TurnStarted → 一个 User 终态块：净化+分行+身份 user:<turnId>"_test = [] {
+        CLFUiProjector p;
+        CLFViewStore s;
+        auto out = p.project(turnStarted("turn-1", "a\r\nb\tc"));
+        expect(out.size() == 1_ul);
+        expect(out[0].m_kind == CLFViewEventKind::BlockClosed);
+        expect(out[0].m_revision == 1_u64);
+        expect(out[0].m_protocolVersion == kClfViewProtocolVersion);
+        const CLFViewBlock& b = out[0].m_block;
+        expect(b.m_blockId == std::string("user:turn-1"));
+        expect(b.m_turnId == std::string("turn-1"));
+        expect(b.m_kind == CLFViewBlockKind::User);
+        expect(b.m_status == CLFViewBlockStatus::Ok);
+        expect(b.m_copyText == std::string("a\nb   c"));
+        expect(b.m_lines.size() == 2_ul);
+        expect(b.m_lines.size() == 2_ul && b.m_lines[0].m_text == std::string("a"));
+        expect(b.m_lines.size() == 2_ul && b.m_lines[1].m_text == std::string("b   c"));
+        expect(!b.m_trusted);
+        expect(b.m_sanitizeAsData);
+        expect(p.revision() == 1_u64);
+        expect(p.currentTurnId() == std::string("turn-1"));
+
+        feed(s, out);
+        expect(s.blockCount() == 1_ul);
+        expect(s.blocks()[0].m_kind == CLFViewBlockKind::User);
+        expect(s.revision() == 1_u64);
+
+        // 空文本 TurnStarted 仍切换当前回合，但不造空 User 块
+        auto empty = p.project(turnStarted("turn-2", ""));
+        expect(empty.empty());
+        expect(p.currentTurnId() == std::string("turn-2"));
+        expect(p.revision() == 1_u64);
+    };
+
+    "ContentDelta 多次 → 同一 assistant 流式块累积；Store 合成预览"_test = [] {
+        CLFUiProjector p;
+        CLFViewStore s;
+        auto u = p.project(turnStarted("turn-1", "请回答"));
+        auto d1 = p.project(contentDelta("turn-1", "你"));
+        expect(d1.size() == 1_ul);
+        expect(d1[0].m_kind == CLFViewEventKind::AssistantDelta);
+        expect(d1[0].m_revision == 2_u64);
+        expect(d1[0].m_text == std::string("你"));
+        expect(d1[0].m_block.m_blockId == std::string("assistant:turn-1"));
+        expect(d1[0].m_block.m_turnId == std::string("turn-1"));
+        expect(d1[0].m_block.m_kind == CLFViewBlockKind::Assistant);
+        expect(d1[0].m_block.m_status == CLFViewBlockStatus::Streaming);
+
+        auto d2 = p.project(contentDelta("turn-1", "好"));
+        expect(d2.size() == 1_ul);
+        expect(d2[0].m_revision == 3_u64);
+        expect(p.revision() == 3_u64);
+
+        feed(s, u);
+        feed(s, d1);
+        feed(s, d2);
+        expect(s.blockCount() == 2_ul);   // user + assistant
+        const CLFViewBlock* live = s.findBlock("turn-1", "assistant:turn-1");
+        expect(live != nullptr);
+        if (live) {
+            expect(live->m_kind == CLFViewBlockKind::Assistant);
+            expect(live->m_status == CLFViewBlockStatus::Streaming);
+            expect(live->m_copyText == std::string("你好"));
+            expect(live->m_lines.size() == 1_ul && live->m_lines[0].m_text == std::string("你好"));
+        }
+        expect(s.revision() == 3_u64);
+    };
+
+    "TurnFinished final 全文替换流式块（不重复）；重复/迟到事件忽略；空 final 不建块"_test = [] {
+        CLFUiProjector p;
+        CLFViewStore s;
+        auto u = p.project(turnStarted("t-final", "q"));
+        auto d = p.project(contentDelta("t-final", "草稿"));
+        auto f = p.project(turnFinished("t-final", "最终全文\n第二行"));
+        expect(f.size() == 1_ul);
+        expect(f[0].m_kind == CLFViewEventKind::BlockClosed);
+        expect(f[0].m_revision == 3_u64);
+        expect(f[0].m_block.m_blockId == std::string("assistant:t-final"));
+        expect(f[0].m_block.m_turnId == std::string("t-final"));
+        expect(f[0].m_block.m_kind == CLFViewBlockKind::Assistant);
+        expect(f[0].m_block.m_status == CLFViewBlockStatus::Ok);
+        expect(f[0].m_block.m_copyText == std::string("最终全文\n第二行"));
+        expect(f[0].m_block.m_lines.size() == 2_ul);
+
+        feed(s, u); feed(s, d); feed(s, f);
+        expect(s.blockCount() == 2_ul);
+        expect(s.revision() == 3_u64);
+        const CLFViewBlock* fin = s.findBlock("t-final", "assistant:t-final");
+        expect(fin != nullptr && fin->m_status == CLFViewBlockStatus::Ok);
+        expect(fin != nullptr && fin->m_copyText == std::string("最终全文\n第二行"));
+        expect(fin != nullptr && fin->m_lines.size() == 2_ul);
+
+        // 终态后迟到 delta / 重复或冲突 final：projector 不再产出事件
+        expect(p.project(contentDelta("t-final", "late")).empty());
+        expect(p.project(turnFinished("t-final", "另一全文")).empty());
+        expect(s.blockCount() == 2_ul);
+        expect(s.revision() == 3_u64);
+        expect(s.blocks()[1].m_copyText == std::string("最终全文\n第二行"));
+
+        // 无 delta 直接 final（syncTurn 自 turnId 启动）→ 单个 assistant 终态块
+        CLFUiProjector direct;
+        auto only = direct.project(turnFinished("t-direct", "only final"));
+        expect(only.size() == 1_ul);
+        expect(only[0].m_kind == CLFViewEventKind::BlockClosed);
+        expect(only[0].m_block.m_status == CLFViewBlockStatus::Ok);
+        expect(only[0].m_block.m_copyText == std::string("only final"));
+
+        // 空 final + 无 delta：不造空 assistant 块并冻结迟到 delta
+        CLFUiProjector empty;
+        expect(empty.project(turnStarted("t-empty", "q")).size() == 1_ul);
+        expect(empty.project(turnFinished("t-empty", "")).empty());
+        expect(empty.project(contentDelta("t-empty", "late")).empty());
+    };
+
+    "Interrupted：未定稿 assistant 流式块收敛 Interrupted；后续 delta/final 忽略"_test = [] {
+        CLFUiProjector p;
+        CLFViewStore s;
+        auto u = p.project(turnStarted("t-int", "q"));
+        auto d = p.project(contentDelta("t-int", "部分"));
+        auto i = p.project(interrupted("t-int", true));
+        expect(i.size() == 1_ul);
+        expect(i[0].m_kind == CLFViewEventKind::BlockClosed);
+        expect(i[0].m_revision == 3_u64);
+        expect(i[0].m_block.m_blockId == std::string("assistant:t-int"));
+        expect(i[0].m_block.m_status == CLFViewBlockStatus::Interrupted);
+        expect(i[0].m_block.m_copyText == std::string("部分"));
+
+        feed(s, u); feed(s, d); feed(s, i);
+        const CLFViewBlock* b = s.findBlock("t-int", "assistant:t-int");
+        expect(b != nullptr && b->m_status == CLFViewBlockStatus::Interrupted);
+        expect(p.project(contentDelta("t-int", "late")).empty());
+        expect(p.project(turnFinished("t-int", "late final")).empty());
+
+        // 摘要期/预取消（inputCommitted=false 且无内容）不产生块
+        CLFUiProjector pre;
+        expect(pre.project(interrupted("t-pre", false)).empty());
+        expect(pre.revision() == 0_u64);
+    };
+
+    "TurnFailed：部分 assistant 收敛 Failed + 单个 FinalError（净化）；重复失败忽略"_test = [] {
+        CLFUiProjector p;
+        CLFViewStore s;
+        auto u = p.project(turnStarted("t-fail", "q"));
+        auto d = p.project(contentDelta("t-fail", "部分"));
+        auto f = p.project(turnFailed("t-fail", std::string("连接失败 \x1B[31mred")));
+        expect(f.size() == 2_ul);
+        expect(f[0].m_kind == CLFViewEventKind::BlockClosed);
+        expect(f[0].m_block.m_blockId == std::string("assistant:t-fail"));
+        expect(f[0].m_block.m_status == CLFViewBlockStatus::Failed);
+        expect(f[0].m_block.m_copyText == std::string("部分"));
+        expect(f[1].m_kind == CLFViewEventKind::FinalError);
+        expect(f[1].m_revision == 4_u64);
+        expect(f[1].m_block.m_blockId == std::string("error:t-fail"));
+        expect(f[1].m_block.m_turnId == std::string("t-fail"));
+        expect(f[1].m_block.m_kind == CLFViewBlockKind::Error);
+        expect(f[1].m_block.m_status == CLFViewBlockStatus::Failed);
+        expect(f[1].m_block.m_copyText == std::string("连接失败 \\x1B[31mred"));
+        expect(f[1].m_block.m_lines.size() == 1_ul);
+        expect(f[1].m_block.m_lines.size() == 1_ul
+               && f[1].m_block.m_lines[0].m_tone == CLFViewTone::Error);
+        expect(contains(f[1].m_block.m_title, "连接失败"));
+        expect(!contains(f[1].m_block.m_copyText, std::string("\x1B")));
+
+        feed(s, u); feed(s, d); feed(s, f);
+        expect(s.blockCount() == 3_ul);   // user + failed partial assistant + error
+        expect(s.blocks()[1].m_status == CLFViewBlockStatus::Failed);
+        expect(s.blocks()[2].m_kind == CLFViewBlockKind::Error);
+        expect(s.blocks()[2].m_status == CLFViewBlockStatus::Failed);
+        expect(s.blocks()[2].m_blockId == std::string("error:t-fail"));
+
+        expect(p.project(turnFailed("t-fail", "again")).empty());
+        expect(p.project(contentDelta("t-fail", "late")).empty());
+        expect(s.blockCount() == 3_ul);
+
+        // 无部分输出时 TurnFailed 只产生一个 FinalError
+        CLFUiProjector onlyErr;
+        auto e = onlyErr.project(turnFailed("t-only", "致命错误"));
+        expect(e.size() == 1_ul);
+        expect(e[0].m_kind == CLFViewEventKind::FinalError);
+        expect(e[0].m_block.m_blockId == std::string("error:t-only"));
+    };
+
+    "ToolStarted/ToolFinished：同一 tool:<callId> 卡就地收敛；安全净化；缺身份忽略"_test = [] {
+        CLFUiProjector p;
+        CLFViewStore s;
+        const auto started = toolStarted("t-tool", "c1", "read_file", "src/a.cpp");
+        auto o = p.project(started);
+        expect(o.size() == 1_ul);
+        expect(o[0].m_kind == CLFViewEventKind::BlockOpened);
+        expect(o[0].m_revision == 1_u64);
+        expect(o[0].m_block.m_blockId == std::string("tool:c1"));
+        expect(o[0].m_block.m_turnId == std::string("t-tool"));
+        expect(o[0].m_block.m_callId == std::string("c1"));
+        expect(o[0].m_block.m_kind == CLFViewBlockKind::ToolInvocation);
+        expect(o[0].m_block.m_status == CLFViewBlockStatus::Running);
+        expect(contains(o[0].m_block.m_title, "read_file"));
+        expect(contains(o[0].m_block.m_title, "src/a.cpp"));
+
+        auto finEv = toolFinished("t-tool", "c1", "read_file", true);
+        auto f = p.project(finEv);
+        expect(f.size() == 1_ul);
+        expect(f[0].m_kind == CLFViewEventKind::BlockClosed);
+        expect(f[0].m_revision == 2_u64);
+        expect(f[0].m_block.m_blockId == std::string("tool:c1"));
+        expect(f[0].m_block.m_status == CLFViewBlockStatus::Ok);
+        expect(contains(f[0].m_block.m_title, "read_file"));
+        expect(contains(f[0].m_block.m_title, "src/a.cpp"));   // 复用 Started 的安全目标
+
+        feed(s, o); feed(s, f);
+        expect(s.blockCount() == 1_ul);
+        expect(s.blocks()[0].m_status == CLFViewBlockStatus::Ok);
+        expect(s.revision() == 2_u64);
+
+        // 失败：legacy displayError fallback 经净化成 Error 数据行，状态 ✗
+        CLFUiProjector pf;
+        auto so = pf.project(toolStarted("t2", "c2", "execute_command", "echo hi"));
+        CLFAgentEvent bad = toolFinished("t2", "c2", "execute_command", false);
+        bad.m_displayError = std::string("boom \x1B[31mred");
+        auto bo = pf.project(bad);
+        expect(bo.size() == 1_ul);
+        expect(bo[0].m_block.m_status == CLFViewBlockStatus::Failed);
+        expect(contains(bo[0].m_block.m_title, "✗ "));
+        expect(contains(bo[0].m_block.m_title, "execute_command"));
+        expect(bo[0].m_block.m_lines.size() == 1_ul);
+        expect(bo[0].m_block.m_lines.size() == 1_ul
+               && bo[0].m_block.m_lines[0].m_text == std::string("boom \\x1B[31mred"));
+        expect(bo[0].m_block.m_lines.size() == 1_ul
+               && bo[0].m_block.m_lines[0].m_tone == CLFViewTone::Error);
+
+        // 警告保留为 Warning 行（成功也可有）
+        CLFUiProjector pw;
+        pw.project(toolStarted("t3", "c3", "execute_command", "echo warn"));
+        CLFAgentEvent warn = toolFinished("t3", "c3", "execute_command", true);
+        warn.m_warningText = "⚠ 危险命令提醒";
+        auto wo = pw.project(warn);
+        expect(wo.size() == 1_ul);
+        expect(wo[0].m_block.m_lines.size() == 1_ul);
+        expect(wo[0].m_block.m_lines.size() == 1_ul
+               && wo[0].m_block.m_lines[0].m_tone == CLFViewTone::Warning);
+        expect(wo[0].m_block.m_status == CLFViewBlockStatus::Ok);
+
+        // interrupted 错误类型 → Cancelled / ⏹
+        CLFUiProjector pc;
+        pc.project(toolStarted("t4", "c4", "read_file", "a"));
+        CLFAgentEvent cancel = toolFinished("t4", "c4", "read_file", false);
+        cancel.m_errorKind = "interrupted";
+        auto co = pc.project(cancel);
+        expect(co.size() == 1_ul);
+        expect(co[0].m_block.m_status == CLFViewBlockStatus::Cancelled);
+        expect(contains(co[0].m_block.m_title, "⏹ "));
+    };
+
+    "非投影事件/缺身份事件返回空且不推进 revision；reset 清回合/工具状态"_test = [] {
+        CLFUiProjector p;
+        CLFAgentEvent reasoning;
+        reasoning.m_type = CLFEventType::ReasoningDelta;
+        reasoning.m_turnId = "t1";
+        reasoning.m_text = "think";
+        expect(p.project(reasoning).empty());
+        CLFAgentEvent status;
+        status.m_type = CLFEventType::StatusChanged;
+        expect(p.project(status).empty());
+        CLFAgentEvent terr;
+        terr.m_type = CLFEventType::TurnError;
+        terr.m_turnId = "t1";
+        terr.m_text = "⚠ retry";
+        expect(p.project(terr).empty());
+        expect(p.revision() == 0_u64);
+
+        expect(p.project(contentDelta("", "x")).empty());
+        expect(p.project(toolStarted("", "c1", "read_file", "a")).empty());
+        expect(p.project(toolStarted("t1", "", "read_file", "a")).empty());
+        expect(p.project(toolFinished("t1", "", "read_file", true)).empty());
+        expect(p.revision() == 0_u64);
+
+        expect(p.project(toolStarted("t1", "c1", "read_file", "zzz-target")).size() == 1_ul);
+        expect(p.revision() == 1_u64);
+        p.reset();
+        expect(p.revision() == 0_u64);
+        expect(p.currentTurnId().empty());
+        auto after = p.project(toolFinished("t1", "c1", "read_file", true));
+        expect(after.size() == 1_ul);
+        expect(after[0].m_revision == 1_u64);
+        expect(!contains(after[0].m_block.m_title, "zzz-target"));   // reset 清掉已存目标
+    };
+};
+
+int main() {}

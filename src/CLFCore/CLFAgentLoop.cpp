@@ -537,7 +537,8 @@ CLFAgentLoop::ToolExecutionOutcome CLFAgentLoop::executeToolCalls(
                                  // 新登记的 Attempt 也必须立即取消，不能继续向目标派发。
                                  if (toCancel) (void)toCancel->cancel();
                              },
-                             &m_consentManager);
+                             &m_consentManager,
+                             m_currentTurnId);   // UI 视图块身份 (turnId,callId)
     ToolExecutionOutcome outcome;
     CLFToolScheduler scheduler(executor, m_config.m_maxParallelToolCalls);
     auto r = scheduler.schedule(toolCalls);

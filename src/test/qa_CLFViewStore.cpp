@@ -257,6 +257,40 @@ const boost::ut::suite<"CLFViewStore"> tests = [] {
         expect(direct.blocks()[0].m_copyText == std::string("only final"));
     };
 
+    "UI-ID-07b：流式分片跨 UTF-8/控制序列不误伤；m_copyText 始终净化不外泄控制字节"_test = [] {
+        CLFViewStore s;
+        // 把一个 3 字节 UTF-8 汉字拆成两片：中间态可为替换符，合流后应恢复为「中」。
+        expect(s.apply(deltaEvent("t-split", "\xE4")));
+        expect(s.blocks()[0].m_copyText == std::string("\xEF\xBF\xBD"));
+        expect(s.apply(deltaEvent("t-split", "\xB8\xAD")));
+        expect(s.blocks()[0].m_copyText == std::string("\xE4\xB8\xAD"));
+        expect(s.blockCount() == 1_ul);
+
+        // ESC 与后续 [31m 跨 delta：输出为可见 \x1B[31m，无原始 ESC 字节。
+        expect(s.apply(deltaEvent("t-split", "\x1B")));
+        expect(s.blocks()[0].m_copyText == std::string("\xE4\xB8\xAD\\x1B"));
+        expect(s.blocks()[0].m_copyText.find('\x1B') == std::string::npos);
+        expect(s.apply(deltaEvent("t-split", "[31mred")));
+        expect(s.blocks()[0].m_copyText == std::string("\xE4\xB8\xAD\\x1B[31mred"));
+        expect(s.blocks()[0].m_copyText.find('\x1B') == std::string::npos);
+        expect(s.blocks()[0].m_lines.size() == 1_ul);
+        expect(s.blocks()[0].m_lines[0].m_text == s.blocks()[0].m_copyText);
+
+        // final 全文替换并清 raw；重复 final 后仍保持净化终态
+        expect(s.apply(makeEvent(CLFViewEventKind::BlockClosed,
+            assistantFinal("t-split", "最终"))));
+        expect(s.blocks()[0].m_copyText == std::string("最终"));
+        expect(s.blockCount() == 1_ul);
+
+        // 直接以 delta 新建块也净化：单块 raw 控制字节不外泄
+        CLFViewStore d;
+        const std::string rawCtrl = std::string("\x1B[31mX") + std::string(1, '\0');
+        expect(d.apply(deltaEvent("t-raw", rawCtrl)));
+        expect(d.blocks()[0].m_copyText == std::string("\\x1B[31mX\\x00"));
+        expect(d.blocks()[0].m_copyText.find('\x1B') == std::string::npos);
+        expect(d.blocks()[0].m_copyText.find('\0') == std::string::npos);
+    };
+
     "UI-TR-01/02/03：瞬态只入槽不改内容 revision；成功清槽只留一块；失败仅一个 FinalError"_test = [] {
         CLFViewStore s;
         CLFViewEvent transientEv;
