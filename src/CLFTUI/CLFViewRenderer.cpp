@@ -134,6 +134,14 @@ std::vector<CLFViewRenderedLine> CLFViewRenderer::render(
                                 CLFViewTone::Normal, options);
                 break;
             }
+            case CLFViewBlockKind::CommandOutput: {
+                // 命令/斜杠响应：保持文字原行（无角色前缀/无额外缩进）；SGR 已在
+                // adapter 追加时剥为普通文本行，标题为空（不造命令成功符号）。
+                for (const auto& line : block.m_lines) {
+                    appendStyled(out, line.m_text, "", line.m_tone, options);
+                }
+                break;
+            }
             default: {
                 const CLFViewTone mainTone = toneForStatus(block.m_status);
                 if (!block.m_title.empty()) {

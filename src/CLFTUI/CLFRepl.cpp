@@ -696,11 +696,18 @@ void CLFRepl::submit(const std::string& input) {
     // 命令分发（/exit 须在此处执行 save，不能因渲染异常而跳过）
     bool handled = false;
     const std::string activeBeforeCommand = m_agent.getActiveSessionFile();
+    // rich：捕获命令经 output 的直接响应，不进 legacy 基础缓冲；随后作为有序
+    // CommandOutput 块追加到视图时间线（在 reset 之后，保留例如 /clear 的确认行）。
+    CLFTerminal* cmdRichTerminal =
+        m_viewAdapter ? dynamic_cast<CLFTerminal*>(m_output) : nullptr;
+    if (cmdRichTerminal) cmdRichTerminal->beginCommandCapture();
     try {
         handled = m_dispatcher->handle(input);
     } catch (const std::exception& e) {
         CLFLogger::instance().error(std::string("[Submit] dispatcher exception: ") + e.what());
     }
+    std::vector<std::string> capturedCommandLines;
+    if (cmdRichTerminal) capturedCommandLines = cmdRichTerminal->endCommandCapture();
 
     if (handled) {
         auto startsWithCommand = [&input](const char* cmd) {
@@ -758,6 +765,14 @@ void CLFRepl::submit(const std::string& input) {
         if (m_viewAdapter && (startsWithCommand("/clear") || startsWithCommand("/exit")
             || (startsWithCommand("/resume") && input.size() > std::string("/resume").size()))) {
             m_viewAdapter->reset();
+        }
+        if (m_viewAdapter && !capturedCommandLines.empty()) {
+            std::string cmdText;
+            for (const auto& line : capturedCommandLines) {
+                if (!cmdText.empty()) cmdText += "\n";
+                cmdText += line;
+            }
+            m_viewAdapter->appendCommandOutput(cmdText);
         }
         try {
             if (m_output) m_output->setStatus("");

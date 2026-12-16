@@ -142,6 +142,12 @@ public:
     void clearViewTranscript();
     std::size_t viewTranscriptLineCount() const;
 
+    // rich 命令响应捕获（仅 CLFRepl::submit 在 dispatcher->handle 外围调用）：
+    // 捕获期间 emitContent 写入独立缓冲，不写 legacy 基础内容缓冲；返回后由
+    // Repl 把整段响应作为有序 CommandOutput 块追加到 ViewStore。legacy 不调用。
+    void beginCommandCapture();
+    std::vector<std::string> endCommandCapture();
+
     // rich 转录层激活标志（由 CLFViewTerminalAdapter 构造/析构设置）：
     // 为 true 时 finishProgress 不再把 legacy 的 "● thought ... ↳ tool" 批量摘要
     // 追加到基础内容缓冲（避免其排在全部 view 行之前造成时序倒置）；仅清 progress。
@@ -167,6 +173,9 @@ private:
     std::vector<uint8_t> m_lineStyles;
     std::vector<std::string> m_viewLines;   // rich 视图转录层（仅 setViewTranscript 写）
     std::atomic<bool> m_richViewEnabled{false};
+    bool m_commandCaptureActive = false;
+    std::string m_commandCapturePending;
+    std::vector<std::string> m_commandCaptureLines;
     std::string  m_pendingLine;
     std::string  m_ansiBuf;   // 转义序列缓冲（跨 emitContent 调用——流式 chunk 边界安全）
     // Markdown 表格缓冲：连续以 | 开头的行暂存，遇非表行时对齐后一次性输出

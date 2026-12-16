@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "CLFTUI/CLFAnsi.hpp"
+#include "CLFTUI/CLFAnsiParser.hpp"
 #include "CLFTUI/CLFTerminal.hpp"
 #include "CLFView/CLFViewText.hpp"
 
@@ -112,6 +113,44 @@ void CLFViewTerminalAdapter::setDetailed(bool detailed) {
 bool CLFViewTerminalAdapter::isDetailed() const {
     std::lock_guard<std::mutex> lk(m_mutex);
     return m_detailed;
+}
+
+void CLFViewTerminalAdapter::appendCommandOutput(const std::string& text) {
+    if (text.empty()) return;
+    // 按 LF 切段（保留中间空行；不产生尾幽灵行）；去 SGR/控制后作为普通数据行。
+    std::vector<CLF::CLFView::CLFViewLine> lines;
+    std::string cur;
+    for (char c : text) {
+        if (c == '\r') continue;
+        if (c == '\n') {
+            lines.push_back(CLF::CLFView::CLFViewLine{
+                CLF::CLFView::CLFViewText::sanitizeUntrusted(CLFAnsiParser::strip(cur)),
+                CLF::CLFView::CLFViewTone::Normal});
+            cur.clear();
+        } else {
+            cur += c;
+        }
+    }
+    if (!cur.empty()) {
+        lines.push_back(CLF::CLFView::CLFViewLine{
+            CLF::CLFView::CLFViewText::sanitizeUntrusted(CLFAnsiParser::strip(cur)),
+            CLF::CLFView::CLFViewTone::Normal});
+    }
+    if (lines.empty()) return;
+
+    std::lock_guard<std::mutex> lk(m_mutex);
+    CLF::CLFView::CLFViewBlock b;
+    b.m_blockId = "command:" + std::to_string(++m_commandSeq);
+    b.m_kind = CLF::CLFView::CLFViewBlockKind::CommandOutput;
+    b.m_status = CLF::CLFView::CLFViewBlockStatus::Ok;
+    b.m_lines = std::move(lines);
+    b.m_trusted = true;
+    b.m_sanitizeAsData = false;
+    CLF::CLFView::CLFViewEvent ev;
+    ev.m_kind = CLF::CLFView::CLFViewEventKind::BlockClosed;
+    ev.m_block = std::move(b);
+    (void)m_store.apply(ev);
+    if (m_terminal) rerenderLocked();
 }
 
 } // namespace CLF::CLFTUI

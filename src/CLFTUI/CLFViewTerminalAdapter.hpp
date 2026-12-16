@@ -50,6 +50,11 @@ public:
     void setDetailed(bool detailed);
     bool isDetailed() const;
 
+    // rich 命令响应：把一段输出作为有序 CommandOutput 终态块追加到同一 store
+    // （在已有转录之后、后续回合之前），整份重渲染；不改 Projector/块模型。
+    // Repl 只传 CLFTerminal 命令捕获的原样纯文本（内部 strip ANSI + 净化）。
+    void appendCommandOutput(const std::string& text);
+
 private:
     void onEvent(const CLF::CLFTypes::CLFAgentEvent& ev);
     void rerenderLocked();
@@ -59,6 +64,7 @@ private:
     bool m_colorEnabled = false;
     bool m_detailed = false;   // Ctrl+O 投影（同一 store，不产生第二套块）
     bool m_verbose = false;    // ui.verbose 启动期 bool：工具安全 copyText 实时内联（仅 rich）
+    unsigned long long m_commandSeq = 0;   // CommandOutput 块单调身份（reset 后继续递增，不重用）
     CLF::CLFView::CLFUiProjector m_projector;
     CLFViewStore m_store;
     mutable std::mutex m_mutex;

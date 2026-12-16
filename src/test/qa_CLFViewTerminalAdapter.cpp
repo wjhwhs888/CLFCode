@@ -265,6 +265,77 @@ const boost::ut::suite<"CLFViewTerminalAdapter"> tests = [] {
             if (l.find("RAWCOPY-VERBOSE-DATA") != std::string::npos) ++count;
         expect(count == 1);  // detailed+verbose 不重复
     };
+
+    "rich 命令捕获：emitContent 暂存不进基础缓冲；endCommandCapture 返回原行并清空"_test = [] {
+        CLFTerminal terminal;
+        terminal.emitContent("banner\n");
+        terminal.beginCommandCapture();
+        terminal.emitContent("taskscheck · 运行中 · 7s\n");
+        terminal.emitContent("\x1B[36m帮助行\x1B[0m\n");
+        terminal.emitContent("tail-no-newline");
+        auto captured = terminal.endCommandCapture();
+        expect(captured.size() == 3_ul);
+        if (captured.size() == 3_ul) {
+            expect(captured[0] == std::string("taskscheck · 运行中 · 7s"));
+            expect(captured[1] == std::string("\x1B[36m帮助行\x1B[0m"));
+            expect(captured[2] == std::string("tail-no-newline"));
+        }
+        auto snap = terminal.contentSnapshot();
+        expect(snap.lines.size() == 1_ul && snap.lines[0] == std::string("banner"));
+        expect(terminal.endCommandCapture().empty());   // 非捕获态再次取为空
+        terminal.emitContent("after\n");
+        expect(terminal.contentSnapshot().lines.size() == 2_ul);   // 恢复普通基础缓冲路径
+    };
+
+    "CommandOutput 有序时间线：追加到已有转录之后、未来回合之前；剥 SGR 保留行；reset 清空且身份不复用"_test = [] {
+        CLFEventBus bus{false};
+        CLFTerminal terminal;
+        CLFViewTerminalAdapter adapter(&bus, &terminal, false);
+        send(bus, started("tcmd1", "hi"));
+        send(bus, finished("tcmd1", "hello"));
+        const auto before = terminal.contentSnapshot().lines;
+        expect(before.size() == 2_ul);
+
+        adapter.appendCommandOutput("\x1B[36m/tasks output\x1B[0m\r\n第二行\n");
+        const auto after = terminal.contentSnapshot().lines;
+        expect(after.size() == 4_ul);
+        if (after.size() == 4_ul) {
+            expect(after[0] == before[0] && after[1] == before[1]);
+            expect(after[2] == std::string("/tasks output"));
+            expect(after[3] == std::string("第二行"));
+        }
+        expect(adapter.store().blockCount() == 3_ul);
+        expect(adapter.store().blocks()[2].m_kind == CLF::CLFView::CLFViewBlockKind::CommandOutput);
+        expect(adapter.store().blocks()[2].m_status == CLF::CLFView::CLFViewBlockStatus::Ok);
+
+        // 后续真实回合的 User/Assistant 追加在命令响应之后（不再被基础缓冲倒置）。
+        send(bus, started("tcmd2", "next"));
+        send(bus, finished("tcmd2", "world"));
+        const auto nextTurn = terminal.contentSnapshot().lines;
+        expect(nextTurn.size() == 6_ul);
+        if (nextTurn.size() == 6_ul) {
+            expect(nextTurn[2] == std::string("/tasks output"));
+            expect(nextTurn[3] == std::string("第二行"));
+            expect(nextTurn[4] == std::string("> next"));
+            expect(nextTurn[5] == std::string("world"));
+        }
+        // Ctrl+O detailed 仍按时间线；CommandOutput 不加缩进/不重复
+        adapter.toggleDetailed();
+        const auto detailed = terminal.contentSnapshot().lines;
+        int cmdCount = 0;
+        for (const auto& l : detailed) if (l == std::string("/tasks output")) ++cmdCount;
+        expect(cmdCount == 1);
+        adapter.setDetailed(false);
+
+        adapter.reset();
+        expect(adapter.store().blockCount() == 0_ul);
+        expect(terminal.contentSnapshot().lines.empty());
+        adapter.appendCommandOutput("after reset\n");
+        expect(adapter.store().blockCount() == 1_ul);
+        expect(adapter.store().blocks()[0].m_blockId == std::string("command:2"));   // reset 不清 seq
+        expect(terminal.contentSnapshot().lines.size() == 1_ul);
+        expect(terminal.contentSnapshot().lines[0] == std::string("after reset"));
+    };
 };
 
 int main() {}

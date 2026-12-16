@@ -119,6 +119,20 @@ void CLFTerminal::emitContent(const std::string& text) {
     notifyActivity();  // A5 ⑨：模型内容输出 = 活动信号（静默判定重置）
     {
         std::lock_guard lock(m_mutex);
+        if (m_commandCaptureActive) {
+            // 命令响应（含 /help 受控 SGR / /tasks 多行）：原样暂存，不进入
+            // m_contentBuffer/m_pendingLine（避免与模型流式行/transcript 顺序混排）。
+            for (char c : text) {
+                if (c == '\r') continue;
+                if (c == '\n') {
+                    m_commandCaptureLines.push_back(m_commandCapturePending);
+                    m_commandCapturePending.clear();
+                } else {
+                    m_commandCapturePending += c;
+                }
+            }
+            goto enriched_refresh_only;
+        }
         if (!text.empty() && m_thinkingActive) {
             m_thinkingActive = false;
             m_thinkingElapsed = static_cast<int>(
@@ -161,8 +175,31 @@ void CLFTerminal::emitContent(const std::string& text) {
             }
         }
     }
+enriched_refresh_only:
     if (!m_refreshPending.exchange(true))
         requestRefresh();
+}
+
+void CLFTerminal::beginCommandCapture() {
+    std::lock_guard lock(m_mutex);
+    m_commandCaptureActive = true;
+    m_commandCapturePending.clear();
+    m_commandCaptureLines.clear();
+}
+
+std::vector<std::string> CLFTerminal::endCommandCapture() {
+    std::vector<std::string> out;
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_commandCaptureActive) return out;
+        if (!m_commandCapturePending.empty()) {
+            m_commandCaptureLines.push_back(std::move(m_commandCapturePending));
+            m_commandCapturePending.clear();
+        }
+        out.swap(m_commandCaptureLines);
+        m_commandCaptureActive = false;
+    }
+    return out;
 }
 
 void CLFTerminal::flushTable() {
@@ -573,6 +610,9 @@ void CLFTerminal::clearContent() {
     m_contentBuffer.clear();
     m_pendingLine.clear();
     m_viewLines.clear();
+    m_commandCaptureActive = false;
+    m_commandCapturePending.clear();
+    m_commandCaptureLines.clear();
 }
 
 void CLFTerminal::setViewTranscript(std::vector<std::string> lines) {
