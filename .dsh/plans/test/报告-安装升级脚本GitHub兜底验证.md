@@ -69,4 +69,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\qa_installer_fal
 
 ## 四、推送后公开入口与真升级补证
 
-公开入口验证与真实升级回退在提交推送后回填本节；GitHub 由 Gitee 自动同步，不单独推送 GitHub。
+- 本地提交 `b3c037e8229315820feb785710a2b6670bf3e6dd`；仅 `git push origin master` 到 Gitee。推送后 `git ls-remote origin refs/heads/master`、`git ls-remote github refs/heads/master` 均为该提交（GitHub 自动同步，未手动推 GitHub）。
+- 推送后公开 Gitee raw：`install.ps1` HTTP 200、23,181 字节、SHA-256 `470d41f42eead4c3ebc1765640b930a566d2dd2903bc187a8f971a13882c793b`；`upgrade.ps1` HTTP 200、6,441 字节、SHA-256 `fcea864142419c39cfc1a8b6878462474eb9dbe9c5b605e12d24f4d9cd7629d5`；均与本地工作脚本一致。GitHub raw 由 curl 多轮重试取到的两文件哈希同样与本地一致，但主机上仍出现偶发超时/重置，进一步印证内部回退不依赖 raw。
+- **真实升级全链回退**：以当前生产 `upgrade.ps1` 的临时副本仅把 Gitee raw 指向不可达环回；GitHub API/Release 保持真实生产端点。隔离安装目录放旧 `VERSION=v0.10.1`、假旧 exe、配置与历史哨兵。两宿主分别执行：
+
+| 宿主 | 升级壳退出 | 用时 | 最终 VERSION / exe `--version` | 官方 exe SHA-256 | 配置/历史哨兵 | TEMP 残留 |
+|---|---:|---:|---|---|---:|---:|
+| PowerShell 7.7.1 | 0 | 7.23s | v0.11.0 / v0.11.0 exit0 | 匹配官方包 | 均保留 | 0 |
+| Windows PowerShell 5.1 | 0 | 6.34s | v0.11.0 / v0.11.0 exit0 | 匹配官方包 | 均保留 | 0 |
+
+  这条真实链路实际经过：Gitee raw 安装器失败 → GitHub contents API 返回新安装器（base64 解码/标头验真）→ 执行安装器 → Gitee VERSION 失败 → GitHub `releases/latest` → GitHub Release 官方 ZIP → 校验/解压/替换/恢复哨兵。最终隔离 exe SHA-256 为 `E8AED15CE7068465D9B25E9F1FFA1D96B8C057138D80CA13F0A6699394AA6BA1`，用完删除隔离目录；真实用户安装仍为 `v0.11.0`，未修改。
