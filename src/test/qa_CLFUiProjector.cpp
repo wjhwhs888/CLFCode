@@ -794,9 +794,35 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
             expect(out.size() == 1_ul);
             if (!out.empty()) {
                 const auto& b = out[0].m_block;
-                expect(b.m_copyText == std::string("stdout (2 行):\nhi\nline2\nstderr (1 行):\nwarn\\x1B[31m"));
+                // 短 stdout 已由 compact 内联（block.lines），详情不再重复 stdout 文本。
+                expect(b.m_lines.size() == 2_ul);
+                expect(b.m_lines.size() == 2_ul && b.m_lines[0].m_text == std::string("hi")
+                       && b.m_lines[1].m_text == std::string("line2"));
+                expect(b.m_copyText == std::string("stderr (1 行):\nwarn\\x1B[31m"));
                 expect(b.m_copyText.find('\x1B') == std::string::npos);
                 expect(!contains(b.m_copyText, "RAWJSON"));
+            }
+        }
+        {
+            // 短 stdout 且 stderr 空：已内联 stdout 无需任何重复详情；不得回退 raw JSON。
+            CLFUiProjector p;
+            p.project(toolStarted("t-detail-s", "c-detail-s", "execute_command", "echo hello"));
+            CLFAgentEvent ev = toolFinished("t-detail-s", "c-detail-s", "execute_command", true);
+            CLF::CLFTypes::CLFToolOutcomeMeta m;
+            m.m_outcome = CLFToolOutcome::Success;
+            m.m_processExitCode = 0;
+            m.m_stdout = "hello\n";
+            m.m_stdoutLineCount = 1;
+            m.m_stderrLineCount = 0;
+            ev.m_toolOutcome = m;
+            ev.m_summary = R"({"success":true,"stdout":"RAWJSON-MUST-NOT-SHOW","stderr":""})";
+            auto out = p.project(ev);
+            expect(out.size() == 1_ul);
+            if (!out.empty()) {
+                const auto& b = out[0].m_block;
+                expect(b.m_copyText.empty());   // detailFromFacts 阻止 raw summary fallback
+                expect(b.m_lines.size() == 1_ul && b.m_lines[0].m_text == std::string("hello"));
+                expect(b.m_title == std::string("✓ execute_command echo hello · 退出 0 · 1 行"));
             }
         }
         {

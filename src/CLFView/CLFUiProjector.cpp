@@ -340,6 +340,7 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
     b.m_trusted = true;
     b.m_sanitizeAsData = false;
 
+    bool detailFromFacts = false;   // 已由结构化事实生成详情（含“短 stdout 已内联无需重复”的情况）
     if (ev.m_toolOutcome) {
         const CLF::CLFTypes::CLFToolOutcomeMeta& meta = *ev.m_toolOutcome;
         using CLF::CLFTypes::CLFToolOutcome;
@@ -399,22 +400,27 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
         // 替代 Ctrl+O/verbose 中原始 JSON summary；仍通过 copyText/净化/256KiB 预算。
         if (name == "execute_command"
             && meta.m_stdoutLineCount >= 0 && meta.m_stderrLineCount >= 0) {
+            detailFromFacts = true;
+            // 成功且 1–2 个非空 stdout 行已由 compact 内联展示（block.lines），详情不再
+            // 重复同一 stdout 文本；仅补 stderr 分区（若有）。其它情况输出完整两分区。
+            const bool stdoutAlreadyInline = meta.m_outcome == CLFToolOutcome::Success
+                && meta.m_stdoutLineCount >= 1 && meta.m_stdoutLineCount <= 2;
             std::string detail;
-            detail += "stdout (" + std::to_string(meta.m_stdoutLineCount) + " 行):";
-            if (meta.m_stdout.empty()) detail += " (空)\n";
-            else {
-                detail += "\n" + CLFViewText::sanitizeUntrusted(meta.m_stdout);
-                if (detail.back() != '\n') detail += "\n";
-            }
-            detail += "stderr (" + std::to_string(meta.m_stderrLineCount) + " 行):";
-            if (meta.m_stderr.empty()) detail += " (空)";
-            else {
-                detail += "\n" + CLFViewText::sanitizeUntrusted(meta.m_stderr);
+            auto appendSection = [&](const char* label, int count, const std::string& raw) {
+                if (!detail.empty()) detail += "\n";
+                detail += std::string(label) + " (" + std::to_string(count) + " 行):";
+                if (raw.empty()) detail += " (空)";
+                else detail += "\n" + CLFViewText::sanitizeUntrusted(raw);
+            };
+            if (!stdoutAlreadyInline) appendSection("stdout", meta.m_stdoutLineCount, meta.m_stdout);
+            if (!stdoutAlreadyInline || !meta.m_stderr.empty()) {
+                appendSection("stderr", meta.m_stderrLineCount, meta.m_stderr);
             }
             while (!detail.empty() && detail.back() == '\n') detail.pop_back();
             b.m_copyText = std::move(detail);
         } else if (name == "read_file" && meta.m_outcome == CLFToolOutcome::Success
                    && meta.m_readContentKnown) {
+            detailFromFacts = true;
             std::string detail = "content (";
             detail += meta.m_readReturnedLineCount >= 0
                 ? std::to_string(meta.m_readReturnedLineCount) : std::string("?");
@@ -519,7 +525,7 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
             }
         }
     }
-    if (!ev.m_summary.empty() && b.m_copyText.empty()) {
+    if (!ev.m_summary.empty() && b.m_copyText.empty() && !detailFromFacts) {
         b.m_copyText = CLFViewText::sanitizeUntrusted(ev.m_summary);
     }
     return {emit(CLFViewEventKind::BlockClosed, b)};
