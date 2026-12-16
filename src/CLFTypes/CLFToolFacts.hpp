@@ -102,6 +102,14 @@ struct CLFToolOutcomeMeta {
     int m_readTotalLineCount = -1;            // 文件总行数（仅可靠时给出）；-1=未知
     long long m_readSizeBytes = -1;           // 文件字节大小；-1=未知
     bool m_readTruncated = false;             // 返回内容只是文件的一部分
+
+    // —— 写操作 diff 事实（write_file/edit_file；成功且有预览时填充；否则 -1/空/false）——
+    // 仅复制后端已生成的安全预览行（已脱敏/截断）；不在此解析原始文件内容。
+    int m_diffAdded = -1;                     // 新增行数；-1=未知/不适用
+    int m_diffRemoved = -1;                   // 删除行数；-1=未知/不适用
+    int m_diffHunks = -1;                     // hunk 数；-1=未知/不适用
+    bool m_diffTruncated = false;             // 后端预览/diff 已截断（不显示精确完整摘要）
+    std::vector<std::string> m_diffLines;     // 后端预览文本行（含摘要行，无 ANSI 码；已净化前）
 };
 
 } // namespace CLF::CLFTypes

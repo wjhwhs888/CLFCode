@@ -749,6 +749,56 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
         b = produce("src/b2.cpp", 1, 1, 1, 1, 1024, false);
         expect(b.m_title == std::string("✓ read_file src/b2.cpp:1-1 · 1 行 · 1.0 KB"));
     };
+
+    "write diff 事实第一阶段：完整成功→标题 +A -R · N hunk；copyText 用安全预览非原始JSON；截断不猜计数并标详情截断"_test = [] {
+        using CLF::CLFTypes::CLFToolOutcome;
+        using CLF::CLFTypes::CLFToolFailureKind;
+        auto produce = [](bool truncated) -> CLFViewBlock {
+            CLFUiProjector p;
+            p.project(toolStarted("t-w", "c-w", "write_file", "src/a.cpp"));
+            CLFAgentEvent ev = toolFinished("t-w", "c-w", "write_file", true);
+            CLF::CLFTypes::CLFToolOutcomeMeta m;
+            m.m_outcome = CLFToolOutcome::Success;
+            m.m_failureKind = CLFToolFailureKind::None;
+            m.m_durationMs = 8;
+            m.m_operation = "update";
+            m.m_path = "src/a.cpp";
+            m.m_diffAdded = truncated ? 5 : 2;
+            m.m_diffRemoved = truncated ? 3 : 1;
+            m.m_diffHunks = truncated ? 2 : 1;
+            m.m_diffTruncated = truncated;
+            m.m_diffLines = {std::string("  ⎿  +2 -1 in 1 hunk"),
+                             std::string("+新行\x1B[31m"),
+                             std::string("-旧行"),
+                             std::string(" context")};
+            if (truncated) m.m_diffLines = {std::string("  ⎿  diff truncated"), std::string("+partial only")};
+            ev.m_toolOutcome = m;
+            ev.m_summary = R"({"success":true,"huge":"RAWJSON-MUST-NOT-BE-COMPACT-DETAIL"})";
+            auto out = p.project(ev);
+            expect(out.size() == 1_ul);
+            return out.empty() ? CLFViewBlock{} : out[0].m_block;
+        };
+
+        CLFViewBlock b = produce(false);
+        expect(b.m_status == CLFViewBlockStatus::Ok);
+        expect(b.m_title == std::string("✓ write_file src/a.cpp · +2 -1 · 1 hunk"));
+        expect(b.m_lines.empty());   // 第一阶段 compact 不展开 diff 全文
+        expect(contains(b.m_copyText, "⎿  +2 -1 in 1 hunk"));
+        expect(contains(b.m_copyText, "+新行"));
+        expect(contains(b.m_copyText, "-旧行"));
+        expect(b.m_copyText.find('\x1B') == std::string::npos);   // 预览行仍经净化
+        expect(!contains(b.m_copyText, "RAWJSON"));
+        expect(!b.m_detailTruncated);
+
+        CLFViewBlock t = produce(true);
+        expect(contains(t.m_title, "✓ write_file src/a.cpp"));
+        expect(!contains(t.m_title, "+5"));
+        expect(!contains(t.m_title, "hunk"));
+        expect(contains(t.m_copyText, "+partial only"));
+        expect(!contains(t.m_copyText, "RAWJSON"));
+        expect(t.m_detailTruncated);
+        expect(t.m_detailTruncateReason == std::string("后端截断"));
+    };
 };
 
 int main() {}

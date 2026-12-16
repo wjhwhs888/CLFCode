@@ -382,6 +382,33 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
             }
         }
 
+        // 写操作 diff 正式摘要（第一阶段：仅完整预览时显示后端计数；截断不猜）。
+        if (meta.m_outcome == CLFToolOutcome::Success && !meta.m_diffTruncated
+            && meta.m_diffAdded >= 0 && meta.m_diffRemoved >= 0) {
+            if (meta.m_diffAdded + meta.m_diffRemoved > 0) {
+                b.m_title += " · +" + std::to_string(meta.m_diffAdded)
+                           + " -" + std::to_string(meta.m_diffRemoved);
+                if (meta.m_diffHunks > 0) {
+                    b.m_title += " · " + std::to_string(meta.m_diffHunks)
+                               + (meta.m_diffHunks > 1 ? " hunks" : " hunk");
+                }
+            }
+        }
+        // 写操作成功且后端给了 diff 预览文本 → detailed/verbose 的 copyText 用安全
+        // 预览文本（经 sanitizeUntrusted），不再是原始 JSON；截断事实映射详情标记。
+        if (meta.m_outcome == CLFToolOutcome::Success && !meta.m_diffLines.empty()) {
+            std::string diffText;
+            for (const auto& raw : meta.m_diffLines) {
+                if (!diffText.empty()) diffText += "\n";
+                diffText += CLFViewText::sanitizeUntrusted(raw);
+            }
+            if (!diffText.empty()) {
+                b.m_copyText = std::move(diffText);
+                b.m_detailTruncated = meta.m_diffTruncated;
+                if (meta.m_diffTruncated) b.m_detailTruncateReason = "后端截断";
+            }
+        }
+
         // typed warnings 优先；仅 typed 缺省时回退 legacy warningText 原文。
         if (!meta.m_warnings.empty()) {
             for (const auto& w : meta.m_warnings) {
@@ -447,7 +474,7 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
             }
         }
     }
-    if (!ev.m_summary.empty()) {
+    if (!ev.m_summary.empty() && b.m_copyText.empty()) {
         b.m_copyText = CLFViewText::sanitizeUntrusted(ev.m_summary);
     }
     return {emit(CLFViewEventKind::BlockClosed, b)};

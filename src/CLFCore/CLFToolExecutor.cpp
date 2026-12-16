@@ -1327,6 +1327,18 @@ CLFToolExecutor::FinalizeOutcome CLFToolExecutor::finalize(
                                     out.result.m_content, call.m_name);
         enrichReadFileFacts(outcomeMeta, call.m_arguments, out.result.m_content,
                             !out.result.m_images.empty());
+        // 写操作 diff 事实：仅成功且 prepare 已产生预览时复制后端统计/安全文本行；
+        // 截断的预览只保留已截断标记，不用于精确完整摘要。无预览时保持 -1/空。
+        if (toolOk && pc.isWriteTool && pc.previewHasDiffLines) {
+            outcomeMeta.m_diffAdded = pc.previewAdded;
+            outcomeMeta.m_diffRemoved = pc.previewRemoved;
+            outcomeMeta.m_diffHunks = pc.previewHunks;
+            outcomeMeta.m_diffTruncated = pc.previewDiffTruncated;
+            outcomeMeta.m_diffLines.reserve(pc.previewDiffLines.size());
+            for (const auto& entry : pc.previewDiffLines) {
+                outcomeMeta.m_diffLines.push_back(entry.first);
+            }
+        }
         if (pc.isCuaTool && !cuaView.status.empty()) {
             const std::string tail = "(" + pc.keyParam + ")";
             if (cuaView.status == "captured") {
