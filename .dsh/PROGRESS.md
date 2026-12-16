@@ -5,6 +5,7 @@
 
 ## 当前阶段
 
+- **UI 线：Round38 最终复核（2026-12-16）**：`get_goal` → active，roundsStarted38/max40；HEAD `c9e5b90` 与 origin/master 0/0、工作区干净。再次全量 `ctest --test-dir build -C Debug --output-on-failure -j6` **84/84 passed，11.86s** exit0；`--version` v0.13.1；运行中 CLFCode 进程0。**无新代码功能，目标仍未完成不能complete**；矩阵与 Round37 交接核对为最新状态，剩余见报告缺口/正式90项/人工签认。
 - **UI 线：Round37 最终交接核对（2026-12-16，文档/卫生）**：矩阵追加「Round37 最终交接核对」：master==origin/master（0 0）@`3483a6b`；无运行中 CLFCode 进程；`%TEMP%/clf_ui_smoke*.json` 遗留0；scratch `testCLFCode/ui_test/tmp` 已删；无 API Key/canary 入库；`rich-*` 开发者 CUA 证据 **14目录/35 png**。最近代码/测试提交 `e142478`，其后仅证据/文档；Round36 同代码树全量 **84/84 passed，11.76s**、`--version` v0.13.1。**目标 active 未完成，不能 complete；无基础设施阻断，仅剩余 plain/完整DiffCard/详情、progress observer/typed notice tap、多active压力/配置组合、正式90项与人工UI-M 未完成。** 本轮无代码改动；报告/矩阵与 PROGRESS/索引同步提交。
 - **UI 线：Round36 状态矩阵复核刷新（2026-12-16，文档）**：更新 `.dsh/plans/test/报告-UI界面信息显示优化-阶段状态对照.md` 吸收后续真实证据：颜色实测矩阵 auto on/off、always 无NO_COLOR on绿、always+NO_COLOR off ASCII、never off ASCII（非整屏单色）；verbose=true真机原始json内联、/help有序CommandOutput、命令输入不回显/快捷键仅自动文本断言；真实混合1子代理+1后台计数/F2两行升序/递减全空；配置 activity_bar=false/verbose=true 已真机，其余legacy/plain等未测。Round36 复核全量 ctest **84/84 passed，11.76s**、exit0；`--version` v0.13.1；HEAD db8eb4a。目标仍未完成不能complete：plain/完整DiffCard/详情、progress observer/typed notice tap、多active/取消压力/正式90项与人工签认未完成。
 - **UI 线：color=always + NO_COLOR 非空抑制优先级真机（2026-12-16）**：临时 `--config %TEMP%` 仅 `ui.color="always"`，保留会话 NO_COLOR 非空；日志 `render_mode=rich color=off activity_bar=on verbose=off`。真实 local deepseek-flash read_file VERSION → ASCII `[OK] read_file VERSION:1-1 · 1 行 · 9 B` 无绿色 tone；/exit正常；temp已删。对照 always 无NO_COLOR→color=on绿色✓，确认 NO_COLOR 优先抑制。config README always 描述更新。证据 `testCLFCode/ui_test/results/rich-color-always-nocolor-smoke-20261216/`（1png+README）；报告 `.dsh/plans/test/报告-UI界面信息显示优化-always-NO_COLOR抑制冒烟.md`。未测 --no-color CLI/非TTY always/Warning-Error-Muted逐色；无代码改动沿用 e142478 ctest84/84 12.03s、v0.13.1。下一步最终状态核对或继续真实缺口。
@@ -107,6 +108,8 @@
 | 升级配置缺失字段补齐 | 已批准并执行 | 已批准并执行 | `test/archive/归档-报告-升级配置缺失字段补齐验证.md` | 已完成并验证（2026-12-16） |
 
 ## 验证基线与记录
+
+- **UI Round38 最终复核（2026-12-16）**：全量 ctest **84/84 passed，11.86s** exit0、`--version` v0.13.1；master==origin @c9e5b90，clean；运行CLFCode进程0。无功能改动，目标active未完成。
 
 - **UI Round37 最终交接核对（2026-12-16）**：HEAD `3483a6b` 与 origin 同步；status干净；CLFCode进程 none；`clf_ui_smoke*.json` 遗留0；rich-*证据14目录/35png；version v0.13.1。沿用 Round36 全量84/84 11.76s。文档卫生核对，不改代码/行为；目标 active 未完成。
 
