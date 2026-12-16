@@ -57,7 +57,9 @@ CLFViewBlock makeSubagentNoticeBlock(const CLFSubagentNoticeInput& input) {
         while (pos < safe.size()) {
             const std::size_t nl = safe.find('\n', pos);
             const std::size_t end = nl == std::string::npos ? safe.size() : nl;
-            b.m_lines.push_back(CLFViewLine{safe.substr(pos, end - pos), CLFViewTone::Normal});
+            // 结果正文作为次要信息显式 Muted：color-on 时灰色可读，且明确发射
+            // 灰+reset，避免复用前一行 Success 绿 tone 的终端样式延续（Round49真机观察）。
+            b.m_lines.push_back(CLFViewLine{safe.substr(pos, end - pos), CLFViewTone::Muted});
             if (nl == std::string::npos) break;
             pos = nl + 1;
             if (pos == safe.size()) break;   // 末尾换行不造空幽灵行

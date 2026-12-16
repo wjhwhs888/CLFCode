@@ -357,6 +357,12 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         int bodyLines = 0;
         for (const auto& l : rich) if (l.m_text == "  第一行" || l.m_text == "  第二行\\x1B[31m") ++bodyLines;
         expect(bodyLines == 2);
+        // Round49 color-on 真机见正文被前一行 Success 绿继承→正文显式 Muted：纯文本仍同字，语义tone灰。
+        expect(b.m_lines[0].m_tone == CLFViewTone::Muted && b.m_lines[1].m_tone == CLFViewTone::Muted);
+        for (const auto& l : rich) {
+            if (l.m_text == "  第一行" || l.m_text.rfind("  第二行", 0) == 0)
+                expect(l.m_tone == CLFViewTone::Muted);
+        }
         auto ascii = CLFViewRenderer::render(v, CLFViewRenderOptions{80, false, true, false});
         expect(ascii[0].m_text.rfind("[OK] 子任务结果", 0) == 0);
 
