@@ -48,6 +48,39 @@ std::string firstLine(const std::string& safe) {
     return nl == std::string::npos ? safe : safe.substr(0, nl);
 }
 
+CLFViewBlock makeErrorBlock(const std::string& turnId, const std::string& rawError) {
+    const std::string safe = CLFViewText::sanitizeUntrusted(rawError);
+    CLFViewBlock err;
+    err.m_blockId = "error:" + turnId;
+    err.m_turnId = turnId;
+    err.m_kind = CLFViewBlockKind::Error;
+    err.m_status = CLFViewBlockStatus::Failed;
+    err.m_title = "✗ " + CLFViewText::truncateToWidth(firstLine(safe), 80);
+    err.m_copyText = safe;
+    err.m_lines = splitToneLines(safe, CLFViewTone::Error);
+    err.m_trusted = false;
+    err.m_sanitizeAsData = true;
+    return err;
+}
+
+// 瞬态槽为单行：首尾空白去除，内部连续空白（含换行）折叠为一个空格。
+std::string toSingleStatusLine(const std::string& safe) {
+    std::string out;
+    bool pendingSpace = false;
+    for (char ch : safe) {
+        if (ch == ' ' || ch == '\n' || ch == '\t' || ch == '\r') {
+            if (!out.empty()) pendingSpace = true;
+            continue;
+        }
+        if (pendingSpace) {
+            out.push_back(' ');
+            pendingSpace = false;
+        }
+        out.push_back(ch);
+    }
+    return out;
+}
+
 std::string makeToolTitle(const char* prefix, const std::string& nameRaw,
                           const std::string& targetSafe) {
     std::string title(prefix);
@@ -66,6 +99,7 @@ void CLFUiProjector::reset() {
     m_turnId.clear();
     m_assistantText.clear();
     m_assistantFinalized = false;
+    m_errorBlockEmitted = false;
     m_toolTargets.clear();
 }
 
@@ -83,6 +117,7 @@ void CLFUiProjector::syncTurn(const std::string& turnId) {
     m_turnId = turnId;
     m_assistantText.clear();
     m_assistantFinalized = false;
+    m_errorBlockEmitted = false;
     m_toolTargets.clear();
 }
 
@@ -106,6 +141,7 @@ std::vector<CLFViewEvent> CLFUiProjector::onTurnStarted(const CLFAgentEvent& ev)
     m_turnId = ev.m_turnId;
     m_assistantText.clear();
     m_assistantFinalized = false;
+    m_errorBlockEmitted = false;
     m_toolTargets.clear();
 
     std::vector<CLFViewEvent> out;
@@ -179,21 +215,39 @@ std::vector<CLFViewEvent> CLFUiProjector::onTurnFailed(const CLFAgentEvent& ev) 
         out.push_back(emit(CLFViewEventKind::BlockClosed, partial));
     }
 
-    const std::string turnId = !ev.m_turnId.empty() ? ev.m_turnId : m_turnId;
-    const std::string safe = CLFViewText::sanitizeUntrusted(ev.m_errorText);
-    CLFViewBlock err;
-    err.m_blockId = "error:" + turnId;
-    err.m_turnId = turnId;
-    err.m_kind = CLFViewBlockKind::Error;
-    err.m_status = CLFViewBlockStatus::Failed;
-    const std::string line = firstLine(safe);
-    err.m_title = "✗ " + CLFViewText::truncateToWidth(line, 80);
-    err.m_copyText = safe;
-    err.m_lines = splitToneLines(safe, CLFViewTone::Error);
-    err.m_trusted = false;
-    err.m_sanitizeAsData = true;
-    out.push_back(emit(CLFViewEventKind::FinalError, err));
+    if (!m_errorBlockEmitted) {
+        const std::string turnId = !ev.m_turnId.empty() ? ev.m_turnId : m_turnId;
+        m_errorBlockEmitted = true;
+        out.push_back(emit(CLFViewEventKind::FinalError,
+                           makeErrorBlock(turnId, ev.m_errorText)));
+    }
     return out;
+}
+
+std::vector<CLFViewEvent> CLFUiProjector::onTurnError(const CLFAgentEvent& ev) {
+    using CLF::CLFTypes::CLFNoticeClass;
+    if (ev.m_noticeClass == CLFNoticeClass::None
+        || ev.m_noticeClass == CLFNoticeClass::HistoryNotice
+        || ev.m_text.empty()) {
+        return {};
+    }
+    if (ev.m_noticeClass == CLFNoticeClass::TransientStatus) {
+        // 只进独立单行状态槽：不建块、不改内容 revision；成功/终态由 Store 清槽。
+        const std::string single = toSingleStatusLine(CLFViewText::sanitizeUntrusted(ev.m_text));
+        if (single.empty()) return {};
+        CLFViewEvent slot;
+        slot.m_revision = nextRevision();
+        slot.m_kind = CLFViewEventKind::TransientStatus;
+        slot.m_text = single;
+        slot.m_tone = CLFViewTone::Warning;
+        return {slot};
+    }
+    // FinalError：落 error:<turnId> 终态错误块（同一失败随后若来 TurnFailed 不再重复块）。
+    if (!ev.m_turnId.empty()) syncTurn(ev.m_turnId);
+    const std::string turnId = !ev.m_turnId.empty() ? ev.m_turnId : m_turnId;
+    if (turnId.empty() || m_errorBlockEmitted) return {};
+    m_errorBlockEmitted = true;
+    return {emit(CLFViewEventKind::FinalError, makeErrorBlock(turnId, ev.m_text))};
 }
 
 std::vector<CLFViewEvent> CLFUiProjector::onToolStarted(const CLFAgentEvent& ev) {
@@ -314,6 +368,7 @@ std::vector<CLFViewEvent> CLFUiProjector::project(const CLFAgentEvent& ev) {
         case CLFEventType::TurnFinished: return onTurnFinished(ev);
         case CLFEventType::Interrupted: return onInterrupted(ev);
         case CLFEventType::TurnFailed: return onTurnFailed(ev);
+        case CLFEventType::TurnError: return onTurnError(ev);
         case CLFEventType::ToolStarted: return onToolStarted(ev);
         case CLFEventType::ToolFinished: return onToolFinished(ev);
         default: return {};

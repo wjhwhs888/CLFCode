@@ -488,6 +488,99 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
         }
         expect(sawCapturedNote);
     };
+
+    "TurnError：仅按后端 CLFNoticeClass——TransientStatus 只进单行槽不建块；FinalError 落一个错误块并去重 TurnFailed"_test = [] {
+        using CLF::CLFTypes::CLFNoticeClass;
+        CLFUiProjector p;
+        CLFViewStore s;
+        auto u = p.project(turnStarted("t1", "q"));
+        CLFAgentEvent wait;   // 重试等待：TransientStatus
+        wait.m_type = CLFEventType::TurnError;
+        wait.m_turnId = "t1";
+        wait.m_text = "\n⚠ 网络错误  — retry 1/3\n";
+        wait.m_noticeClass = CLFNoticeClass::TransientStatus;
+        auto tr = p.project(wait);
+        expect(tr.size() == 1_ul);
+        expect(tr[0].m_kind == CLFViewEventKind::TransientStatus);
+        expect(tr[0].m_revision == 2_u64);
+        expect(tr[0].m_text == std::string("⚠ 网络错误 — retry 1/3"));
+        expect(tr[0].m_text.find('\n') == std::string::npos);
+        expect(tr[0].m_block.m_blockId.empty());   // TransientStatus 无块载荷
+
+        feed(s, u);          // Store content revision 1 / 1 block
+        expect(!s.apply(tr[0]));
+        expect(s.blockCount() == 1_ul);
+        expect(s.revision() == 1_u64);   // 瞬态不推进内容 revision
+        expect(s.transientStatus() == std::string("⚠ 网络错误 — retry 1/3"));
+        expect(s.transientTone() == CLFViewTone::Warning);
+
+        // 重试成功后的最终回答：清槽，只留正常块
+        auto fin = p.project(turnFinished("t1", "成功"));
+        expect(fin.size() == 1_ul);
+        expect(fin[0].m_block.m_status == CLFViewBlockStatus::Ok);
+        feed(s, fin);
+        expect(s.blockCount() == 2_ul);
+        expect(s.revision() == 2_u64);
+        expect(s.transientStatus().empty());
+        expect(s.transientTone() == CLFViewTone::Normal);
+
+        // FinalError TurnError（致命 HTTP/Stream error）→ error 块；随后 TurnFailed 不重复 error 块
+        CLFUiProjector pf;
+        CLFViewStore sf;
+        auto uf = pf.project(turnStarted("t2", "q"));            // rev1 User
+        auto df = pf.project(contentDelta("t2", "部分"));         // rev2 delta
+        CLFAgentEvent fatalEv;
+        fatalEv.m_type = CLFEventType::TurnError;
+        fatalEv.m_turnId = "t2";
+        fatalEv.m_text = std::string("HTTP 401 \x1B[31mUnauthorized");
+        fatalEv.m_noticeClass = CLFNoticeClass::FinalError;
+        auto er = pf.project(fatalEv);                            // rev3 error block
+        expect(er.size() == 1_ul);
+        expect(er[0].m_kind == CLFViewEventKind::FinalError);
+        expect(er[0].m_revision == 3_u64);
+        expect(er[0].m_block.m_blockId == std::string("error:t2"));
+        expect(er[0].m_block.m_kind == CLFViewBlockKind::Error);
+        expect(er[0].m_block.m_status == CLFViewBlockStatus::Failed);
+        expect(er[0].m_block.m_copyText == std::string("HTTP 401 \\x1B[31mUnauthorized"));
+
+        auto tf = pf.project(turnFailed("t2", "HTTP 401 Unauthorized"));
+        expect(tf.size() == 1_ul);                                // 只收敛未定稿 assistant，不再发 error
+        expect(tf[0].m_kind == CLFViewEventKind::BlockClosed);
+        expect(tf[0].m_block.m_blockId == std::string("assistant:t2"));
+        expect(tf[0].m_block.m_status == CLFViewBlockStatus::Failed);
+        expect(tf[0].m_revision == 4_u64);
+
+        feed(sf, uf); feed(sf, df); feed(sf, er); feed(sf, tf);
+        expect(sf.blockCount() == 3_ul);   // user + failed partial assistant + 单个 error
+        expect(sf.blocks()[2].m_blockId == std::string("error:t2"));
+        expect(sf.revision() == 4_u64);
+        expect(pf.project(turnFailed("t2", "again")).empty());
+
+        // 无部分输出的致命 TurnError + TurnFailed：最终只有 Error 块，TurnFailed 不产出
+        CLFUiProjector p2;
+        expect(p2.project(turnStarted("t3", "q")).size() == 1_ul);
+        CLFAgentEvent fatalEv2;
+        fatalEv2.m_type = CLFEventType::TurnError;
+        fatalEv2.m_turnId = "t3";
+        fatalEv2.m_text = "Too many errors";
+        fatalEv2.m_noticeClass = CLFNoticeClass::FinalError;
+        expect(p2.project(fatalEv2).size() == 1_ul);
+        expect(p2.revision() == 2_u64);
+        expect(p2.project(turnFailed("t3", "Too many errors")).empty());
+        expect(p2.revision() == 2_u64);
+
+        // None / HistoryNotice 不投影（旧事件/历史不落瞬态/错误块）
+        CLFUiProjector pn;
+        CLFAgentEvent unclassified;
+        unclassified.m_type = CLFEventType::TurnError;
+        unclassified.m_turnId = "t9";
+        unclassified.m_text = "⚠ retry";
+        unclassified.m_noticeClass = CLFNoticeClass::None;
+        expect(pn.project(unclassified).empty());
+        unclassified.m_noticeClass = CLFNoticeClass::HistoryNotice;
+        expect(pn.project(unclassified).empty());
+        expect(pn.revision() == 0_u64);
+    };
 };
 
 int main() {}

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "CLFTypes/CLFTypes.hpp"
+#include "CLFTypes/CLFToolFacts.hpp"   // CLFNoticeClass（TurnError 类型化分类）
 #include "CLFTypes/CLFSessionUsage.hpp"
 #include "CLFTypes/ICLFOutput.hpp"
 #include "CLFCore/CLFContext.hpp"
@@ -269,7 +270,8 @@ private:
     // m_output->setStatusKind 直调）
     void emitStatus(CLF::CLFTypes::ICLFOutput::StatusKind kind);
     // 分册 4 渲染切轨：回合内错误/重试文案发射（TurnError 事件）
-    void emitTurnError(const std::string& text, bool isErrorChannel);
+    void emitTurnError(const std::string& text, bool isErrorChannel,
+                       CLF::CLFTypes::CLFNoticeClass noticeClass);
 
     // 注入系统身份提示词（构造时 + /clear 后调用）
     void injectSystemPrompt();

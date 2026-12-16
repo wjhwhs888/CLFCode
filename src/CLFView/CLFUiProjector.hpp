@@ -10,8 +10,11 @@
 //     tool:<callId> 运行/终态块（Running→Ok/Failed/Cancelled）；文案只做安全净化，
 //     尚不消费 CLFToolOutcomeMeta（Outcome/耗时/统计/Diff 待后端事实字段批次）。
 //     失败诊断暂用 legacy displayError/summary 摘要行（fallback）。
-//   - 其余事件（ReasoningDelta/StatusChanged/TodoUpdated/TurnError/DiffPreview/
-//     History*）暂不投影；TurnError 分类需后端类型化字段后接入。
+//   - TurnError：只认后端 CLFNoticeClass——TransientStatus→一条 TransientStatus
+//     视图事件（单行瞬态槽，不落块）；FinalError→一个 error:<turnId> 终态错误块；
+//     None/HistoryNotice 不投影。TurnFailed 后到时不重复 error 块。
+//   - 其余事件（ReasoningDelta/StatusChanged/TodoUpdated/DiffPreview/History*）
+//     暂不投影；通知类待类型化 tap。
 //   - 需 ev.m_turnId（工具事件由 ToolExecutor 新填 turnId）；无身份事件忽略。
 //
 // example:
@@ -61,6 +64,7 @@ private:
     std::vector<CLFViewEvent> onTurnFinished(const CLF::CLFTypes::CLFAgentEvent& ev);
     std::vector<CLFViewEvent> onInterrupted(const CLF::CLFTypes::CLFAgentEvent& ev);
     std::vector<CLFViewEvent> onTurnFailed(const CLF::CLFTypes::CLFAgentEvent& ev);
+    std::vector<CLFViewEvent> onTurnError(const CLF::CLFTypes::CLFAgentEvent& ev);
     std::vector<CLFViewEvent> onToolStarted(const CLF::CLFTypes::CLFAgentEvent& ev);
     std::vector<CLFViewEvent> onToolFinished(const CLF::CLFTypes::CLFAgentEvent& ev);
 
@@ -72,6 +76,7 @@ private:
     std::string m_turnId;
     std::string m_assistantText;          // 当前回合 raw delta 累积（final 替换）
     bool m_assistantFinalized = false;
+    bool m_errorBlockEmitted = false;     // TurnError(FinalError) 已落 error:<turnId>，TurnFailed 不重复
     std::map<ToolKey, std::string> m_toolTargets;   // 已净化 argsPreview，供终态复用
 };
 

@@ -336,7 +336,7 @@ CLFTurnOutcome CLFAgentLoop::runTurnEx(const CLFTurnInput& input) {
             emitTurnError("\n✗ Exception: " + std::string(e.what())
                 + " — retry " + std::to_string(consecutiveErrors)
                 + "/" + std::to_string(CLFRetryPolicy::kMaxRetries) + "\n",
-                false);
+                false, CLF::CLFTypes::CLFNoticeClass::TransientStatus);
             // 可中断等待
             for (int w = 0; w < 20 && !m_interrupted; ++w)
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -690,7 +690,8 @@ CLFAgentLoop::TurnRequestResult CLFAgentLoop::streamRequest(const std::string& b
 
     // 错误处理
     if (hadError) {
-        emitTurnError("Stream error: " + errorMsg, true);
+        emitTurnError("Stream error: " + errorMsg, true,
+                      CLF::CLFTypes::CLFNoticeClass::FinalError);
         emitStatus(CLF::CLFTypes::ICLFOutput::StatusKind::Error);
         return {TurnRequestResult::Action::ReturnError, errorMsg, {}};
     }
@@ -869,7 +870,8 @@ CLFAgentLoop::TurnRequestResult CLFAgentLoop::httpErrorResult(const std::string&
     if (!m_imageFallbackUsed && m_lastRequestHadImages && isImageFallbackError(error)) {
         m_imageFallbackUsed = true;
         CLFLogger::instance().warn("[Image] request rejected, retrying once without images");
-        emitTurnError("\n⚠ 图片请求被拒 — 已剥离图片重试一次\n", false);
+        emitTurnError("\n⚠ 图片请求被拒 — 已剥离图片重试一次\n", false,
+                      CLF::CLFTypes::CLFNoticeClass::TransientStatus);
         return {TurnRequestResult::Action::Retry, {}, {}};
     }
     switch (handleHttpError(error, consecutiveErrors)) {
@@ -1335,7 +1337,7 @@ bool CLFAgentLoop::restoreSession(const std::string& filePath) {
 CLFAgentLoop::HttpErrorAction CLFAgentLoop::handleHttpError(
     const std::string& error, int& consecutiveErrors) {
     if (CLFRetryPolicy::isFatalHttpError(error)) {
-        emitTurnError(error, true);
+        emitTurnError(error, true, CLF::CLFTypes::CLFNoticeClass::FinalError);
         emitStatus(CLF::CLFTypes::ICLFOutput::StatusKind::Error);
         return HttpErrorAction::ReturnError;
     }
@@ -1348,7 +1350,7 @@ CLFAgentLoop::HttpErrorAction CLFAgentLoop::handleHttpError(
     emitTurnError("\n⚠ " + error + " — retry "
         + std::to_string(consecutiveErrors) + "/"
         + std::to_string(maxAttempts) + "\n",
-        false);
+        false, CLF::CLFTypes::CLFNoticeClass::TransientStatus);
     // ③ 可中断等待 (每 100ms 检查一次)
     for (int w = 0; w < 20 * consecutiveErrors && !m_interrupted; ++w)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -1397,13 +1399,15 @@ void CLFAgentLoop::emitStatus(CLF::CLFTypes::ICLFOutput::StatusKind kind) {
 // 分册 4 渲染切轨：回合内错误/重试文案发射（TurnError 事件）。
 // isErrorChannel = emitError 错误样式通道（Stream error/致命 HTTP）；
 // false = emitContent（✗ Exception retry / ⚠ retry——文案自带前缀换行）
-void CLFAgentLoop::emitTurnError(const std::string& text, bool isErrorChannel) {
+void CLFAgentLoop::emitTurnError(const std::string& text, bool isErrorChannel,
+                                 CLF::CLFTypes::CLFNoticeClass noticeClass) {
     if (!m_eventBus) return;
     CLF::CLFTypes::CLFAgentEvent ev;
     ev.m_type = CLF::CLFTypes::CLFEventType::TurnError;
     ev.m_turnId = m_currentTurnId;
     ev.m_text = text;
     ev.m_isError = isErrorChannel;
+    ev.m_noticeClass = noticeClass;   // UI v1.2 §13.4：只由后端分类，不靠文案猜
     m_eventBus->publish(ev);
 }
 
