@@ -142,6 +142,12 @@ public:
     void clearViewTranscript();
     std::size_t viewTranscriptLineCount() const;
 
+    // rich 转录层激活标志（由 CLFViewTerminalAdapter 构造/析构设置）：
+    // 为 true 时 finishProgress 不再把 legacy 的 "● thought ... ↳ tool" 批量摘要
+    // 追加到基础内容缓冲（避免其排在全部 view 行之前造成时序倒置）；仅清 progress。
+    void setRichViewEnabled(bool enabled) { m_richViewEnabled.store(enabled); }
+    bool isRichViewEnabled() const { return m_richViewEnabled.load(); }
+
     // 刷新标志消费（CLFReplView 每帧检查；返回旧值）
     bool consumeRefreshPending();
 
@@ -160,6 +166,7 @@ private:
     std::vector<std::string> m_contentBuffer;
     std::vector<uint8_t> m_lineStyles;
     std::vector<std::string> m_viewLines;   // rich 视图转录层（仅 setViewTranscript 写）
+    std::atomic<bool> m_richViewEnabled{false};
     std::string  m_pendingLine;
     std::string  m_ansiBuf;   // 转义序列缓冲（跨 emitContent 调用——流式 chunk 边界安全）
     // Markdown 表格缓冲：连续以 | 开头的行暂存，遇非表行时对齐后一次性输出

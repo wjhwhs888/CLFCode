@@ -168,6 +168,30 @@ const boost::ut::suite<"CLFViewTerminalAdapter"> tests = [] {
         for (const auto& l : snap2.lines) if (l == std::string("only-once")) ++occurrences;
         expect(occurrences == 1);
     };
+
+    "rich 模式 finishProgress：抑制 legacy 批量摘要入基础缓冲、清 progress；析构恢复标志；legacy 仍写"_test = [] {
+        CLFTerminal terminal;
+        expect(!terminal.isRichViewEnabled());
+        {
+            CLFEventBus bus{false};
+            CLFViewTerminalAdapter adapter(&bus, &terminal, false);
+            expect(terminal.isRichViewEnabled());
+            terminal.showProgress({"  ⎿ read_file"});
+            terminal.finishProgress("● thought for 0s，1 工具\n  ↳ read_file(VERSION)\n");
+            auto snap = terminal.contentSnapshot();
+            expect(snap.lines.empty());        // 不写 legacy 批量摘要（它会排在全部 view 行之前）
+            expect(snap.progressLines.empty()); // progress 仍清理
+        }
+        expect(!terminal.isRichViewEnabled()); // adapter 析构恢复
+
+        // legacy 路径保持原行为
+        CLFTerminal legacyTerminal;
+        legacyTerminal.finishProgress("● thought legacy summary\n");
+        auto legacySnap = legacyTerminal.contentSnapshot();
+        expect(legacySnap.lines.size() == 1_ul);
+        expect(legacySnap.lines.size() == 1_ul
+               && legacySnap.lines[0] == std::string("● thought legacy summary"));
+    };
 };
 
 int main() {}

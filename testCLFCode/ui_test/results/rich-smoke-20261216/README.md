@@ -8,9 +8,10 @@
 - **证据截图**：
   - `rich-reply.png`：第1轮，用户 `> 只回复OK，不要调用工具`；助手正文 `OK`（同一 rich 视图转录层）；底部状态栏正常。
   - `rich-read_file-tool.png`：第2轮，用户 `> 请用 read_file 工具读取 VERSION 文件，并只回复文件内容。`；工具卡 `[OK] read_file VERSION:1-1 · 1 行 · 9 B`（无障碍色下 ASCII `[OK]` 对应 ✓）；助手最终回复 `v0.13.1`。
+  - `rich-order-fixed.png`：后续修复后的新窗口（`CLFCode UI smoke2`）单轮 read_file 请求：只显示 `> 请用 read_file…`、`[OK] read_file VERSION:1-1 · 1 行 · 9 B`、`v0.13.1` 与底部折叠思考摘要；不再出现 legacy `● thought … / ↳ read_file(VERSION)` 行，时序正常。
 
 ## 观察（如实）
 
 - 真实 rich 视图转录层已生效：User 前缀、Assistant 正文、typed read_file 正式摘要行均出现在终端；没有 legacy 的 "● read_file / ✓ read_file" 双份工具行。
-- **残留混排**：legacy 的进度/思考输出仍写入终端基础内容缓冲（如 `● thought for 0s，1 工具 (read 1)…`、`↳ read_file(VERSION)` 与 `Thought for 0s …`）。这些基础行在快照里排在 rich 视图行之前，导致第二轮时进度摘要出现在第一轮用户消息上方（时间顺序观感异常）。这是已知接线局限，非正式 UX 通过；需后续把进度/思考纳入视图层或调整合并顺序。
+- **残留混排（首版观察到，已在后续修复）**：首版 legacy 的进度摘要 `● thought for 0s，1 工具… / ↳ read_file(VERSION)` 仍写入基础内容缓冲并排在全部 view 行之前，第二轮时出现在第一轮用户消息上方。修复：`CLFTerminal::setRichViewEnabled`（由 `CLFViewTerminalAdapter` 构造设置/析构恢复）使 `finishProgress` 在 rich 模式只清 progress、不追加 legacy 批量摘要。`rich-order-fixed.png` 为修复后新窗口实测：该轮界面元素顺序正常。折叠思考摘要行仍由 ReplView 既有 thinking 区在 view 行后显示（完整思考仍 Ctrl+T），属现有行为，未纳入本次修复。
 - 颜色/主题、Ctrl+O、ui.verbose、活动条、DiffCard、plain 模式均未在本冒烟中验证/未接线。

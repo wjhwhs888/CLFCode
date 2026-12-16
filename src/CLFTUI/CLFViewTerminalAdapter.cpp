@@ -47,6 +47,7 @@ int currentTerminalWidth() {
 CLFViewTerminalAdapter::CLFViewTerminalAdapter(CLFEventBus* bus, CLFTerminal* terminal,
                                                bool colorEnabled)
     : m_bus(bus), m_terminal(terminal), m_colorEnabled(colorEnabled) {
+    if (m_terminal) m_terminal->setRichViewEnabled(true);
     if (!m_bus) return;
     m_semanticSub = m_bus->subscribe(
         [this](const CLFAgentEvent& ev) { onEvent(ev); }, ChannelPolicy::Lossless);
@@ -57,6 +58,7 @@ CLFViewTerminalAdapter::CLFViewTerminalAdapter(CLFEventBus* bus, CLFTerminal* te
 CLFViewTerminalAdapter::~CLFViewTerminalAdapter() {
     if (m_semanticSub.m_bus) m_semanticSub.unsubscribe();
     if (m_deltaSub.m_bus) m_deltaSub.unsubscribe();
+    if (m_terminal) m_terminal->setRichViewEnabled(false);
 }
 
 void CLFViewTerminalAdapter::onEvent(const CLFAgentEvent& ev) {

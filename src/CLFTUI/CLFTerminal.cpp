@@ -303,16 +303,20 @@ void CLFTerminal::showProgress(const std::vector<std::string>& lines) {
 
 void CLFTerminal::finishProgress(const std::string& summary) {
     notifyActivity();  // A5 ⑨
-    // 先写 summary 到永久缓冲（需要 m_mutex），再清除 progress
-    // 保持与 contentSnapshot 一致的锁顺序：m_mutex → m_progressMutex
-    if (!summary.empty()) {
+    // rich 视图模式：每个工具卡已由 Projector 正式摘要呈现，legacy 批量摘要
+    // "● thought ... ↳ tool" 不再写入基础缓冲（否则它排在全部 view 行之前，
+    // 造成上一轮进度出现在更早用户消息上方的时序倒置）。仅清 progress。
+    if (!summary.empty() && !m_richViewEnabled.load()) {
         emitContent(summary);
     }
     {
         std::lock_guard lock(m_progressMutex);
         m_progressLines.clear();
     }
-    // 空摘要不调 refresh，由后续 emitContent 顺带刷新
+    if (m_richViewEnabled.load()) {
+        if (!m_refreshPending.exchange(true)) requestRefresh();
+    }
+    // legacy：空摘要不调 refresh，由后续 emitContent 顺带刷新
 }
 
 bool CLFTerminal::confirm(const std::string& prompt) {
