@@ -112,7 +112,7 @@
 | BP-06 | P0 | 注入阻塞 onTerminal：任务 Completed 后 observer 等待；检查 launch/finish 写入顺序与 wake 顺序 | onLaunched 写入先于 runner/work 开始；onTerminal 写入先于 take/wake（在 onTerminal 内/阻塞时 hasCompletions=false、activeCount=1）；释放后才有队列/wake；Cancelled 也写一条 finish(cancelled) 但不入队/不 wake |
 | BP-07 | P0 | 让 finish 写盘失败（父文件只读/不存在/注入失败）与 launch 写盘失败；任务正常结束 | 失败仅 warn，不影响 worker 终态/入队/wake；activeCount0；无异常逸出；不写损坏其它文件 |
 | BP-08 | P0 | launch 时 activeFile=A；任务运行中把 session getter 改 B / 清空 active；任务完成 | finish 行仍写 A（launch 捕获），B/新文件不被污染；reconcile(A) 可读到 finish；无 active 启动则两行都不写但仍可内存通知/完成 |
-| BP-09 | P0 | manager `reconcileSession(oldFile)` 后 `takeRecoveredNotices()`；验证不触发 wake；将返回 notice 用作 `CLFTurnInput.m_jobNotices` 跑 run/writer 落 turn 行；再 reconcile | 第一次返回 deferred notice，回调计数不增且仅 take 一次取到；注入后 turn 行含 background-job-notice.taskId；第二次 reconcile 返回空（已交付去重）；reconcile 不改 active 任务/不执行命令 |
+| BP-09 | P0 | manager `reconcileSession(oldFile)` 返回 deferred notices（并入 recovered 队列）；`takeRecoveredNotices()` 一次取走；验证不触发 wake；将返回 notice 用作 `CLFTurnInput.m_jobNotices` 跑 run/writer 落 turn 行；再 reconcile | 第一次 reconcile 返回 N 条 deferred notice，回调计数不增；`takeRecoveredNotices()` 一次取到同 N 条、再取空；注入后 turn 行含 background-job-notice.taskId；第二次 reconcile 返回空（已交付去重）；reconcile 不改 active 任务/不执行命令 |
 | BP-10 | P0 | 旧会话文件（无 background_job_* 行、旧 turn 行无 subtype）读取/恢复/rereconcile | 无报错无通知；现有 `qa_CLFSessionManager/Replayer` 全回归通过；`loadJsonl` 未知/新类型跳过不破坏 |
 | BP-11 | P1 | 与 `/resume` copyLines 并行 finish 写入（多线程/N 次）不出现撕裂 JSON 行 | 追加与 copyLines 共用锁后每行可解析/不半行丢（在实现测试中以线程并发写+copy 验证；若纯手动归入人工） |
 
@@ -193,3 +193,4 @@
 - 旧回归：当前 61/61 保底全绿；允许因新命令注册/新字段默认/事件新增而同步更新**预期扩展断言**，不得删除旧覆盖或改旧行为。新测试 target 预期 `qa_CLFAsyncTaskManager`、`qa_CLFBackgroundShell`。
 - `--version` 仍 `v0.11.0`（不升 VERSION）；不调用真实 API 除非用户明确授权 L3；不修改 `CLFPluginApi`/CUA；未改代码前本方案只是 draft。
 - 自审：本方案覆盖设计 §一～§十的各项不变量与风险；对无法自动观察的 Repl/FTXUI 交互明确单列人工 L3；无“假的 PASS”项。设计若有变更须先回写本测试方案并重新获批后再实现。
+- 自审补正（2026-12-16 draft）：BP-09 明确 `reconcileSession` 的返回值与 manager recovered 队列 / `takeRecoveredNotices()` 的关系；BP-06 明确 Finishing 阻塞期间 `activeCount=1`、`hasCompletions=false` 的 oracle，防止实现把落盘窗口误当空闲。
