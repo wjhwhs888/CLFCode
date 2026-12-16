@@ -581,6 +581,118 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
         expect(pn.project(unclassified).empty());
         expect(pn.revision() == 0_u64);
     };
+
+    "execute_command 正式摘要：退出码/白名单正常结果/行数/≤2 内联成功/≤3 失败诊断/无退出码不造 N"_test = [] {
+        using CLF::CLFTypes::CLFToolOutcome;
+        using CLF::CLFTypes::CLFToolFailureKind;
+        auto produce = [](CLFToolOutcome outcome, CLFToolFailureKind failureKind,
+                          std::optional<int> exitCode,
+                          const std::string& stdoutText, int stdoutLines,
+                          const std::string& stderrText, int stderrLines) -> CLFViewBlock {
+            CLFUiProjector p;
+            p.project(toolStarted("t-cmd", "c-cmd", "execute_command", "echo hi"));
+            CLFAgentEvent ev = toolFinished("t-cmd", "c-cmd", "execute_command", true);
+            CLF::CLFTypes::CLFToolOutcomeMeta m;
+            m.m_outcome = outcome;
+            m.m_failureKind = failureKind;
+            m.m_processExitCode = exitCode;
+            m.m_durationMs = 42;
+            m.m_stdout = stdoutText;
+            m.m_stdoutLineCount = stdoutLines;
+            m.m_stderr = stderrText;
+            m.m_stderrLineCount = stderrLines;
+            if (outcome == CLFToolOutcome::Failure) m.m_reason = "raw result text must not duplicate";
+            ev.m_toolOutcome = m;
+            auto out = p.project(ev);
+            expect(out.size() == 1_ul);
+            return out.empty() ? CLFViewBlock{} : out[0].m_block;
+        };
+
+        // 成功 exit0，stdout 3 个非空行：只看摘要，不内联正文；显示退出码与行数
+        CLFViewBlock b = produce(CLFToolOutcome::Success, CLFToolFailureKind::None,
+                                 std::optional<int>(0), "line1\nline2\nline3\n", 3, "", 0);
+        expect(b.m_status == CLFViewBlockStatus::Ok);
+        expect(contains(b.m_title, "✓ execute_command echo hi"));
+        expect(contains(b.m_title, "退出 0"));
+        expect(contains(b.m_title, "3 行"));
+        expect(!contains(b.m_title, "无输出"));
+        expect(b.m_lines.empty());
+
+        // 成功 ≤2 非空行（CRLF/空行容错）：内联，Normal tone
+        b = produce(CLFToolOutcome::Success, CLFToolFailureKind::None,
+                    std::optional<int>(0), "a\r\n\r\nb\r\n", 2, "", 0);
+        expect(b.m_lines.size() == 2_ul);
+        expect(b.m_lines.size() == 2_ul && b.m_lines[0].m_text == std::string("a")
+               && b.m_lines[1].m_text == std::string("b"));
+        expect(b.m_lines.size() == 2_ul && b.m_lines[0].m_tone == CLFViewTone::Normal);
+        expect(contains(b.m_title, "2 行"));
+
+        // 成功空输出 → 无输出
+        b = produce(CLFToolOutcome::Success, CLFToolFailureKind::None,
+                    std::optional<int>(0), "", 0, "", 0);
+        expect(contains(b.m_title, "无输出"));
+        expect(b.m_lines.empty());
+
+        // 白名单 exit1 Success：✓ + “退出 1（正常结果）”，绝不显示 ✗
+        b = produce(CLFToolOutcome::Success, CLFToolFailureKind::None,
+                    std::optional<int>(1), "no match", 1, "", 0);
+        expect(b.m_status == CLFViewBlockStatus::Ok);
+        expect(contains(b.m_title, "退出 1（正常结果）"));
+        expect(!contains(b.m_title, "✗"));
+        expect(b.m_lines.size() == 1_ul && b.m_lines[0].m_text == std::string("no match"));
+        expect(b.m_lines.size() == 1_ul && b.m_lines[0].m_tone == CLFViewTone::Normal);
+
+        // 失败 exit3：优先 stderr 非空前 3 行，超出丢弃；不混 stdout；不重复 m_reason
+        b = produce(CLFToolOutcome::Failure, CLFToolFailureKind::ProcessExit,
+                    std::optional<int>(3), "stdout-should-not-appear", 1,
+                    "err1\n\nboom\nextra\n", 3);
+        expect(b.m_status == CLFViewBlockStatus::Failed);
+        expect(contains(b.m_title, "✗ execute_command echo hi"));
+        expect(contains(b.m_title, "退出 3"));
+        expect(b.m_lines.size() == 3_ul);
+        expect(b.m_lines.size() == 3_ul && b.m_lines[0].m_text == std::string("err1")
+               && b.m_lines[1].m_text == std::string("boom")
+               && b.m_lines[2].m_text == std::string("extra"));
+        bool allError = true;
+        for (const auto& line : b.m_lines) if (line.m_tone != CLFViewTone::Error) allError = false;
+        expect(allError);
+        std::string joined;
+        for (const auto& line : b.m_lines) joined += line.m_text + "\n";
+        expect(!contains(joined, "stdout-should-not-appear"));
+        expect(!contains(joined, "raw result text must not duplicate"));
+
+        // 失败且 stderr 无非空行 → 取 stdout 前 3 行
+        b = produce(CLFToolOutcome::Failure, CLFToolFailureKind::ProcessExit,
+                    std::optional<int>(2), "out1\r\nout2", 2, "\n", 0);
+        expect(b.m_lines.size() == 2_ul);
+        expect(b.m_lines.size() == 2_ul && b.m_lines[0].m_text == std::string("out1")
+               && b.m_lines[1].m_text == std::string("out2"));
+        expect(b.m_lines.size() == 2_ul && b.m_lines[0].m_tone == CLFViewTone::Error);
+        expect(contains(b.m_title, "退出 2"));
+
+        // 超时 Failure/Timeout：无退出码 → 标题不得出现“退出 N”；诊断可取 stderr
+        b = produce(CLFToolOutcome::Failure, CLFToolFailureKind::Timeout,
+                    std::nullopt, "", 0, "timed out\n", 1);
+        expect(b.m_status == CLFViewBlockStatus::Failed);
+        expect(!contains(b.m_title, "退出"));
+        expect(b.m_lines.size() == 1_ul && b.m_lines[0].m_text == std::string("timed out"));
+        expect(b.m_lines.size() == 1_ul && b.m_lines[0].m_tone == CLFViewTone::Error);
+
+        // 取消：⏹、无退出码；不把 stdout/stderr 当失败诊断内联
+        b = produce(CLFToolOutcome::Cancelled, CLFToolFailureKind::Cancelled,
+                    std::nullopt, "partial output", 1, "stopped", 1);
+        expect(b.m_status == CLFViewBlockStatus::Cancelled);
+        expect(contains(b.m_title, "⏹ execute_command echo hi"));
+        expect(!contains(b.m_title, "退出"));
+        expect(b.m_lines.empty());
+
+        // 内联 stdout 行同样净化原始控制字节
+        b = produce(CLFToolOutcome::Success, CLFToolFailureKind::None,
+                    std::optional<int>(0), std::string("\x1B[31mred\n"), 1, "", 0);
+        expect(b.m_lines.size() == 1_ul);
+        expect(b.m_lines.size() == 1_ul && b.m_lines[0].m_text == std::string("\\x1B[31mred"));
+        expect(b.m_lines.size() == 1_ul && b.m_lines[0].m_text.find('\x1B') == std::string::npos);
+    };
 };
 
 int main() {}

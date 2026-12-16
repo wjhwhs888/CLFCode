@@ -618,6 +618,25 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                 expect(m.m_outcome == CLFToolOutcome::Success);
                 expect(m.m_processExitCode.has_value() && *m.m_processExitCode == 0);
                 expect(m.m_failureKind == CLFToolFailureKind::None);
+                // execute_command 专属 stats：stdout/stderr 分开、非空行数
+                expect(m.m_stdout == std::string("hi"));
+                expect(m.m_stdoutLineCount == 1);
+                expect(m.m_stderr.empty());
+                expect(m.m_stderrLineCount == 0);
+            }
+        }
+
+        // execute_command 多行事实：CRLF/CR 归一、空行与尾随空行不计
+        {
+            Captured c = runTool("execute_command",
+                R"({"success":true,"exitCode":0,"stdout":"a\r\n\r\nb\r\nc\r\n","stderr":"e1\r\ne2"})", false);
+            expect(c.finished.size() == 1_ul && c.finished[0].m_toolOutcome.has_value());
+            if (!c.finished.empty() && c.finished[0].m_toolOutcome) {
+                const auto& m = *c.finished[0].m_toolOutcome;
+                expect(m.m_stdoutLineCount == 3);
+                expect(m.m_stderrLineCount == 2);
+                expect(m.m_stdout == std::string("a\r\n\r\nb\r\nc\r\n"));
+                expect(m.m_stderr == std::string("e1\r\ne2"));
             }
         }
 
@@ -652,6 +671,10 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                 expect(m.m_processExitCode.has_value() && *m.m_processExitCode == 3);
                 expect(m.m_reason.find("boom") != std::string::npos);
                 expect(m.m_durationMs >= 0);
+                expect(m.m_stdout.empty());
+                expect(m.m_stdoutLineCount == 0);
+                expect(m.m_stderr == std::string("boom"));
+                expect(m.m_stderrLineCount == 1);
             }
         }
 
@@ -666,6 +689,9 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                 expect(m.m_failureKind == CLFToolFailureKind::Timeout);
                 expect(!m.m_processExitCode.has_value());
                 expect(m.m_reason.find("timed out") != std::string::npos);
+                expect(m.m_stderr == std::string("timed out"));
+                expect(m.m_stderrLineCount == 1);
+                expect(m.m_stdoutLineCount == -1);   // 该夹具不含 stdout 字段：未知不造 0
             }
         }
         {

@@ -1075,11 +1075,33 @@ CLF::CLFTypes::CLFToolOutcomeMeta buildFallbackOutcomeMeta(
     return m;
 }
 
+// §13.1 行数口径：CRLF/CR 统一视为换行；只数非空行（空行/尾随空行不计）。
+int countNonEmptyTextLines(const std::string& text) {
+    int count = 0;
+    bool lineHasContent = false;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '\r') {
+            if (i + 1 < text.size() && text[i + 1] == '\n') ++i;
+            if (lineHasContent) ++count;
+            lineHasContent = false;
+        } else if (c == '\n') {
+            if (lineHasContent) ++count;
+            lineHasContent = false;
+        } else {
+            lineHasContent = true;
+        }
+    }
+    if (lineHasContent) ++count;
+    return count;
+}
+
 CLF::CLFTypes::CLFToolOutcomeMeta buildHandlerOutcomeMeta(
     const CLFToolExecutor::RunOutcome& raw,
     const CLFToolExecutor::CuaResultView& cuaView,
     bool cuaHasStatus,
-    const std::string& resultContent) {
+    const std::string& resultContent,
+    const std::string& toolName) {
     using namespace CLF::CLFTypes;
     CLFToolOutcomeMeta m;
     m.m_durationMs = raw.durationMs;
@@ -1127,6 +1149,16 @@ CLF::CLFTypes::CLFToolOutcomeMeta buildHandlerOutcomeMeta(
             const bool timedOut = j.value("timedOut", false);
             const bool interrupted = j.value("interrupted", false)
                                   || errKind == "interrupted";
+            if (toolName == "execute_command") {
+                if (j.contains("stdout") && j["stdout"].is_string()) {
+                    m.m_stdout = j["stdout"].get<std::string>();
+                    m.m_stdoutLineCount = countNonEmptyTextLines(m.m_stdout);
+                }
+                if (j.contains("stderr") && j["stderr"].is_string()) {
+                    m.m_stderr = j["stderr"].get<std::string>();
+                    m.m_stderrLineCount = countNonEmptyTextLines(m.m_stderr);
+                }
+            }
             const bool hasExit = j.contains("exitCode") && j["exitCode"].is_number_integer();
             const int exitCode = hasExit ? j["exitCode"].get<int>() : 0;
             bool success = raw.ok;
@@ -1229,7 +1261,7 @@ CLFToolExecutor::FinalizeOutcome CLFToolExecutor::finalize(
         const CLF::CLFTypes::CLFToolOutcomeMeta outcomeMeta =
             buildHandlerOutcomeMeta(raw, cuaView,
                                     pc.isCuaTool && !cuaView.status.empty(),
-                                    out.result.m_content);
+                                    out.result.m_content, call.m_name);
         if (pc.isCuaTool && !cuaView.status.empty()) {
             const std::string tail = "(" + pc.keyParam + ")";
             if (cuaView.status == "captured") {

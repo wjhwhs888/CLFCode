@@ -88,6 +88,12 @@ struct CLFToolOutcomeMeta {
 
     std::string m_operation;                  // 写操作事实：create/update/delete/binary（空=非写）
     std::string m_path;                       // 写操作目标路径
+
+    // —— execute_command 专属（§13.1；字段不存在/不适用保持 -1/空）——
+    std::string m_stdout;                     // 原始 stdout 事实（与 stderr 分开；详情/内联由 projector 定）
+    std::string m_stderr;                     // 原始 stderr 事实
+    int m_stdoutLineCount = -1;               // CRLF/CR 归一 LF 后的非空行数；-1=未知
+    int m_stderrLineCount = -1;
 };
 
 } // namespace CLF::CLFTypes

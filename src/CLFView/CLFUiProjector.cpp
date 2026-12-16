@@ -43,6 +43,25 @@ std::vector<CLFViewLine> splitToneLines(const std::string& safeText, CLFViewTone
     return lines;
 }
 
+// 原始 stdout/stderr 的非空行（CRLF/CR 归一换行；只保留有内容的行，顺序不变）。
+std::vector<std::string> nonEmptyRawLines(const std::string& raw) {
+    std::vector<std::string> lines;
+    std::string cur;
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        const char c = raw[i];
+        if (c == '\r') {
+            if (i + 1 < raw.size() && raw[i + 1] == '\n') ++i;
+            if (!cur.empty()) { lines.push_back(std::move(cur)); cur.clear(); }
+        } else if (c == '\n') {
+            if (!cur.empty()) { lines.push_back(std::move(cur)); cur.clear(); }
+        } else {
+            cur.push_back(c);
+        }
+    }
+    if (!cur.empty()) lines.push_back(std::move(cur));
+    return lines;
+}
+
 std::string firstLine(const std::string& safe) {
     const std::size_t nl = safe.find('\n');
     return nl == std::string::npos ? safe : safe.substr(0, nl);
@@ -313,6 +332,32 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
 
     if (ev.m_toolOutcome) {
         const CLF::CLFTypes::CLFToolOutcomeMeta& meta = *ev.m_toolOutcome;
+        using CLF::CLFTypes::CLFToolOutcome;
+        using CLF::CLFTypes::CLFToolFailureKind;
+        const bool commandFacts = name == "execute_command"
+            && (meta.m_stdoutLineCount >= 0 || meta.m_stderrLineCount >= 0);
+
+        // execute_command 正式标题后缀（§3.2/§13.1）：退出码来自后端事实，
+        // 白名单 exit1 Success 标“正常结果”；超时/取消无退出码不显示。
+        if (name == "execute_command") {
+            if (meta.m_outcome == CLFToolOutcome::Success) {
+                if (meta.m_processExitCode.has_value()) {
+                    const int code = *meta.m_processExitCode;
+                    b.m_title += code == 1 ? " · 退出 1（正常结果）"
+                                           : " · 退出 " + std::to_string(code);
+                }
+                if (meta.m_stdoutLineCount == 0) {
+                    b.m_title += " · 无输出";
+                } else if (meta.m_stdoutLineCount > 0) {
+                    b.m_title += " · " + std::to_string(meta.m_stdoutLineCount) + " 行";
+                }
+            } else if (meta.m_outcome == CLFToolOutcome::Failure
+                       && meta.m_failureKind == CLFToolFailureKind::ProcessExit
+                       && meta.m_processExitCode.has_value()) {
+                b.m_title += " · 退出 " + std::to_string(*meta.m_processExitCode);
+            }
+        }
+
         // typed warnings 优先；仅 typed 缺省时回退 legacy warningText 原文。
         if (!meta.m_warnings.empty()) {
             for (const auto& w : meta.m_warnings) {
@@ -325,10 +370,33 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
                 CLFViewText::sanitizeUntrusted(ev.m_warningText), CLFViewTone::Warning);
             b.m_lines.insert(b.m_lines.end(), warnLines.begin(), warnLines.end());
         }
-        if (meta.m_outcome != CLF::CLFTypes::CLFToolOutcome::Success && !meta.m_reason.empty()) {
+
+        if (commandFacts) {
+            // 成功：≤2 个非空 stdout 行可内联短上下文；>2 仅摘要行；
+            // 失败：优先非空 stderr，空则 stdout，最多 3 行首要诊断。
+            if (meta.m_outcome == CLFToolOutcome::Success) {
+                // 只有真实行数 ≤2 才内联短上下文；>2 仅摘要（行数未知不内联）。
+                if (meta.m_stdoutLineCount >= 0 && meta.m_stdoutLineCount <= 2) {
+                    auto outLines = nonEmptyRawLines(meta.m_stdout);
+                    const std::size_t take = outLines.size() < 2u ? outLines.size() : 2u;
+                    for (std::size_t i = 0; i < take; ++i) {
+                        b.m_lines.push_back(CLFViewLine{
+                            CLFViewText::sanitizeUntrusted(outLines[i]), CLFViewTone::Normal});
+                    }
+                }
+            } else if (meta.m_outcome == CLFToolOutcome::Failure) {
+                auto rawLines = nonEmptyRawLines(meta.m_stderr);
+                if (rawLines.empty()) rawLines = nonEmptyRawLines(meta.m_stdout);
+                const std::size_t take = rawLines.size() < 3u ? rawLines.size() : 3u;
+                for (std::size_t i = 0; i < take; ++i) {
+                    b.m_lines.push_back(CLFViewLine{
+                        CLFViewText::sanitizeUntrusted(rawLines[i]), CLFViewTone::Error});
+                }
+            }
+        } else if (meta.m_outcome != CLFToolOutcome::Success && !meta.m_reason.empty()) {
             const CLFViewTone tone =
-                (meta.m_outcome == CLF::CLFTypes::CLFToolOutcome::Failure
-                 || meta.m_outcome == CLF::CLFTypes::CLFToolOutcome::Uncertain)
+                (meta.m_outcome == CLFToolOutcome::Failure
+                 || meta.m_outcome == CLFToolOutcome::Uncertain)
                     ? CLFViewTone::Error : CLFViewTone::Warning;
             const auto reasonLines = splitToneLines(
                 CLFViewText::sanitizeUntrusted(meta.m_reason), tone);
