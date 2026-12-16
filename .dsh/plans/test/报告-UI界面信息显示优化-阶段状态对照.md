@@ -44,6 +44,14 @@
 2. **P0/V2 真实缺口**：Progress observer（phase/currentStep/iteration/steps/tokens/lastActivityAtMs）由真实 Agent/Tool/Model 状态供给并接 UI；typed subagent completion tap/noticeId/已读；多active/取消/退出/压力 UI；50 cap。
 3. **验证/签认**：逐条执行正式测试 v1.0 90项并仅据实回填；颜色/主题/NO_COLOR/终端宽度/CJK人工UX；golden/快照；人工 UI-M 签认。不得把现有开发者冒烟或部分自动测试写成全量/阶段 PASS。
 
-## 四、结论
+## 四、Round 37 最终交接核对（2026-12-16）
+
+- `git status -sb` 干净；`origin/master...HEAD` ahead/behind = `0 0`；最新提交 `3483a6b`（文档）；最近代码/测试提交 `e142478`（帮助快捷键断言），之后的提交均为真实冒烟证据/文档/配置说明。
+- 冒烟清理：`Get-Process -Name CLFCode` → none（无遗留应用进程）；`%TEMP%/clf_ui_smoke*.json` 遗留临时配置计数 0；smoke 用 scratch `testCLFCode/ui_test/tmp` 已删；无 API Key/canary 入库。
+- 证据清点：`testCLFCode/ui_test/results/rich-*` **14 个目录、35 张 png**（另有早期非 rich-* 结果的旧 UI 证据不计入本统计）；均为开发者 CUA 冒烟证据，不是人工验收签名。
+- 最终全量自动回归（Round36 在相同代码/测试树实测）：**84/84 passed，11.76s**，exit0；`CLFCode.exe --version` → `v0.13.1`。
+- 目标状态：**active，未完成，不能标记 complete**。无阻断性基础设施故障，只是剩余范围（plain、完整 DiffCard/详情、progress observer/typed notice tap、多 active 压力、配置组合实机、正式 90 项/人工 UI-M）尚未全部实现/签认；后续轮次继续或由人决定收口/延后。
+
+## 五、结论
 
 目标保持 active，不能标记 complete。后续继续优先真实缺口实现与正式证据；本文件为阶段性诚实盘点，不改代码/行为。
