@@ -210,7 +210,8 @@ bool CLFSubagentManager::launch(const std::string& name, const std::string& brie
     taskSpec.m_kind = "subagent";
     taskSpec.m_label = safeName;
     taskSpec.m_idPrefix = "sub";
-    taskSpec.m_work = [this, state, spec](CLFAsyncTaskContext& ctx) {
+    taskSpec.m_work = [this, state, spec](CLFAsyncTaskContext& ctx) mutable {
+        spec.m_taskId = ctx.taskId();
         // 取消优先：一旦 cancel() 置位并调用本 handler，立即把终态 CAS 为 Cancelled。
         // （取消在 handler 注册前到达时，setCancelHandler 会立即锁外调用它。）
         ctx.setCancelHandler([&ctx, state]() {

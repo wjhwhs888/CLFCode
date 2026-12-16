@@ -214,6 +214,8 @@ add_library(clf_tools STATIC
     CLFTools/CLFCommandExec.cpp
     CLFTools/CLFCommandToolHandler.cpp
     CLFTools/CLFSearchToolHandler.cpp
+    CLFTools/CLFSubagentChild.cpp
+    CLFTools/CLFSubagentTool.cpp
     CLFTools/CLFWebToolHandler.cpp
     CLFTools/CLFPluginTools.cpp
     CLFTools/CLFSearchContent.cpp

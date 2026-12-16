@@ -29,11 +29,13 @@
 #include "CLFCore/CLFPluginManager.hpp"      // 2.2b
 #include "CLFCore/CLFSessionManager.hpp"
 #include "CLFCore/CLFSecurityPolicy.hpp"
+#include "CLFCore/CLFSubagentManager.hpp"
 #include "CLFTUI/CLFRepl.hpp"
 #include "CLFTUI/CLFTerminal.hpp"
 #include "CLFTools/CLFBuiltinTools.hpp"
 #include "CLFTools/CLFBackgroundShellTool.hpp"
 #include "CLFTools/CLFComputerUseTools.hpp"
+#include "CLFTools/CLFSubagentChild.hpp"
 
 namespace {
 
@@ -168,7 +170,23 @@ int main(int argc, char* argv[]) {
     std::unique_ptr<CLF::CLFCore::CLFComputerUseManager> cuaManager;
     std::unique_ptr<CLF::CLFCore::CLFBackgroundShellManager> backgroundShell;
     CLF::CLFCore::CLFAgentLoop agent(config, nullptr, {}, &fileProxy);   // fileService 第 4 参
-    CLF::CLFTools::registerBuiltinTools(agent);        // core 内建工具（5 工具 + 2 core）
+    // subagent S2：Manager 声明在 agent 之后（析构早于 agent，子线程不碰悬垂 getter）；
+    // 工厂延迟绑定 Manager 自身，真子 agent 在子线程内装配（独立 loop/bus/writer）。
+    std::unique_ptr<CLF::CLFCore::CLFSubagentManager> subagentManager;
+    subagentManager = std::make_unique<CLF::CLFCore::CLFSubagentManager>(
+        config,
+        [&](const CLF::CLFCore::CLFSubagentSpec& spec)
+            -> std::unique_ptr<CLF::CLFCore::ICLFSubagentChild> {
+            return CLF::CLFTools::makeSubagentChild(
+                spec, *subagentManager, pluginManager, &fileProxy);
+        });
+    subagentManager->setParentSessionFileGetter([&agent] { return agent.getActiveSessionFile(); });
+    subagentManager->setParentSecurityModeGetter(
+        [&agent] { return std::string(agent.getSecurityModeName()); });
+    subagentManager->setParentVisionEnabledGetter(
+        [&agent] { return agent.isImageInputEnabled(); });
+    subagentManager->setAutoWake(config.m_subagentAutoWake);
+    CLF::CLFTools::registerBuiltinTools(agent, subagentManager.get());   // 内建 + subagent 工具
     CLF::CLFTools::registerPluginTools(agent, pluginManager);   // 插件工具装配
     if (!nonInteractive) {
         using CLF::CLFCore::CLFBackgroundShellManager;

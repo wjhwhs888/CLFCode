@@ -15,6 +15,7 @@ class CLFAgentLoop;
 
 namespace CLF::CLFCore {
 class CLFPluginManager;   // 2.2b：registerPluginTools 参数（前向声明）
+class CLFSubagentManager; // S2：subagent 工具（前向声明）
 } // namespace CLF::CLFCore
 
 namespace CLF::CLFTools {
@@ -23,7 +24,9 @@ namespace CLF::CLFTools {
 // read/write/edit/list 经 registerPluginTools 装配；其余 5 个迁 2.3）
 // 包括：search_content, execute_command, get_current_time, echo,
 //       todo_write, compress_context
-void registerBuiltinTools(CLF::CLFCore::CLFAgentLoop& agent);
+// S2：subagentManager 非空时追加注册 `subagent`；默认 nullptr 保持旧调用零改动。
+void registerBuiltinTools(CLF::CLFCore::CLFAgentLoop& agent,
+                          CLF::CLFCore::CLFSubagentManager* subagentManager = nullptr);
 
 // 2.2b：从插件管理器收集 tool.provider 元数据装配注册。
 // handler 捕获 manager 引用、调用时经 getService 查询（不缓存服务指针——

@@ -18,6 +18,7 @@
 #include "CLFCapabilities/FileOps/CLFFileOpsHandlers.hpp"   // 2.2a：4 工具 handler 共享实现
 #include "CLFTools/CLFCommandToolHandler.hpp"   // 2.3：exitCodeMeansSuccess 共享实现
 #include "CLFTools/CLFSearchContent.hpp"
+#include "CLFTools/CLFSubagentTool.hpp"
 #include "CLFTools/CLFWebFetch.hpp"
 #include "CLFTypes/CLFTextUtil.hpp"   // A2：localNow
 
@@ -228,7 +229,8 @@ std::string todoWriteHandlerImpl(const std::string& args,
 // 注册入口
 // ============================================================================
 
-void registerBuiltinTools(CLF::CLFCore::CLFAgentLoop& agent) {
+void registerBuiltinTools(CLF::CLFCore::CLFAgentLoop& agent,
+                          CLF::CLFCore::CLFSubagentManager* subagentManager) {
     using CLF::CLFCore::CLFTool;
 
     // —— 文件操作（2.2b：read/write/edit/list 4 工具已随 FileOps 域迁插件——
@@ -329,6 +331,9 @@ void registerBuiltinTools(CLF::CLFCore::CLFAgentLoop& agent) {
 
     // —— search_content（2.3：已随 Search 域迁插件——经 registerPluginTools
     // 装配注册；共享 handler 保留为插件消费者）——
+
+    // S2：subagent（只在显式传入 manager 时注册；nullptr 保持既有行为）
+    if (subagentManager) registerSubagentTool(agent, subagentManager);
 }
 
 } // namespace CLF::CLFTools

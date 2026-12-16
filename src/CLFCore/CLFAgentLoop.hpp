@@ -149,6 +149,8 @@ public:
     // 当前活动会话文件（空串 = 无活动文件）
     void        setActiveSessionFile(const std::string& jsonlPath);
     std::string getActiveSessionFile() const;   // 锁内拷贝（防御性）
+    // subagent S2：工具 handler 与 events/writer 共用同一回合 id（同 worker 线程读取）
+    std::string getCurrentTurnId() const { return m_currentTurnId; }
 
     // 懒创建会话文件（CLFRepl::submit 在第一条新对话输入时调用）：
     //   m_resumedFrom 非空 → 复制源文件全部行（header 原样，session_id 延续语义）

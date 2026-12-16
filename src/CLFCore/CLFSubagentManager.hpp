@@ -50,6 +50,7 @@ struct CLFSubagentSpec {
     bool        m_visionEnabled = false;
     bool        m_allowSubagent = false;
     int         m_depth = 1;
+    std::string m_taskId;          // manager 在子线程内填入（S2 child 用于子目录 taskId）
 };
 
 class ICLFSubagentChild {
