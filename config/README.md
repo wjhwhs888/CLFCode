@@ -80,6 +80,10 @@ CLFCode 自身的运行行为参数，**不传给 API**。
 | `background_command_max_runtime_sec` | int | `0` | 后台任务自动超时（秒）。`0` = 不自动超时（仍可 `/background kill`、退出清理）；`1–3600` 超时杀进程树并报失败，不继承前台 `command_*_timeout_sec` |
 | `background_command_max_output_bytes` | int | `262144` | 后台命令每条输出流（stdout/stderr 各一份）保留上限（clamp 4KiB–1MiB）；超限保留头尾、中段标记省略，并置 truncated |
 | `background_command_result_max_chars` | int | `4000` | 后台任务完成通知正文上限（clamp 256–32768）；超出按头 60%+尾 40% 截断（UTF-8 安全）。通知是给模型的系统通知，不是用户输入 |
+| `subagent_max_active` | int | `2` | 同时存活的子代理上限（1–4 钳制）；与工具并行上限独立 |
+| `subagent_max_depth` | int | `1` | 子代理最大深度；`1` = 禁止孙代理（子代理不再注册 subagent 工具） |
+| `subagent_auto_wake` | bool | `true` | 子任务完成/失败后是否自动合成新回合处理结果；会话内 `/subagent on|off` 切换不写回配置 |
+| `subagent_result_max_chars` | int | `4000` | 子任务结果/通知正文上限；UTF-8 安全按头 60%+尾 40%+截断标记，完整过程只在子会话文件 |
 | `interaction_language` | string | `zh-CN` | 默认交互语言。用于 system prompt 中的语言指令，指导模型用目标语言回复 |
 | `security_mode` | string | `auto` | 安全模式：`auto`（全放行）/ `analyze`（写/命令阻断）/ `edit`（写/命令确认）/ `manual`（每步确认）。运行时可用 `/mode` 切换 |
 | `image_input` | bool | `false` | 会话图片输入开关的启动默认值：`true` 启动即开启、`false` 需用 `/vision on`；运行时切换只影响当前会话、不写回配置，仍受模型视觉能力限制 |
