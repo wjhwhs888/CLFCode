@@ -6,7 +6,7 @@
 ## 当前阶段
 
 - **当前主线：subagent S0「回合终态与结构化结果」已实现并通过自动化验收（2026-12-16，提交 `c083c4c`，合并 `1363114`，已入 master）**。完成：`CLFTypes` 追加 `CLFSubagentNotice`/`CLFMessage.m_subtype/m_taskId`；`CLFEvents` 末尾追加 `TurnFailed`（现 24 个）及 `m_notices/m_origin/m_inputCommitted/m_errorText`；`CLFTurnInput/CLFTurnOutcome` + `runTurnEx`/`runTurn` 兼容壳；`finishTurn` 流式也返回全文、空文本不 addMessage；`runWrapUp` 返回结构化 outcome；错误路径发 `TurnFailed`；`requestInterrupt()` + sticky 预取消；`setOutput(nullptr)` 解绑旧回调；`Interrupted.m_inputCommitted` 未提交不落 turn 行；writer `TurnStarted` 无条件清状态、notices 落库、错误回合写 turn 行；codec `subtype/taskId` 往返且请求体不带；Repl 按 outcome 打印（`replTurnOutputText`）；适配器 `TurnFailed` 只停表。**自动化实测：构建 exit0、ctest 61/61 passed 12.02s、`--version` v0.11.0 exit0、qa_CLFTurnOutcome 11 tests/141 asserts 连跑5次全过；报告 `.dsh/plans/test/报告-subagent-S0验证.md`。未做真实 API 实机对话回归/用户签认，不宣称 S0 已签收。**
-- **B（共享异步任务底座 + 后台 shell）分析已批准、设计 draft 已起草（2026-12-16）**：用户“继续”视为批准 `.dsh/plans/analysis/分析-共享异步任务底座与后台shell.md`（状态已批准）并采用建议：D-B1 独立宿主管辖工具 `run_command_background`、D-B2 底座在 `clf_core`、D-B3～D-B7 建议决策。设计 draft `.dsh/plans/design/设计-共享异步任务底座与后台shell.md`（状态 draft）覆盖 `CLFAsyncTaskManager`、`CLFBackgroundShellManager`、宿主工具、通知/唤醒/Repl、`/background`、配置、持久化/对账、取消/退出与测试缝；**待用户批准设计；批准前不写测试方案/代码，S1 不可开工**。
+- **B（共享异步任务底座 + 后台 shell）分析/设计已批准，测试 draft 已起草（2026-12-16）**：用户两次回复“继续”：第一次批准分析及 D-B1～D-B7 建议（D-B1 独立宿主管辖工具 `run_command_background`、D-B2 底座 `clf_core`），第二次批准设计。分析 `.dsh/plans/analysis/分析-共享异步任务底座与后台shell.md`（已批准）；设计 `.dsh/plans/design/设计-共享异步任务底座与后台shell.md`（已批准，`e930a59`+自审`f3520c6`）。测试方案 draft `.dsh/plans/test/测试-共享异步任务底座与后台shell.md`（状态 draft）覆盖 AB-01～19、BS-01～19、BN/BP/BC/BR 及 BM 人工项并含追踪矩阵；**待用户批准测试方案；批准前不写实现代码，S1 不可开工**。
 - **v0.11.0 已正式发布并获用户签收（2026-12-15）**：`master` 合并提交 `49f5921`，Release 包 `CLFCode-v0.11.0-win64.zip` 已上传 Gitee/GitHub。包含多模态图片输入与 CUA 电脑自动操作（C-low/C-high 自动化 60 目标 + 真实 API/视觉模型/窗口 LIVE + 真实 FTXUI 人确认条/F12 smoke，用户“OK，签收” PASS）。CUA 三阶段计划与验收报告已归档 `.dsh/plans/*/archive/`。
 - **最新完成：升级配置缺失字段补齐（2026-12-16）**，提交 `6b0f7b1`，验证记录 `e85965a`。`install.ps1` 在新包移入、旧数据恢复后，以新包 `config/agent_settings.json` 为模板，对已恢复的 `agent_settings.json` 与原本已有的 `agent_settings.local.json` 独立递归只补缺失键；已有值/自定义字段/Key 不覆盖不删、不新建 local；无新增零改写；有新增才 UTF-8 同目录临时文件 + 原子 Replace；失败只警告不破坏安装。验证：PowerShell 7.7.1 与 Windows PowerShell 5.1 各 **41/41、467 asserts**，真实隔离升级 v0.10.1→v0.11.0 通过，真实用户安装未动。报告 `.dsh/plans/test/报告-升级配置缺失字段补齐验证.md`。
 - **此前完成：安装/升级脚本 GitHub 兜底（2026-12-16）**，提交 `b3c037e`，验证记录 `52282a6`。Gitee 主、GitHub 匿名 API/Release 回退；同时修复 PS5.1 官方包解压兼容。PS7/PS5.1 各 **31/31、269 asserts**，真实网络隔离四组合通过。报告 `.dsh/plans/test/报告-安装升级脚本GitHub兜底验证.md`。
@@ -16,7 +16,7 @@
 
 1. 读本文件、`.dsh/plans/README.md`，再 `git status --short` / `git log -1 --oneline`；若出现别人改动先核对，不 `reset/clean`。
 2. **S0 已完成自动化验收（2026-12-16，`1363114`）**：读 `.dsh/plans/test/报告-subagent-S0验证.md` 与 git 提交 `c083c4c`；仍待真实 API 实机对话回归/用户签认，若获反馈按缺陷根因修复。
-3. **当前下一步：等待用户批准 B 设计 draft**（`.dsh/plans/design/设计-共享异步任务底座与后台shell.md`）。批准后才写 `test/测试-共享异步任务底座与后台shell.md`；测试批准后才可编码；S1 前必须补齐 B1/B2。
+3. **当前下一步：等待用户批准 B 测试方案 draft**（`.dsh/plans/test/测试-共享异步任务底座与后台shell.md`）。批准后按测试方案实现 B1/B2；全绿并提交推送后才可进入 S1。
 4. M/CUA 已完成并签收，不再实现；长期 UI 线分析/设计/测试均已批准但**未实现、不插队**，等阶段边界或用户重排。
 5. 保持本文件和 `.dsh/plans/README.md` 同步；新计划只写 `.dsh/plans/`，`.claude/plans/` 与 archive 不改。
 
@@ -29,7 +29,7 @@
 | C-low | CUA 独立底层 | **自动化门禁通过，已合入并随 v0.11.0 发布（2026-12-15）** |
 | C-high | CUA Manager/gate/工具/TUI/LIVE | **已完成并获用户签收 PASS，随 v0.11.0 发布（2026-12-15）** |
 | S0 | subagent 回合终态与结构化结果 | **已实现并通过自动化验收（2026-12-16，`c083c4c`/合并 `1363114`）**；真实 API 实机回归与用户签认未做，不宣称签收 |
-| B | 共享异步任务底座 + 后台 shell | **分析已批准（用户“继续”）；设计 draft 已起草，待批准**；测试未写；S1 前必须补齐并获批 |
+| B | 共享异步任务底座 + 后台 shell | **分析/设计已批准；测试方案 draft 已起草，待用户批准**；测试获批前不编码；S1 前必须补齐 |
 | S1–S9 | subagent 主体、持久化、命令、验收 | 等 S0 + B1 完成；测试 v1.2 的 A01-A08/M01-M11 未执行，仅 L0 预演有历史结果 |
 | UI-L | 长期 UI 信息显示优化 | 分析/设计 v1.2/测试 v1.0 已批准；未实现、不插队 |
 | 安装脚本次线 | GitHub 兜底 + 配置补缺 | 已完成并验证（2026-12-16）；不影响 C++ 主线排期 |
@@ -39,7 +39,7 @@
 | 主题 | 分析 | 设计 | 测试/证据 | 状态 |
 |---|---|---|---|---|
 | subagent | `.dsh/plans/analysis/分析-subagent机制与实现要点.md`（已批准） | `.dsh/plans/design/设计-subagent机制与实现.md`（**已批准 v3**，S0-S9） | `.dsh/plans/test/测试-subagent-触发场景.md`（**已批准 v1.2**）；S0 证据 `.dsh/plans/test/报告-subagent-S0验证.md` | **S0 已实现、自动化通过**；A/M 未执行；S1 前须补 B |
-| 共享异步任务底座 + 后台 shell | `.dsh/plans/analysis/分析-共享异步任务底座与后台shell.md`（**已批准，2026-12-16**） | `.dsh/plans/design/设计-共享异步任务底座与后台shell.md`（**draft，2026-12-16，待批准**） | 缺测试 | **分析已批准，设计 draft 待用户批准**；批准后写测试；测试获批前不编码；S1 前必须补齐 |
+| 共享异步任务底座 + 后台 shell | `.dsh/plans/analysis/分析-共享异步任务底座与后台shell.md`（**已批准，2026-12-16**） | `.dsh/plans/design/设计-共享异步任务底座与后台shell.md`（**已批准，2026-12-16**，`e930a59`+自审`f3520c6`） | `.dsh/plans/test/测试-共享异步任务底座与后台shell.md`（**draft，2026-12-16，待批准**） | **分析/设计已批准，测试方案 draft 待用户批准**；测试获批前不编码；S1 前必须补齐 |
 | 多模态图片输入 | 已批准 | `.dsh/plans/design/设计-多模态图片输入.md`（已批准 v2.4） | V1–V7 实机签认 PASS | **已完成，随 v0.11.0 发布，已签收** |
 | CUA 电脑自动操作 | `analysis/archive/归档-分析-CUA电脑自动操作.md`（已归档） | `design/archive/归档-设计-CUA电脑自动操作.md`（已归档） | `test/archive/归档-测试-CUA电脑自动操作.md`；三份签收报告同为 `test/archive/归档-CUA-*.md`；截图 `test/screen/` | **已完成并签收 PASS，随 v0.11.0 发布**；93 项以三份汇总报告签收，未逐项回填 |
 | UI 界面信息显示优化（长期） | 已批准 | `.dsh/plans/design/设计-UI界面信息显示优化.md`（已批准 v1.2） | `.dsh/plans/test/测试-UI界面信息显示优化.md`（已批准 v1.0；90 项未执行） | 已批准，未实现，不插队 |
