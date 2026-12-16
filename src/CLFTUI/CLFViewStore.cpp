@@ -40,6 +40,7 @@ bool sameAttachment(const CLFViewAttachment& a, const CLFViewAttachment& b) {
 
 bool sameBlock(const CLFViewBlock& a, const CLFViewBlock& b) {
     if (a.m_blockId != b.m_blockId || a.m_turnId != b.m_turnId
+        || a.m_noticeId != b.m_noticeId
         || a.m_callId != b.m_callId || a.m_taskId != b.m_taskId
         || a.m_kind != b.m_kind || a.m_status != b.m_status
         || a.m_title != b.m_title || a.m_subtitle != b.m_subtitle
@@ -71,6 +72,9 @@ bool sameBlock(const CLFViewBlock& a, const CLFViewBlock& b) {
 } // namespace
 
 CLFViewStore::Key CLFViewStore::keyOf(const CLFViewBlock& block) {
+    // 类型化通知的稳定身份只用后端给定 m_noticeId（taskId:终态码）；同任务
+    // 同终态重复提交命中同键被终态冻结幂等忽略，不随耗时/文案变化漂移。
+    if (!block.m_noticeId.empty()) return Key("notice", block.m_noticeId);
     return Key(block.m_turnId, block.m_blockId);
 }
 

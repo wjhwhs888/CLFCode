@@ -218,6 +218,16 @@ const boost::ut::suite<"CLFSubagentActivitySource"> tests = [] {
             return s && s->m_items.empty();
         }));
         expect(mgr1.activeCount() == 0);
+        // 类型化 tap：取消终态也入 UI 通知队列（不等既有 completion 消费/autoWake）；
+        // 既有 takeCompletions 对 Cancelled 的旧语义不改。
+        auto cancelTyped = mgr1.drainSubagentNotices();
+        expect(cancelTyped.size() == 1_ul);
+        if (!cancelTyped.empty()) {
+            expect(cancelTyped[0].m_completion.m_info.m_taskId == id);
+            expect(cancelTyped[0].m_completion.m_info.m_status == CLF::CLFCore::CLFSubagentStatus::Cancelled);
+            expect(cancelTyped[0].m_completion.m_cancelSource == std::string("test-kill"));
+        }
+        expect(!mgr1.hasPendingSubagentNotices());
 
         // 新 Manager = 新 epoch（即使同一进程旧源指针仍在）。
         std::atomic<bool> release2{false}, started2{false};
@@ -341,6 +351,41 @@ const boost::ut::suite<"CLFSubagentActivitySource"> tests = [] {
         expect(hub.activeCount() == 0_ul);
         expect(hub.currentItems().empty());
         expect(mgr.takeCompletions().size() == 1_ul);          // 既有完成路径不变
+    };
+
+    "已批准 typed通知tap：终态入独立queue不受autoWake影响；drain搬空不改既有takeCompletions/重通知仍可读"_test = [] {
+        std::atomic<bool> release{false}, started{false};
+        std::atomic<int> interrupts{0};
+        CLFSubagentManager mgr(baseCfg(), [&](const CLFSubagentSpec&) -> std::unique_ptr<ICLFSubagentChild> {
+            return std::make_unique<BlockingChild>(release, started, interrupts);
+        });
+        mgr.setAutoWake(false);
+        expect(!mgr.hasPendingSubagentNotices());
+        std::string id, err;
+        expect(mgr.launch("typed-review", "check typed tap", "t-tap", id, err));
+        expect(waitUntil([&] { return started.load(); }));
+        release.store(true);
+        expect(waitUntil([&] { auto s = mgr.current(); return s && s->m_items.empty(); }));
+        expect(mgr.hasPendingSubagentNotices());
+        auto records = mgr.drainSubagentNotices();
+        expect(records.size() == 1_ul);
+        if (records.size() != 1_ul) return;
+        const auto& rec = records[0];
+        expect(rec.m_sequence >= 1_u64);
+        expect(rec.m_completion.m_info.m_taskId == id);
+        expect(rec.m_completion.m_info.m_name == std::string("typed-review"));
+        expect(rec.m_completion.m_info.m_status == CLF::CLFCore::CLFSubagentStatus::Completed);
+        expect(rec.m_completion.m_text == std::string("activity-done"));
+        expect(rec.m_completion.m_info.m_tokens == 7);
+        expect(rec.m_completion.m_durationMs >= 0);
+        expect(!mgr.hasPendingSubagentNotices());
+        expect(mgr.drainSubagentNotices().empty());            // drain后不重复通知
+        auto existing = mgr.takeCompletions();                 // 独立：既有父通知/唤醒消费路径仍拿到同一条
+        expect(existing.size() == 1_ul);
+        if (!existing.empty()) {
+            expect(existing[0].m_info.m_taskId == id);
+            expect(existing[0].m_text == std::string("activity-done"));
+        }
     };
 };
 

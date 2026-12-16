@@ -22,6 +22,7 @@
 
 #include "CLFTypes/CLFEventBus.hpp"
 #include "CLFView/CLFUiProjector.hpp"
+#include "CLFView/CLFSubagentNoticeView.hpp"
 #include "CLFTUI/CLFViewStore.hpp"
 #include "CLFTUI/CLFViewRenderer.hpp"
 
@@ -54,6 +55,10 @@ public:
     // （在已有转录之后、后续回合之前），整份重渲染；不改 Projector/块模型。
     // Repl 只传 CLFTerminal 命令捕获的原样纯文本（内部 strip ANSI + 净化）。
     void appendCommandOutput(const std::string& text);
+
+    // §13.6 类型化 subagent 完成通知（仅 UI 泵线程经批准 tap drain 后提交）。
+    // 构造独立 SubagentNotice 终态块；同任务同终态稳定 noticeId 幂等不重复。
+    bool appendSubagentNotice(const CLF::CLFView::CLFSubagentNoticeInput& input);
 
 private:
     void onEvent(const CLF::CLFTypes::CLFAgentEvent& ev);

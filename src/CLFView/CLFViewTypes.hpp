@@ -97,6 +97,9 @@ struct CLFViewLine {
 struct CLFViewBlock {
     std::string m_blockId;
     std::string m_turnId;
+    // §13.6 类型化通知稳定身份：taskId + ":" + 终态枚举码（不含可变文案）。
+    // 非空时 Store 以它作为幂等键；普通块保持空。
+    std::string m_noticeId;
     std::string m_callId;
     std::string m_taskId;
     CLFViewBlockKind m_kind = CLFViewBlockKind::Assistant;

@@ -2,6 +2,7 @@
 
 - **基线**：v0.13.1；`37d649c`（已与 origin/master 同步，工作区干净）
 - **目的**：把设计 v1.2/测试 v1.0 的已落实现、真机/自动证据与未完成项放在一处，防止把部分实现误报为整体 PASS。
+- **Round48 更新**：§13.6 typed subagent completion tap 已实现并真机 Completed autoWake on/off：rich 独立 `SubagentNotice`块（`[OK] 子任务结果 · typedcheck · 完成 · 5s · 8113 tok`+4行正文，无legacy重复）；autoWake off仍显示。Failed/Cancelled仅自动；并发/重试/resume真机未证。详见 `报告-UI界面信息显示优化-类型化通知tap.md`。下列Round36旧表未包含本批。
 - **Round47 更新（覆盖下列旧状态）**：用户批准只读补充后，真实 subagent progress observer 第一阶段已实现：AgentLoop→Task ProgressSink→Manager快照→Hub→F2真机显示 `执行工具 execute_command · 第1轮 · 0/1步 · 最近活动`，完成通知后F2空。仅真实 subagent、单工具批次有step/count；多工具只通用执行工具无计数；tokens恒省略；BackgroundShell无progress；Starting/WaitingModel/Finalizing无真机截图；typed通知tap仍未实现。详见 `.dsh/plans/test/报告-UI界面信息显示优化-真实进度observer第一阶段.md`。下列 V2 表/优先级为Round36旧基线，progress部分未包含本批更新。
 - **总结论**：**目标未完成，goal 保持 active。** rich 新视图已在交互 TTY 默认路线真实可见并可用，Subagent/Background 两类真实 ActivitySource 已接入 ActivityBar/F2/`/tasks`；但 V1 的 plain/完整 DiffCard/详情分区/锚定、V2 的 progress observer/通知 tap、多工具 facts、配置组合与正式 90 项/人工 UI-M 均未完成。
 

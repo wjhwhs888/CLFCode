@@ -506,24 +506,27 @@ bool CLFSubagentManager::launch(const std::string& name, const std::string& brie
         std::string text = r ? r->m_text : std::string();
         if (status == "failed" && text.empty() && r) text = r->m_diagnostic;
         const std::string cancelSrc = r ? r->m_cancelSource : std::string();
+        CLFSubagentCompletion rec;
+        rec.m_info.m_taskId = info.m_taskId;
+        rec.m_info.m_name = info.m_label;
+        rec.m_info.m_status = info.m_status == CLFAsyncTaskStatus::Completed ? CLFSubagentStatus::Completed
+                              : info.m_status == CLFAsyncTaskStatus::Cancelled ? CLFSubagentStatus::Cancelled
+                              : CLFSubagentStatus::Failed;
+        rec.m_info.m_depth = r ? r->m_depth : 1;
+        rec.m_info.m_tokens = r ? r->m_tokens : 0;
+        rec.m_info.m_startedAt = info.m_startedAt;
+        rec.m_text = text;
+        rec.m_diagnostic = r ? r->m_diagnostic : info.m_detail;
+        rec.m_durationMs = info.m_durationMs;
+        rec.m_cancelSource = cancelSrc;
         {
-            CLFSubagentCompletion rec;
-            rec.m_info.m_taskId = info.m_taskId;
-            rec.m_info.m_name = info.m_label;
-            rec.m_info.m_status = info.m_status == CLFAsyncTaskStatus::Completed ? CLFSubagentStatus::Completed
-                                  : info.m_status == CLFAsyncTaskStatus::Cancelled ? CLFSubagentStatus::Cancelled
-                                  : CLFSubagentStatus::Failed;
-            rec.m_info.m_depth = r ? r->m_depth : 1;
-            rec.m_info.m_tokens = r ? r->m_tokens : 0;
-            rec.m_info.m_startedAt = info.m_startedAt;
-            rec.m_text = text;
-            rec.m_diagnostic = r ? r->m_diagnostic : info.m_detail;
-            rec.m_durationMs = info.m_durationMs;
-            rec.m_cancelSource = cancelSrc;
             std::lock_guard<std::mutex> lk(m_recentMutex);
-            m_recent.push_back(std::move(rec));
+            m_recent.push_back(rec);
             if (m_recent.size() > 20) m_recent.erase(m_recent.begin());
         }
+        // 类型化只读 tap：在所有终态（含取消）同步入独立内存队列，不依赖 autoWake，
+        // 不改变既有 completion/父通知/落盘；异常不影响后续 finish 行持久化。
+        enqueueSubagentNotice(rec);
         if (state->m_parentFile.empty()) return;
         const std::string line = CLFMessageCodec::serializeSubagentFinishLine(
             info.m_taskId, info.m_label, status, text, r ? r->m_tokens : 0,
@@ -569,6 +572,34 @@ std::vector<CLFSubagentCompletion> CLFSubagentManager::takeCompletions() {
         out.push_back(std::move(item));
     }
     return out;
+}
+
+void CLFSubagentManager::enqueueSubagentNotice(const CLFSubagentCompletion& completion) {
+    try {
+        std::lock_guard<std::mutex> lk(m_noticeTapMutex);
+        CLFSubagentNoticeRecord rec;
+        rec.m_completion = completion;
+        rec.m_sequence = ++m_noticeTapSequence;
+        m_noticeTap.push_back(std::move(rec));
+    } catch (...) {
+        // 只读通知 tap 失败绝不改变既有任务终态/通知/落盘；仅可能少一条新 UI 通知。
+    }
+}
+
+std::vector<CLFSubagentNoticeRecord> CLFSubagentManager::drainSubagentNotices() {
+    std::vector<CLFSubagentNoticeRecord> out;
+    std::lock_guard<std::mutex> lk(m_noticeTapMutex);
+    out.reserve(m_noticeTap.size());
+    while (!m_noticeTap.empty()) {
+        out.push_back(std::move(m_noticeTap.front()));
+        m_noticeTap.pop_front();
+    }
+    return out;
+}
+
+bool CLFSubagentManager::hasPendingSubagentNotices() const {
+    std::lock_guard<std::mutex> lk(m_noticeTapMutex);
+    return !m_noticeTap.empty();
 }
 
 std::vector<CLFSubagentTaskInfo> CLFSubagentManager::listTasks() const {

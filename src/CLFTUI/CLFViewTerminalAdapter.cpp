@@ -9,6 +9,7 @@
 #include "CLFTUI/CLFAnsiParser.hpp"
 #include "CLFTUI/CLFTerminal.hpp"
 #include "CLFView/CLFViewText.hpp"
+#include "CLFView/CLFSubagentNoticeView.hpp"
 
 namespace CLF::CLFTUI {
 
@@ -151,6 +152,18 @@ void CLFViewTerminalAdapter::appendCommandOutput(const std::string& text) {
     ev.m_block = std::move(b);
     (void)m_store.apply(ev);
     if (m_terminal) rerenderLocked();
+}
+
+bool CLFViewTerminalAdapter::appendSubagentNotice(
+    const CLF::CLFView::CLFSubagentNoticeInput& input) {
+    CLF::CLFView::CLFViewBlock b = CLF::CLFView::makeSubagentNoticeBlock(input);
+    CLF::CLFView::CLFViewEvent ev;
+    ev.m_kind = CLF::CLFView::CLFViewEventKind::BlockClosed;
+    ev.m_block = std::move(b);
+    std::lock_guard<std::mutex> lk(m_mutex);
+    const bool applied = m_store.apply(ev);
+    if (applied && m_terminal) rerenderLocked();
+    return applied;
 }
 
 } // namespace CLF::CLFTUI

@@ -11,6 +11,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -43,6 +45,13 @@ struct CLFSubagentCompletion {
     std::string m_diagnostic;   // Failed 原因；Completed 为空
     long long   m_durationMs = 0;
     std::string m_cancelSource; // "" / kill / clear / resume / exit
+};
+
+// 已批准 §13.6 只读 UI 通知 tap 记录：Manager 终态生产，仅 UI 泵线程 drain。
+// m_completion 为既有已截断结果副本；m_sequence 仅入队顺序/诊断，不作 noticeId。
+struct CLFSubagentNoticeRecord {
+    CLFSubagentCompletion m_completion;
+    std::uint64_t m_sequence = 0;
 };
 
 // S3：completion → 父级上下文看到的通知（§4.3 系统通知头 + task-notification 块）。
@@ -100,6 +109,10 @@ public:
 
     // 前端（UI 主线程 / 无头 drain）
     std::vector<CLFSubagentCompletion> takeCompletions();  // 只搬队列，不 join
+    // 已批准只读类型化通知 tap：仅 UI 泵线程调用，搬空并返回待显示记录（不影响
+    // 既有 takeCompletions/autoWake/持久化）；不写会话/模型上下文。
+    std::vector<CLFSubagentNoticeRecord> drainSubagentNotices();
+    bool hasPendingSubagentNotices() const;
     std::vector<CLFSubagentTaskInfo>   listTasks() const;
     std::vector<CLFSubagentCompletion> listRecent() const; // 最近终态（含 cancelled，供 /subagent list）
     bool cancel(const std::string& taskId, const char* source = "kill"); // 受理取消（CAS 立即终态）
@@ -141,6 +154,12 @@ private:
     std::unordered_set<std::string> m_shownRecovered; // 同一进程内 /resume 幂等：同 taskId 孤儿提示只显示一次
     mutable std::mutex m_recentMutex;
     std::vector<CLFSubagentCompletion> m_recent;
+    // 仅内存的类型化 UI 通知 tap（终态 onTerminal 入队；drain 不限 UI 线程数但
+    // 生产设计仅 Repl 泵调用；与既有 m_tasks completion 队列分离互不消费）。
+    mutable std::mutex m_noticeTapMutex;
+    std::deque<CLFSubagentNoticeRecord> m_noticeTap;
+    std::uint64_t m_noticeTapSequence = 0;
+    void enqueueSubagentNotice(const CLFSubagentCompletion& completion);
 
     // V2 已批准只读进度：每个子任务独立线程安全 progress sink（Task 自有），
     // observer 更新 sink 后通知 Manager 锁外发布新快照；终态关闭 sink/移除映射，

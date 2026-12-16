@@ -138,6 +138,7 @@ add_library(clf_view STATIC
     CLFView/CLFActivityText.cpp
     CLFView/CLFUiPolicy.cpp
     CLFView/CLFUiProjector.cpp
+    CLFView/CLFSubagentNoticeView.cpp
     CLFView/CLFViewText.cpp
     CLFView/CLFUiProjector.hpp
     CLFView/CLFViewTypes.hpp

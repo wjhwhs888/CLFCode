@@ -22,6 +22,7 @@
 #include "CLFTUI/CLFScrollView.hpp"
 #include "CLFTUI/CLFTerminal.hpp"
 #include "CLFTUI/CLFViewTerminalAdapter.hpp"
+#include "CLFView/CLFSubagentNoticeView.hpp"   // §13.6 类型化通知纯视图构造
 #include "CLFCore/CLFAgentLoop.hpp"
 #include "CLFCore/CLFBackgroundShellManager.hpp"
 #include "CLFCore/CLFComputerUsePrompt.hpp"
@@ -509,6 +510,33 @@ std::string replTurnOutputText(const CLFCore::CLFTurnOutcome& outcome, bool stre
     return std::string();
 }
 
+namespace {
+// 领域 completion → 视图构造输入：不解析 legacy 文案；noticeId 用 taskId+终态枚举码。
+CLF::CLFView::CLFSubagentNoticeInput subagentNoticeInput(
+    const CLF::CLFCore::CLFSubagentCompletion& c) {
+    CLF::CLFView::CLFSubagentNoticeInput in;
+    in.m_taskId = c.m_info.m_taskId;
+    in.m_name = c.m_info.m_name;
+    in.m_text = c.m_text;
+    in.m_diagnostic = c.m_diagnostic;
+    in.m_cancelSource = c.m_cancelSource;
+    in.m_terminalCode = static_cast<int>(c.m_info.m_status);
+    switch (c.m_info.m_status) {
+    case CLF::CLFCore::CLFSubagentStatus::Completed:
+        in.m_status = CLF::CLFView::CLFViewBlockStatus::Ok; break;
+    case CLF::CLFCore::CLFSubagentStatus::Failed:
+        in.m_status = CLF::CLFView::CLFViewBlockStatus::Failed; break;
+    case CLF::CLFCore::CLFSubagentStatus::Cancelled:
+        in.m_status = CLF::CLFView::CLFViewBlockStatus::Cancelled; break;
+    default:
+        in.m_status = CLF::CLFView::CLFViewBlockStatus::Notice; break;
+    }
+    in.m_durationMs = c.m_durationMs;
+    in.m_tokens = c.m_info.m_tokens;
+    return in;
+}
+} // anonymous namespace
+
 bool CLFRepl::hasBackgroundWakeWork() const {
     if (m_backgroundShell) {
         if (m_bgWakePending.load()) return true;
@@ -518,6 +546,8 @@ bool CLFRepl::hasBackgroundWakeWork() const {
     if (m_subagents) {
         if (m_subWakePending.load()) return true;
         if (m_subagents->hasPendingWork()) return true;
+        // 取消等不走既有 completion 队列的终态也能让 UI Custom 泵 drain 新 tap。
+        if (m_subagents->hasPendingSubagentNotices()) return true;
         if (m_subagents->autoWake() && m_subNotices.hasPending()) return true;
     }
     return false;
@@ -536,13 +566,34 @@ void CLFRepl::clearSubagentQueues() {
 bool CLFRepl::pollSubagentWake(CLFAsyncSubmit& asyncSubmit) {
     if (!m_subagents) return false;
     if (asyncSubmit.busy()) return false;   // 防御：调用方应只在 idle 调用
+    // §13.6 已批准类型化 tap：只在 UI 泵线程 drain，rich 下提交独立
+    // SubagentNotice 块；legacy/plain 不 drain（保持旧输出路径与队列语义）。
+    std::vector<std::string> typedTaskIds;
+    if (m_viewAdapter) {
+        auto typed = m_subagents->drainSubagentNotices();
+        typedTaskIds.reserve(typed.size());
+        for (const auto& rec : typed) {
+            auto input = subagentNoticeInput(rec.m_completion);
+            typedTaskIds.push_back(input.m_taskId);
+            try { (void)m_viewAdapter->appendSubagentNotice(input); } catch (...) {}
+        }
+    }
     auto batch = m_subagents->takeCompletions();
     const bool autoWakeOn = m_subagents->autoWake();
     std::vector<CLFCore::CLFSubagentNotice> converted;
     for (auto& c : batch) {
         auto notice = CLFCore::makeSubagentNotice(c);
         if (!notice.m_text.empty()) converted.push_back(std::move(notice));
-        if (m_output) {
+        if (m_viewAdapter) {
+            // 正常路径 typed 已在 takeCompletions 前入队/消费；极旧路径若缺 tap，
+            // rich 仍用同一类型化构造展示该 completion，避免完成通知丢失。
+            bool alreadyTyped = false;
+            for (const auto& id : typedTaskIds) if (id == c.m_info.m_taskId) alreadyTyped = true;
+            if (!alreadyTyped) {
+                try { (void)m_viewAdapter->appendSubagentNotice(subagentNoticeInput(c)); } catch (...) {}
+            }
+        }
+        if (m_output && !m_viewAdapter) {   // rich：抑制 legacy emitContent，防同一通知双打
             const std::string name = c.m_info.m_name.empty() ? c.m_info.m_taskId : c.m_info.m_name;
             std::string line;
             if (c.m_info.m_status == CLFCore::CLFSubagentStatus::Completed) {

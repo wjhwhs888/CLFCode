@@ -7,6 +7,7 @@
 #include <string>
 
 #include "CLFTUI/CLFViewStore.hpp"
+#include "CLFView/CLFSubagentNoticeView.hpp"
 #include "CLFTypes/CLFEncoding.hpp"
 
 using namespace boost::ut;
@@ -434,6 +435,37 @@ const boost::ut::suite<"CLFViewStore"> tests = [] {
         expect(s.blockCount() == 1_ul);
         expect(s.revision() == 1_u64);
         expect(s.blocks()[0].m_title == std::string("run2"));
+    };
+
+    "§13.6 noticeId幂等：同taskId+终态码重复提交（耗时/文案变化）只一块不改；不同终态码为另一块"_test = [] {
+        CLFViewStore s;
+        CLFSubagentNoticeInput in;
+        in.m_taskId = "sub-xyz"; in.m_name = "review"; in.m_text = "first body";
+        in.m_terminalCode = 1; in.m_status = CLFViewBlockStatus::Ok;
+        in.m_durationMs = 5000; in.m_tokens = 100;
+        expect(s.apply(makeEvent(CLFViewEventKind::BlockClosed, makeSubagentNoticeBlock(in))));
+        expect(s.blockCount() == 1_ul && s.revision() == 1_u64);
+        const std::string id = s.blocks()[0].m_noticeId;
+        expect(id == std::string("sub-xyz:1"));
+        expect(s.blocks()[0].m_kind == CLFViewBlockKind::SubagentNotice);
+        expect(s.blocks()[0].m_title == std::string("✓ 子任务结果 · review · 完成 · 5s · 100 tok"));
+        // 同 task/终态 重试：耗时、tokens、正文变化均不得漂移 identity/重复/改终态。
+        in.m_durationMs = 9999; in.m_tokens = 999; in.m_text = "changed retry text";
+        expect(!s.apply(makeEvent(CLFViewEventKind::BlockClosed, makeSubagentNoticeBlock(in))));
+        expect(s.blockCount() == 1_ul && s.revision() == 1_u64);
+        expect(s.blocks()[0].m_title.find("5s") != std::string::npos);
+        expect(s.blocks()[0].m_lines.size() == 1_ul && s.blocks()[0].m_lines[0].m_text == std::string("first body"));
+        // 同 task 不同终态码 → 不同稳定身份，另一块（由 Manager 真实终态唯一性约束）。
+        in.m_terminalCode = 2; in.m_status = CLFViewBlockStatus::Failed; in.m_text.clear(); in.m_diagnostic = "diag";
+        expect(s.apply(makeEvent(CLFViewEventKind::BlockClosed, makeSubagentNoticeBlock(in))));
+        expect(s.blockCount() == 2_ul && s.revision() == 2_u64);
+        expect(s.blocks()[1].m_noticeId == std::string("sub-xyz:2"));
+        expect(s.findBlock("notice", "sub-xyz:1") != nullptr);   // keyOf通知用(notice,noticeId)
+        expect(s.findBlock("notice", "sub-xyz:2") != nullptr);
+        // Store 既有普通块身份不受影响。
+        CLFViewBlock ordinary = toolBlock("turn", "c", CLFViewBlockStatus::Ok, "✓ t");
+        expect(s.apply(makeEvent(CLFViewEventKind::BlockClosed, ordinary)));
+        expect(s.findBlock("turn", "tool:c") != nullptr);
     };
 };
 

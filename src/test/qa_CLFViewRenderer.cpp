@@ -10,6 +10,7 @@
 #include "CLFTUI/CLFViewStore.hpp"
 #include "CLFTypes/CLFEvents.hpp"
 #include "CLFView/CLFUiProjector.hpp"
+#include "CLFView/CLFSubagentNoticeView.hpp"
 #include "CLFView/CLFViewText.hpp"
 
 using namespace boost::ut;
@@ -330,6 +331,58 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         expect(muted);
         CLFViewRenderOptions verbose; verbose.m_verbose = true;
         expect(joinLines(CLFViewRenderer::render(blocks, verbose)).find(marker) != std::string::npos);
+    };
+
+    "§13.6 typed SubagentNotice：标签/完成图标/耗时终态tokens/截断正文净化；Failed/Cancelled独立身份；ASCII fallback"_test = [] {
+        using CLF::CLFView::CLFSubagentNoticeInput;
+        using CLF::CLFView::makeSubagentNoticeBlock;
+        CLFSubagentNoticeInput ok;
+        ok.m_taskId = "sub-abc"; ok.m_name = "progcheck"; ok.m_terminalCode = 1;
+        ok.m_status = CLFViewBlockStatus::Ok;
+        ok.m_text = "第一行\n第二行\x1B[31m\n";
+        ok.m_durationMs = 20123; ok.m_tokens = 8175;
+        CLFViewBlock b = makeSubagentNoticeBlock(ok);
+        expect(b.m_noticeId == std::string("sub-abc:1"));
+        expect(b.m_kind == CLFViewBlockKind::SubagentNotice);
+        expect(b.m_status == CLFViewBlockStatus::Ok);
+        expect(b.m_title == std::string("✓ 子任务结果 · progcheck · 完成 · 20s · 8175 tok"));
+        expect(b.m_lines.size() == 2_ul);
+        expect(b.m_lines[0].m_text == std::string("第一行"));
+        expect(b.m_lines[1].m_text == std::string("第二行\\x1B[31m"));
+        expect(b.m_lines[1].m_text.find('\x1B') == std::string::npos);
+        const std::vector<CLFViewBlock> v{b};
+        auto rich = CLFViewRenderer::render(v, CLFViewRenderOptions{80, false, false, false});
+        expect(rich[0].m_tone == CLFViewTone::Success);
+        expect(rich[0].m_text.rfind("✓ 子任务结果", 0) == 0);
+        int bodyLines = 0;
+        for (const auto& l : rich) if (l.m_text == "  第一行" || l.m_text == "  第二行\\x1B[31m") ++bodyLines;
+        expect(bodyLines == 2);
+        auto ascii = CLFViewRenderer::render(v, CLFViewRenderOptions{80, false, true, false});
+        expect(ascii[0].m_text.rfind("[OK] 子任务结果", 0) == 0);
+
+        CLFSubagentNoticeInput failed = ok;
+        failed.m_terminalCode = 2; failed.m_status = CLFViewBlockStatus::Failed;
+        failed.m_name = "badjob"; failed.m_text.clear(); failed.m_diagnostic = "boom";
+        failed.m_durationMs = 5070; failed.m_tokens = 0;
+        auto fb = makeSubagentNoticeBlock(failed);
+        expect(fb.m_noticeId == std::string("sub-abc:2"));
+        expect(fb.m_noticeId != b.m_noticeId);   // 同 task 不同终态身份不同
+        expect(fb.m_title == std::string("✗ 子任务结果 · badjob · 失败 · 5s"));   // 失败不显示tokens
+        expect(fb.m_lines.size() == 1_ul && fb.m_lines[0].m_text == std::string("boom"));
+        auto fr = CLFViewRenderer::render({fb}, CLFViewRenderOptions{80, false, false, false});
+        expect(fr[0].m_tone == CLFViewTone::Error);
+        expect(CLFViewRenderer::render({fb}, CLFViewRenderOptions{80, false, true, false})[0].m_text.rfind("[FAIL] 子任务结果", 0) == 0);
+
+        CLFSubagentNoticeInput cancelled = ok;
+        cancelled.m_terminalCode = 3; cancelled.m_status = CLFViewBlockStatus::Cancelled;
+        cancelled.m_text.clear(); cancelled.m_diagnostic = "已取消(kill)"; cancelled.m_durationMs = 3200;
+        auto cb = makeSubagentNoticeBlock(cancelled);
+        expect(cb.m_noticeId == std::string("sub-abc:3"));
+        expect(cb.m_title == std::string("⏹ 子任务结果 · progcheck · 已取消 · 3s"));
+        expect(cb.m_lines.size() == 1_ul && cb.m_lines[0].m_text == std::string("已取消(kill)"));
+        auto cr = CLFViewRenderer::render({cb}, CLFViewRenderOptions{80, false, false, false});
+        expect(cr[0].m_tone == CLFViewTone::Warning);
+        expect(CLFViewRenderer::render({cb}, CLFViewRenderOptions{80, false, true, false})[0].m_text.rfind("[STOP] 子任务结果", 0) == 0);
     };
 
     "detailed/verbose 去重：失败 execute_command 的 compact 诊断行若与 stderr 分区重复只显示一次，告警保留；compact 不变"_test = [] {
