@@ -4,15 +4,26 @@
 
 ## 安装（Windows 10+）
 
+默认使用 Gitee 主入口：
+
 ```powershell
 irm https://gitee.com/sherlock0923/CLFCode/raw/master/install.ps1 | iex
 ```
 
-升级：
+升级（保留配置、会话历史和日志，无需先卸载）：
 
 ```powershell
 irm https://gitee.com/sherlock0923/CLFCode/raw/master/upgrade.ps1 | iex
 ```
+
+如果 Gitee raw 无法下载脚本，改用 GitHub 镜像的备用入口：
+
+```powershell
+irm https://raw.githubusercontent.com/wjhwhs888/CLFCode/master/install.ps1 | iex
+irm https://raw.githubusercontent.com/wjhwhs888/CLFCode/master/upgrade.ps1 | iex
+```
+
+脚本取得后，版本查询或发布包下载遇到 Gitee 故障会自动切换 GitHub 镜像：内部通过 GitHub 匿名 REST API 获取版本标签和安装脚本内容，发布包仍从 GitHub Release 直链下载。正常走 Gitee 时不调用 GitHub API；匿名 API 有每小时 60 次限额。首次下载脚本本身仍需上述入口之一可达，若 GitHub raw 也打不开，可直接从 GitHub 发布页手动下载。
 
 卸载：
 

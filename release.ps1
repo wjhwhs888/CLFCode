@@ -164,6 +164,9 @@ Install / Upgrade / Uninstall:
 
   irm https://gitee.com/sherlock0923/CLFCode/raw/master/install.ps1 | iex
   irm https://gitee.com/sherlock0923/CLFCode/raw/master/upgrade.ps1 | iex
+  GitHub mirror fallback (if Gitee raw is unavailable):
+  irm https://raw.githubusercontent.com/wjhwhs888/CLFCode/master/install.ps1 | iex
+  irm https://raw.githubusercontent.com/wjhwhs888/CLFCode/master/upgrade.ps1 | iex
   & "$env:USERPROFILE\CLFCode\uninstall.ps1"
 
 Edit %USERPROFILE%\CLFCode\config\agent_settings.json before first run.

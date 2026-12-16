@@ -1,5 +1,6 @@
 # CLFCode Windows 安装脚本
 # 用法: irm https://gitee.com/sherlock0923/CLFCode/raw/master/install.ps1 | iex
+# 备用（Gitee raw 不可用）: irm https://raw.githubusercontent.com/wjhwhs888/CLFCode/master/install.ps1 | iex
 #
 # 安装到 %USERPROFILE%\CLFCode，自动添加到用户 PATH，无需管理员权限
 #
@@ -18,6 +19,17 @@ $ErrorActionPreference = "Stop"
 
 $REPO_OWNER = "sherlock0923"
 $REPO_NAME  = "CLFCode"
+$GITHUB_OWNER = "wjhwhs888"
+
+# 下载来源集中定义：Gitee 主，GitHub 官方自动镜像兜底（均匿名 HTTPS）
+$GITEE_RAW_BASE      = "https://gitee.com/$REPO_OWNER/$REPO_NAME/raw/master"
+$GITEE_RELEASE_BASE  = "https://gitee.com/$REPO_OWNER/$REPO_NAME/releases/download"
+$GITEE_API_TAGS_BASE = "https://gitee.com/api/v5/repos/$REPO_OWNER/$REPO_NAME/releases/tags"
+$GITHUB_RAW_BASE     = "https://raw.githubusercontent.com/$GITHUB_OWNER/$REPO_NAME/master"
+$GITHUB_RELEASE_BASE = "https://github.com/$GITHUB_OWNER/$REPO_NAME/releases/download"
+$GITHUB_API_TAGS_BASE = "https://api.github.com/repos/$GITHUB_OWNER/$REPO_NAME/releases/tags"
+$GITHUB_API_LATEST   = "https://api.github.com/repos/$GITHUB_OWNER/$REPO_NAME/releases/latest"
+$CLF_VERSION_PATTERN = '^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$'
 
 # 测试钩子（V1-V4 验证用）：未设置时行为与默认完全一致
 $INSTALL_DIR = if ($env:CLFCODE_TEST_INSTALL_DIR) { $env:CLFCODE_TEST_INSTALL_DIR }
@@ -32,6 +44,153 @@ $binDir      = "$INSTALL_DIR\bin\Release"
 Write-Host "● CLFCode 安装程序" -ForegroundColor Cyan
 Write-Host "  安装目录: $INSTALL_DIR"
 Write-Host ""
+
+# ── 下载与校验（只负责取得正确版本；安装/回滚仍由下方原流程负责） ──
+function Get-ClfBriefError {
+    param($ErrorRecord)
+    $msg = [string]$ErrorRecord.Exception.Message
+    $msg = ($msg -replace '\s+', ' ').Trim()
+    if ($msg.Length -gt 240) { return $msg.Substring(0, 240) + '...' }
+    return $msg
+}
+
+function Get-ClfRemoteVersion {
+    param([object[]]$Sources)
+    $failures = New-Object System.Collections.ArrayList
+    foreach ($source in $Sources) {
+        try {
+            if ($source.Kind -eq "GitHubRelease") {
+                # GitHub 只在 Gitee 失败后作回退；用带显式头的匿名 REST，
+                # 不依赖在本机 .NET/PowerShell 栈上不稳定的 raw 主机。
+                $release = Invoke-RestMethod -Uri $source.Url -Headers $source.Headers -TimeoutSec 10
+                $value = ([string]$release.tag_name).Trim()
+                if (-not $value) { throw "响应缺少 tag_name" }
+            } else {
+                $raw = Invoke-RestMethod -Uri $source.Url -TimeoutSec 10
+                if (-not ($raw -is [string])) { throw "响应不是文本版本号" }
+                $value = $raw.Trim()
+            }
+            if ($value -notmatch $CLF_VERSION_PATTERN) { throw "版本号格式无效: $value" }
+            if ($failures.Count -gt 0) {
+                Write-Host "  已改用 $($source.Name) 镜像" -ForegroundColor Yellow
+            }
+            return [pscustomobject]@{ Version = $value; Source = $source.Name }
+        } catch {
+            $msg = Get-ClfBriefError $_
+            [void]$failures.Add("$($source.Name): $msg")
+            Write-Host "  ⚠ $($source.Name) 获取版本失败: $msg" -ForegroundColor Yellow
+        }
+    }
+    throw "无法获取版本信息（已尝试 Gitee、GitHub）：$($failures -join '；')"
+}
+
+function Test-ClfReleasePackage {
+    param([string]$Path, [string]$Version)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        return [pscustomobject]@{ Ok = $false; Reason = "下载文件不存在" }
+    }
+    if ((Get-Item -LiteralPath $Path).Length -lt 22) {
+        return [pscustomobject]@{ Ok = $false; Reason = "下载文件过小，不是有效 ZIP" }
+    }
+    try {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+        $archive = [System.IO.Compression.ZipFile]::OpenRead((Get-Item -LiteralPath $Path).FullName)
+        try {
+            $entries = @{}
+            foreach ($entry in $archive.Entries) {
+                $entries[$entry.FullName.Replace('\', '/')] = $entry
+            }
+            $exeName = "CLFCode-$Version/bin/Release/CLFCode.exe"
+            $verName = "CLFCode-$Version/VERSION"
+            if (-not $entries.ContainsKey($exeName) -or $entries[$exeName].Length -le 0) {
+                return [pscustomobject]@{ Ok = $false; Reason = "ZIP 中缺少 $Version 的 CLFCode.exe" }
+            }
+            if (-not $entries.ContainsKey($verName)) {
+                return [pscustomobject]@{ Ok = $false; Reason = "ZIP 中缺少 $Version 的 VERSION" }
+            }
+            $reader = [System.IO.StreamReader]::new($entries[$verName].Open(), [System.Text.Encoding]::UTF8, $true)
+            try { $actualVersion = $reader.ReadToEnd().Trim() } finally { $reader.Dispose() }
+            if ($actualVersion -cne $Version) {
+                return [pscustomobject]@{ Ok = $false; Reason = "ZIP 版本为 '$actualVersion'，期望 '$Version'" }
+            }
+            return [pscustomobject]@{ Ok = $true; Reason = "" }
+        } finally {
+            $archive.Dispose()
+        }
+    } catch {
+        return [pscustomobject]@{ Ok = $false; Reason = "下载内容不是有效的发布 ZIP: $(Get-ClfBriefError $_)" }
+    }
+}
+
+function Get-ClfReleasePackage {
+    param([string]$Version, [string]$PreferredSource, [string]$ZipPath)
+    $assetName = "CLFCode-$Version-win64.zip"
+    $providers = @{
+        "Gitee" = [pscustomobject]@{
+            Name = "Gitee"; Label = "Gitee"
+            DirectUrl = "$GITEE_RELEASE_BASE/$Version/$assetName"
+            ApiUrl = "$GITEE_API_TAGS_BASE/$Version"
+            Headers = @{ "User-Agent" = "CLFCode-Installer"; "Accept" = "application/json" }
+        }
+        "GitHub" = [pscustomobject]@{
+            Name = "GitHub"; Label = "GitHub 镜像"
+            DirectUrl = "$GITHUB_RELEASE_BASE/$Version/$assetName"
+            ApiUrl = "$GITHUB_API_TAGS_BASE/$Version"
+            Headers = @{ "User-Agent" = "CLFCode-Installer"; "Accept" = "application/vnd.github+json" }
+        }
+    }
+    # 最近成功取得版本的来源优先，避免 Gitee 已不可达时再为下载空等一轮。
+    $order = if ($PreferredSource -eq "GitHub") {
+        @($providers["GitHub"], $providers["Gitee"])
+    } else {
+        @($providers["Gitee"], $providers["GitHub"])
+    }
+    $failures = New-Object System.Collections.ArrayList
+    for ($i = 0; $i -lt $order.Count; $i++) {
+        $provider = $order[$i]
+        # 每个来源：直链优先；直链失败才查该来源同一 tag 的 API 资产。
+        try {
+            if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force }
+            Invoke-WebRequest -Uri $provider.DirectUrl -OutFile $ZipPath -TimeoutSec 300
+            $check = Test-ClfReleasePackage -Path $ZipPath -Version $Version
+            if (-not $check.Ok) { throw $check.Reason }
+            return [pscustomobject]@{ Path = $ZipPath; Source = $provider.Name; Label = $provider.Label; Via = "直链" }
+        } catch {
+            $msg = Get-ClfBriefError $_
+            [void]$failures.Add("$($provider.Name) 直链: $msg")
+            Write-Host "  ⚠ $($provider.Name) 直链下载失败: $msg" -ForegroundColor Yellow
+            if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue }
+        }
+        try {
+            Write-Host "  正在尝试 $($provider.Name) 发布 API..." -ForegroundColor Gray
+            $releaseInfo = Invoke-RestMethod -Uri $provider.ApiUrl -Method Get -Headers $provider.Headers -TimeoutSec 10
+            $asset = @($releaseInfo.assets) | Where-Object { $_.name -ceq $assetName } | Select-Object -First 1
+            if (-not $asset) { throw "未找到精确资产 $assetName" }
+            $assetUrl = [string]$asset.browser_download_url
+            if (-not $assetUrl) { throw "资产没有下载地址" }
+            if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force }
+            Invoke-WebRequest -Uri $assetUrl -OutFile $ZipPath -TimeoutSec 300
+            $check = Test-ClfReleasePackage -Path $ZipPath -Version $Version
+            if (-not $check.Ok) { throw $check.Reason }
+            return [pscustomobject]@{ Path = $ZipPath; Source = $provider.Name; Label = $provider.Label; Via = "API" }
+        } catch {
+            $msg = Get-ClfBriefError $_
+            [void]$failures.Add("$($provider.Name) API: $msg")
+            Write-Host "  ⚠ $($provider.Name) API 备用失败: $msg" -ForegroundColor Yellow
+            if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue }
+        }
+        if ($i -lt $order.Count - 1) {
+            $nextName = $order[$i + 1].Name
+            if ($nextName -eq "GitHub") {
+                Write-Host "  ⚠ $($provider.Name) 发布包下载失败，切换 GitHub 镜像..." -ForegroundColor Yellow
+            } else {
+                Write-Host "  ⚠ $($provider.Name) 发布包下载失败，尝试 $nextName..." -ForegroundColor Yellow
+            }
+        }
+    }
+    if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue }
+    throw "发布包下载失败（已尝试 Gitee、GitHub）：$($failures -join '；')"
+}
 
 # ── S1：占用探测（先于一切删除动作；命中即退出，目录零改动） ──
 function Test-ClfFileLocked {
@@ -87,14 +246,25 @@ function Install-ClfData {
 
 # ── 1. 获取最新版本号 ──
 Write-Host "  正在查询最新版本..." -ForegroundColor Gray
+$versionSources = @(
+    [pscustomobject]@{ Name = "Gitee";  Url = "$GITEE_RAW_BASE/VERSION" },
+    [pscustomobject]@{
+        Name = "GitHub"; Kind = "GitHubRelease"; Url = $GITHUB_API_LATEST
+        Headers = @{ "User-Agent" = "CLFCode-Installer"; "Accept" = "application/vnd.github+json" }
+    }
+)
 try {
-    $versionUrl = "https://gitee.com/$REPO_OWNER/$REPO_NAME/raw/master/VERSION"
-    $latestVersion = (Invoke-RestMethod -Uri $versionUrl -TimeoutSec 10).Trim()
-    Write-Host "  最新版本: $latestVersion" -ForegroundColor Green
+    $versionInfo = Get-ClfRemoteVersion -Sources $versionSources
 } catch {
-    Write-Host "  ✗ 无法获取版本信息，请检查网络连接" -ForegroundColor Red
+    Write-Host "  ✗ $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "  Gitee 发布页: https://gitee.com/$REPO_OWNER/$REPO_NAME/releases" -ForegroundColor Yellow
+    Write-Host "  GitHub 发布页: https://github.com/$GITHUB_OWNER/$REPO_NAME/releases" -ForegroundColor Yellow
+    Write-Host "  请稍后重试，或从上述发布页手动下载完整包。" -ForegroundColor Yellow
     exit 1
 }
+$latestVersion = $versionInfo.Version
+$versionSource = $versionInfo.Source
+Write-Host "  最新版本: $latestVersion" -ForegroundColor Green
 
 # ── 1.5 检查本地已安装版本 ──
 $localVersionPath = "$INSTALL_DIR\VERSION"
@@ -105,7 +275,8 @@ if (Test-Path -LiteralPath $localVersionPath) {
     if ($localVersion -eq $latestVersion) {
         Write-Host ""
         Write-Host "✔ 已是最新版本 ($localVersion)" -ForegroundColor Green
-        Write-Host "  升级: irm https://gitee.com/$REPO_OWNER/$REPO_NAME/raw/master/upgrade.ps1 | iex" -ForegroundColor Gray
+        Write-Host "  升级（Gitee）: irm $GITEE_RAW_BASE/upgrade.ps1 | iex" -ForegroundColor Gray
+        Write-Host "  升级（GitHub 备用）: irm $GITHUB_RAW_BASE/upgrade.ps1 | iex" -ForegroundColor Gray
         Write-Host "  卸载: & `$env:USERPROFILE\CLFCode\uninstall.ps1" -ForegroundColor Gray
         $updateAvailable = $false
     } else {
@@ -116,35 +287,23 @@ if (-not $updateAvailable) { return }
 
 # 如果本地已有版本但不同，提示升级
 if ($localVersion -and $localVersion -ne $latestVersion) {
-    Write-Host "  建议使用升级脚本: irm https://gitee.com/$REPO_OWNER/$REPO_NAME/raw/master/upgrade.ps1 | iex" -ForegroundColor Yellow
+    Write-Host "  建议使用升级脚本（保留配置与历史）: irm $GITEE_RAW_BASE/upgrade.ps1 | iex" -ForegroundColor Yellow
+    Write-Host "  Gitee raw 不可用时的备用升级: irm $GITHUB_RAW_BASE/upgrade.ps1 | iex" -ForegroundColor Gray
 }
 
 # ── 2. 下载发布包 ──
-$zipUrl = "https://gitee.com/$REPO_OWNER/$REPO_NAME/releases/download/$latestVersion/CLFCode-$latestVersion-win64.zip"
 $zipPath = "$env:TEMP\CLFCode-$latestVersion.zip"
-
-Write-Host "  正在下载: $zipUrl" -ForegroundColor Gray
+Write-Host "  正在获取发布包: $latestVersion（优先来源: $versionSource）..." -ForegroundColor Gray
 try {
-    # 尝试 Gitee releases 直链
-    Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -TimeoutSec 300
+    $packageInfo = Get-ClfReleasePackage -Version $latestVersion -PreferredSource $versionSource -ZipPath $zipPath
 } catch {
-    # 备用方案：尝试从 release 附件获取
-    Write-Host "  直链下载失败，尝试备用方式..." -ForegroundColor Yellow
-    try {
-        $releaseApi = "https://gitee.com/api/v5/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
-        $releaseInfo = Invoke-RestMethod -Uri $releaseApi -TimeoutSec 10
-        $asset = $releaseInfo.assets | Where-Object { $_.name -like "*win64.zip" } | Select-Object -First 1
-        if ($asset) {
-            Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zipPath -TimeoutSec 300
-        } else {
-            throw "找不到发布包"
-        }
-    } catch {
-        Write-Host "  ✗ 下载失败。请手动下载并解压到: $INSTALL_DIR" -ForegroundColor Red
-        Write-Host "  发布页: https://gitee.com/$REPO_OWNER/$REPO_NAME/releases" -ForegroundColor Yellow
-        exit 1
-    }
+    Write-Host "  ✗ $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "  Gitee 发布页: https://gitee.com/$REPO_OWNER/$REPO_NAME/releases" -ForegroundColor Yellow
+    Write-Host "  GitHub 发布页: https://github.com/$GITHUB_OWNER/$REPO_NAME/releases" -ForegroundColor Yellow
+    Write-Host "  请稍后重试；也可从发布页手动下载 $latestVersion 的 win64.zip 并解压到: $INSTALL_DIR" -ForegroundColor Yellow
+    exit 1
 }
+Write-Host "  下载来源: $($packageInfo.Label)（$($packageInfo.Via)）" -ForegroundColor Gray
 Write-Host "  下载完成 ($([math]::Round((Get-Item $zipPath).Length / 1MB, 1)) MB)" -ForegroundColor Green
 
 # ── 3. 安装（加固主线：探测 → 备份 → 改名 → 解压装新 → 恢复 → 删旧名 → 失败回滚） ──
@@ -174,7 +333,9 @@ try {
     # 解压到临时目录，再移动到目标位置（zip 内顶层是 CLFCode-vX.Y.Z/）
     $tempExtract = "$env:TEMP\CLFCode_extract"
     if (Test-Path -LiteralPath $tempExtract) { Remove-Item -Path $tempExtract -Recurse -Force }
-    Expand-Archive -Path $zipPath -DestinationPath $tempExtract -Force
+    # Windows PowerShell 5.1 的 Expand-Archive 会对反斜杠条目误选三参数重载；
+    # 直接用 .NET 二参数 API，兼容它与 PowerShell 7（目标目录刚清空）。
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $tempExtract)
     Remove-Item -Path $zipPath -Force
 
     # S3：安装 Move（目标不存在断言，防嵌套）
@@ -281,7 +442,8 @@ if (Test-Path "$binDir\CLFCode.exe") {
     Write-Host "    powershell $INSTALL_DIR\uninstall.ps1" -ForegroundColor Gray
     Write-Host ""
     Write-Host "  升级:" -ForegroundColor White
-    Write-Host "    irm https://gitee.com/$REPO_OWNER/$REPO_NAME/raw/master/upgrade.ps1 | iex" -ForegroundColor Gray
+    Write-Host "    irm $GITEE_RAW_BASE/upgrade.ps1 | iex" -ForegroundColor Gray
+    Write-Host "    GitHub 备用入口: irm $GITHUB_RAW_BASE/upgrade.ps1 | iex" -ForegroundColor Gray
 } else {
     Write-Host "✗ 安装验证失败，请检查" -ForegroundColor Red
     exit 1
