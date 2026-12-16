@@ -42,6 +42,12 @@
     "computer_use": {
         "enabled": true
     },
+    "ui": {
+        "render_mode": "auto",
+        "color": "auto",
+        "activity_bar": true,
+        "verbose": false
+    },
     "logging": {
         "level": "info",
         "file": "doc/log/clf_agent.log",
