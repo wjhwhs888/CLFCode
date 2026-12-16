@@ -483,6 +483,10 @@ std::vector<CLFSubagentNotice> CLFSubagentManager::reconcileSession(const std::s
     for (const auto& id : order) {
         const auto& r = recs[id];
         if (!r.hasLaunch || delivered.count(id)) continue;
+        {
+            std::lock_guard<std::mutex> lk(m_recoveredMutex);
+            if (m_shownRecovered.count(id)) continue;
+        }
         if (r.hasFinish && r.status == "cancelled") continue;
         CLFSubagentCompletion c;
         c.m_info.m_taskId = id;
@@ -507,6 +511,7 @@ std::vector<CLFSubagentNotice> CLFSubagentManager::reconcileSession(const std::s
     }
     if (!out.empty()) {
         std::lock_guard<std::mutex> lk(m_recoveredMutex);
+        for (const auto& n : out) m_shownRecovered.insert(n.m_taskId);
         m_recovered.insert(m_recovered.end(), out.begin(), out.end());
     }
     return out;

@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "CLFCore/CLFAsyncTaskManager.hpp"
@@ -125,6 +126,7 @@ private:
     int m_maxResultChars = 4000;
     mutable std::mutex m_recoveredMutex;
     std::vector<CLFSubagentNotice> m_recovered;
+    std::unordered_set<std::string> m_shownRecovered; // 同一进程内 /resume 幂等：同 taskId 孤儿提示只显示一次
     mutable std::mutex m_recentMutex;
     std::vector<CLFSubagentCompletion> m_recent;
 };

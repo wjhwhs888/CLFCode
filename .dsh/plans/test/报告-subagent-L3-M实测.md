@@ -13,6 +13,12 @@
 专用证据 `testCLFCode/subagent_test/results/cua-M04-20261216/`。CUA 启动真实 TUI 并派发子任务 `exit-ping`（`sub-f6ad461d`）运行 `ping -n 60 127.0.0.1`。运行期外部记录：`ping`=1，`CLFCode` PID=12076（`01-child-running.png`）。随后输入 `/exit` → 界面「会话已保存。再见 — CLFCode」并回到 PowerShell（`02-after-exit.png`，脚本等待 3024ms 内已返回）。日志：`12:29:14 [Submit] entry, input=/exit` 同秒 `[Turn] interrupted`；无超时挂住。退出后外部 `ping`=0、`CLFCode`=0，无残留。父 jsonl：`subagent_launch=1,subagent_finish=1`；finish `taskId=sub-f6ad461d,status=cancelled,cancelSource=exit,durationMs=12603,textLen=0`。**CUA 初步判定 PASS**（最终用户签认）。
 
 ## 其余 M（待逐项实测）
+### M05 崩溃孤儿 + resume 幂等 — PASS（发现并修复重复提示缺陷）
+
+专用证据 `testCLFCode/subagent_test/results/cua-M05-20261216/`。CUA 启动真实 TUI，派发 `crash-ping`（`sub-f186b9e8`）运行 `ping -n 60`；运行期外部 `ping`=1，CLFCode PID=10264（`01-running.png`）；PowerShell `Stop-Process -Id 10264 -Force` 强杀后 `CLFCode`=0、`ping`=0（`02-after-force-kill.png`）；重启同 workspace，`/resume 1` 首次正确显示：
+`⤷ 子任务通知（恢复）：[系统通知] … <task-notification id="sub-f186b9e8" name="crash-ping" status="failed" duration="0ms" tokens="0"> 运行期中断，结果不可信 </task-notification>`
+（`03-resume-first.png`）。**首次实测发现缺陷**：再次 `/resume 1` 同一会话仍重复显示同一孤儿提示（`04-resume-second.png`）。根因：reconcile 只按 turn 行 taskId 判交付，deferred 尚未注入时重复 resume 又返回同一通知；修复：Manager 在进程内记录 `m_shownRecovered`，同一 taskId 孤儿/未送达提示只返回一次（不清随 exit 清理；新进程首次 resume 仍会提示）。重建后 CUA 复测：首次 `/resume 1` 只显示一次通知，第二次 `/resume 1` 只显示“已恢复会话”，无重复通知（`05-fixed-resume-1.png`、`05-fixed-resume-2.png`）；`06-fixed-exit.png` 正常退出。**CUA 初步判定 PASS**（最终用户签认）。
+
 - **M11 前置检查（未执行，INCONCLUSIVE/前置缺失）**：本机 local `agent.image_input=false`；批准步骤引用图片 `测试/image/http-415-连接异常.png` 当前工作区不存在（`测试/image` 无该文件）。不能伪造视觉继承 PASS；需用户提供/授权重建该图片 fixture 并开启 `/vision on` 后再实测。
 - M06/M10 按批准 §5.1.1 属 B 档“人工主导、CUA 辅助”，截图不能作唯一判据，需验收人现场或录屏确认观感/瞬时交错；M08/M09 属 C 档保留人工/观察，不能由 CUA 单独判定。当前未记 PASS。
 ### M07 插件 quiesce — PASS
@@ -31,4 +37,4 @@
 ### M02 补充：运行中 `/subagent kill all` — PASS（最终 M02=PASS）
 专用证据 `testCLFCode/subagent_test/results/cua-M02b-20261216/`。CUA 输入提示派两个并行长命令子代理，真实模型 `subagent` 两次：`sub-f2665df3 long-a`、`sub-f4af3609 long-b`，运行期外部 `Get-Process ping`=2（`01-two-running.png`）。随后输入 `/subagent kill all` → 界面「已请求取消 2 个子任务」（`02c-kill-all-success.png`），再做 `/exit` 正常退出（`03-exit.png`）。退出后结构化证据：父 jsonl `subagent_launch=2, subagent_finish=2`，两条 finish 均 `status=cancelled, cancelSource=kill, durationMs=35135`；外部 `ping`=0、`CLFCode`=0。结合 M01/M02 的 off/on、Running 列表、kill id 与最近完成显示，**M02 四形态整体 PASS**（CUA 输入时 pressKey Enter 偶尔未提交，改用点击输入区 + typeText('\n') 可提交，属验收输入适配不是产品问题）。
 
-- 结论：L3/M 目前 **M01 PASS、M02 PASS、M04 PASS、M07 PASS**；M03、M05、M06、M08–M11 未全部完成，不能宣称最终验收或签认。
+- 结论：L3/M 目前 **M01 PASS、M02 PASS、M04 PASS、M05 PASS、M07 PASS**；M03、M06、M08–M11 未全部完成，不能宣称最终验收或签认。

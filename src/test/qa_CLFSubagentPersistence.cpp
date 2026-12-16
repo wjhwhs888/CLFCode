@@ -54,6 +54,8 @@ const boost::ut::suite<"CLFSubagentPersistence"> tests = [] {
         expect(rec.size()==1_ul);
         if(rec.size()==1_ul){ expect(rec[0].m_taskId==id); expect(rec[0].m_text.find("result-for-finish")!=std::string::npos); expect(rec[0].m_text.find("status=\"completed\"")!=std::string::npos); }
         auto taken=mgr.takeRecoveredNotices(); expect(taken.size()==1_ul); expect(mgr.takeRecoveredNotices().empty());
+        // M05 修复：同一进程再次 resume 未注入的孤儿/未送达通知不重复提示
+        expect(mgr.reconcileSession(path).empty());
         // 已交付：turn 行带 subagent-notice+taskId → 不再通知（重复 resume 不重投）
         append(path, std::string(R"({"type":"turn","turnId":"t1","messages":[{"role":"user","content":"done","subtype":"subagent-notice","taskId":")")+id+R"("}]})");
         expect(mgr.reconcileSession(path).empty());

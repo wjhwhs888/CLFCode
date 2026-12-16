@@ -1,0 +1,19 @@
+[2026-12-16 12:31:31] [INFO] CLFCode starting, project root: E:\wjh_work\Project\ProjectClion\CLFCode\testCLFCode\subagent_test\results\cua-M05-20261216\workspace
+[2026-12-16 12:31:31] [INFO] [Plugin] 'tools.command' loaded (v1.0.0)
+[2026-12-16 12:31:31] [INFO] [Plugin] 'tools.fileops' loaded (v1.0.0)
+[2026-12-16 12:31:31] [INFO] [Plugin] 'tools.search' loaded (v1.0.0)
+[2026-12-16 12:31:31] [INFO] [Plugin] 'tools.web' loaded (v1.0.0)
+[2026-12-16 12:31:31] [WARN] [Plugin] service 'tool.provider' provided by multiple plugins (4); using first 'tools.command'
+[2026-12-16 12:31:31] [INFO] [Plugin] registered 7 tool(s) from plugins
+[2026-12-16 12:31:40] [INFO] [Submit] entry, input=/resume 1
+[2026-12-16 12:31:40] [INFO] [Restore] loading: E:\wjh_work\Project\ProjectClion\CLFCode\testCLFCode\subagent_test\results\cua-M05-20261216\workspace/doc/contextHistory\2026-12-16_12-31-14_请调用 subagent 工具派发一个子任务....jsonl
+[2026-12-16 12:31:40] [INFO] [LoadJsonl] success: E:\wjh_work\Project\ProjectClion\CLFCode\testCLFCode\subagent_test\results\cua-M05-20261216\workspace/doc/contextHistory\2026-12-16_12-31-14_请调用 subagent 工具派发一个子任务....jsonl, 3 msgs
+[2026-12-16 12:31:40] [INFO] [Restore] loaded: 3 msgs, 0 skills, summary=no
+[2026-12-16 12:31:40] [INFO] [Submit] handled by dispatcher
+[2026-12-16 12:31:46] [INFO] [Submit] entry, input=/resume 1
+[2026-12-16 12:31:46] [INFO] [Restore] loading: E:\wjh_work\Project\ProjectClion\CLFCode\testCLFCode\subagent_test\results\cua-M05-20261216\workspace/doc/contextHistory\2026-12-16_12-31-14_请调用 subagent 工具派发一个子任务....jsonl
+[2026-12-16 12:31:46] [INFO] [LoadJsonl] success: E:\wjh_work\Project\ProjectClion\CLFCode\testCLFCode\subagent_test\results\cua-M05-20261216\workspace/doc/contextHistory\2026-12-16_12-31-14_请调用 subagent 工具派发一个子任务....jsonl, 3 msgs
+[2026-12-16 12:31:46] [INFO] [Restore] loaded: 3 msgs, 0 skills, summary=no
+[2026-12-16 12:31:46] [INFO] [Submit] handled by dispatcher
+[2026-12-16 12:31:54] [INFO] [Submit] entry, input=/exit
+[2026-12-16 12:31:54] [INFO] [Submit] handled by dispatcher
