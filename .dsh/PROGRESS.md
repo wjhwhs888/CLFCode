@@ -5,6 +5,7 @@
 
 ## 当前阶段
 
+- **UI 线：Round60最终交接（2026-12-16，60/60）**：`get_goal` phaseactive rev4 roundsStarted60/max60 armed。Round60新鲜实测 HEAD`a91888f` clean==origin，全量 **ctest84/84 passed，11.71s** exit0、`--version`v0.13.1、CLFCode进程0、temp smoke配置遗留0、rich-*证据27目录/57PNG。新增 `.dsh/plans/test/报告-UI界面信息显示优化-Round60最终交接.md` 汇总最后实测/真实交付/未完成缺口/接手入口。**整体目标未完成，不能complete；保持active不标blocked（无基础设施阻塞，余功能/正式签认未做）；不写阶段PASS。** 本轮仅最终核验/文档，无生产代码改动；随后提交推送同步 PROGRESS/索引。
 - **UI 线：Round56代码冻结核验/交接索引（2026-12-16）**：`get_goal` active rev4 roundsStarted56/max60 armed。HEAD`1627095` clean==origin 0/0；Round55同HEAD全量84/84 PASS11.75s、v0.13.1；本轮复核CLFCode进程0、temp smoke遗留0；无新代码/待提交构建产物。新增 `.dsh/plans/test/报告-UI界面信息显示优化-Round56冻结核验与交接索引.md`（阅读顺序/关键里程碑/真机覆盖/未完成清单/下一步）。整体未完成不标complete；仅文档。
 - **UI 线 V2：真实AgentLoop observer检查点序列自动测试（2026-12-16 Round55）**：仅测试无生产改动。`src/test/qa_CLFAgentLoop.cpp`追加录progress测试（真实AgentLoop+MockHTTP+echo工具，两轮同步响应）：实际6事件精确 Starting(it-1)→WaitingModel(it1)→ExecutingTool(echo,0/1,it1)→ExecutingTool(step空,1/1,it1)→WaitingModel(it2)→Finalizing(it2)；每事件tokens=-1、lastActivity≥0非递减；最终结果含progress-final，mock调用2次；setProgressObserver(nullptr)后再run成功且rec空。**qa_CLFAgentLoop 50 tests/40230 asserts PASS**（原49/40196，+1/+34）；全量 ctest **84/84 passed，11.75s** exit0、v0.13.1；修复了Round54缺口“无独立AgentLoop逐阶段序列单测”。报告 `.dsh/plans/test/报告-UI界面信息显示优化-AgentLoop观察者阶段序列测试.md`。**边界：只同步mock成功两轮正常路径，单工具echo计数；不覆盖真实TTY各阶段截图、重试/错误/取消/触顶wrapup、内部重试不增轮、多工具通用batch/BackgroundShell/tokens非-1未证；无正式UI-M/golden/90项、整体目标未完成。** 剩5轮最终核验/交接。
 - **UI 线：Round54 综合盘点与新鲜全量回归（2026-12-16）**：新增 `.dsh/plans/test/报告-UI界面信息显示优化-Round54综合盘点.md`，汇总V0/V1详情/Diff tone与V2真实progress/typed三终态/并发2+3真机已交付及剩余缺口。**Round54新鲜实测**：HEAD`ce2cc5b` clean==origin，完整 `ctest --test-dir build -C Debug --output-on-failure -j6` **84/84 passed，11.70s** exit0；`--version` v0.13.1 exit0；build最近exit0；CLFCode进程0；temp configs遗留0；`rich-*`证据 **27目录/57 PNG**（开发者CUA非人工签认）。**结论：目标未完成，goal active，不complete；V1完整DiffCard/阈值/hunk折叠/专用复制/锚定、详细输入/其它facts/typed warnings等未做；V2 BackgroundShell无progress、多工具逐步无、tokens未知、Starting/WaitingModel/Finalizing无真机截图/无独立AgentLoop阶段单测；typed Failed限空回答、混终态/重试/resume/tap压力未真机；正式90项未整体回填、无golden/人工UI-M。** 本轮仅验证/文档；剩6轮做必要边界或最终交接。
@@ -125,6 +126,8 @@
 | 升级配置缺失字段补齐 | 已批准并执行 | 已批准并执行 | `test/archive/归档-报告-升级配置缺失字段补齐验证.md` | 已完成并验证（2026-12-16） |
 
 ## 验证基线与记录
+
+- **UI Round60最终交接新鲜回归（2026-12-16）**：get_goal active rev4 roundsStarted60/max60；HEAD a91888f clean==origin；全量ctest **84/84 passed，11.71s** exit0；v0.13.1；CLFCode进程0；temp配置遗留0；rich-*27目录/57PNG。报告 `.dsh/plans/test/报告-UI界面信息显示优化-Round60最终交接.md`。整体目标未完成，不标complete/阶段PASS；仅最终核验/文档，无代码改动。
 
 - **UI V2 AgentLoop observer序列测试（2026-12-16 Round55）**：目标 `qa_CLFAgentLoop` build exit0；**50 tests/40230 asserts PASS**（+1 test/+34 asserts，实际6事件阶段精确断言/tokens-1/lastActivity非递减/清空observer不再上报/结果正常）；全量ctest **84/84 passed，11.75s** exit0、v0.13.1。仅测试与报告，无生产代码；非阶段验收。报告 `.dsh/plans/test/报告-UI界面信息显示优化-AgentLoop观察者阶段序列测试.md`。
 
