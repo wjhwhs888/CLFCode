@@ -719,6 +719,8 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                 expect(m.m_outcome == CLFToolOutcome::Success);
                 expect(m.m_webHttpStatus == 200);
                 expect(m.m_webBodyBytes == 11);
+                expect(m.m_webResponseKnown);
+                expect(m.m_webBody == std::string("hello world"));
                 expect(!m.m_webTruncated);
                 expect(!m.m_webBinary);
             }
@@ -736,6 +738,8 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                 const auto& m = *flags.finished[0].m_toolOutcome;
                 expect(m.m_webHttpStatus == 206);
                 expect(m.m_webBodyBytes == 10);
+                expect(m.m_webResponseKnown);
+                expect(m.m_webBody == std::string("0123456789"));
                 expect(m.m_webTruncated);
                 expect(m.m_webBinary);
             }
@@ -748,6 +752,8 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                 expect(m.m_outcome == CLFToolOutcome::Failure);
                 expect(m.m_webHttpStatus == -1);
                 expect(m.m_webBodyBytes == -1);
+                expect(!m.m_webResponseKnown);
+                expect(m.m_webBody.empty());
                 expect(!m.m_webTruncated && !m.m_webBinary);
             }
         }

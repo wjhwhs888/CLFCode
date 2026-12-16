@@ -118,6 +118,8 @@ struct CLFToolOutcomeMeta {
     long long m_webBodyBytes = -1;            // 已接收 body 字节数（截断后实际大小）；-1 未知
     bool m_webTruncated = false;              // web_fetch 结果标记 truncated
     bool m_webBinary = false;                 // web_fetch 结果标记 binary
+    bool m_webResponseKnown = false;          // 已解析到 body（成功响应；空 body 也 true）
+    std::string m_webBody;                    // 实际已接收 body 文本（未再解析；详情展示时净化/受预算）
 };
 
 } // namespace CLF::CLFTypes

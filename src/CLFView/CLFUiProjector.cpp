@@ -418,6 +418,25 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
             }
             while (!detail.empty() && detail.back() == '\n') detail.pop_back();
             b.m_copyText = std::move(detail);
+        } else if (name == "web_fetch" && meta.m_outcome == CLFToolOutcome::Success
+                   && meta.m_webResponseKnown) {
+            // web_fetch 可读详情：HTTP 状态 + 已实际接收 body（二进制不展开；截断如实标注）。
+            // headers/Set-Cookie 等敏感原文不在此详情暴露；未解析到 body 的旧事件保留 summary fallback。
+            detailFromFacts = true;
+            std::string detail;
+            if (meta.m_webHttpStatus >= 0) detail += "http " + std::to_string(meta.m_webHttpStatus) + "\n";
+            const long long bytes = meta.m_webBodyBytes >= 0
+                ? meta.m_webBodyBytes : static_cast<long long>(meta.m_webBody.size());
+            detail += "body (" + formatByteSize(bytes) + ")";
+            if (meta.m_webTruncated) detail += " (已截断)";
+            detail += ":";
+            if (meta.m_webBinary) detail += " (二进制，省略)";
+            else if (meta.m_webBody.empty()) detail += " (空)";
+            else {
+                detail += "\n" + CLFViewText::sanitizeUntrusted(meta.m_webBody);
+                while (!detail.empty() && detail.back() == '\n') detail.pop_back();
+            }
+            b.m_copyText = std::move(detail);
         } else if (name == "read_file" && meta.m_outcome == CLFToolOutcome::Success
                    && meta.m_readContentKnown) {
             detailFromFacts = true;

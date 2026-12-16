@@ -844,6 +844,44 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
         }
     };
 
+    "web_fetch 详情分区：HTTP + 实际接收 body；二进制/已截断/空省略正文；敏感 headers 不进详情，无raw JSON"_test = [] {
+        using CLF::CLFTypes::CLFToolOutcome;
+        auto produce = [](int status, const std::string& body, bool binary, bool truncated) -> CLFViewBlock {
+            CLFUiProjector p;
+            p.project(toolStarted("t-we", "c-we", "web_fetch", "https://example.com/"));
+            CLFAgentEvent ev = toolFinished("t-we", "c-we", "web_fetch", true);
+            CLF::CLFTypes::CLFToolOutcomeMeta m;
+            m.m_outcome = CLFToolOutcome::Success;
+            m.m_webHttpStatus = status;
+            m.m_webResponseKnown = true;
+            m.m_webBody = body;
+            m.m_webBodyBytes = static_cast<long long>(body.size());
+            m.m_webBinary = binary;
+            m.m_webTruncated = truncated;
+            ev.m_toolOutcome = m;
+            ev.m_summary = R"({"success":true,"headers":"Set-Cookie: SECRET=1","body":"RAWJSON-SECRET"})";
+            auto out = p.project(ev);
+            expect(out.size() == 1_ul);
+            return out.empty() ? CLFViewBlock{} : out[0].m_block;
+        };
+        const std::string html = "<html>\n<body>\x1B[31m red\n</body>\n<html>\n";
+        CLFViewBlock b = produce(200, html, false, false);
+        expect(b.m_copyText == std::string("http 200\nbody (") + std::to_string(html.size())
+               + " B):\n<html>\n<body>\\x1B[31m red\n</body>\n<html>");
+        expect(b.m_copyText.find('\x1B') == std::string::npos);
+        expect(!contains(b.m_copyText, "RAWJSON-SECRET"));
+        expect(!contains(b.m_copyText, "Set-Cookie"));
+
+        b = produce(206, "BINARYRAW", true, true);
+        expect(b.m_copyText == std::string("http 206\nbody (9 B) (已截断): (二进制，省略)"));
+        expect(!contains(b.m_copyText, "BINARYRAW"));
+        expect(b.m_title == std::string("✓ web_fetch https://example.com/ · HTTP 206 · 9 B · 二进制 · 已截断"));
+
+        b = produce(204, "", false, false);
+        expect(b.m_copyText == std::string("http 204\nbody (0 B): (空)"));
+        expect(b.m_title == std::string("✓ web_fetch https://example.com/ · HTTP 204 · 0 B"));
+    };
+
     "write diff 事实第一阶段：完整成功→标题 +A -R · N hunk；copyText 用安全预览非原始JSON；截断不猜计数并标详情截断"_test = [] {
         using CLF::CLFTypes::CLFToolOutcome;
         using CLF::CLFTypes::CLFToolFailureKind;

@@ -1239,7 +1239,9 @@ void enrichWebFetchFacts(CLF::CLFTypes::CLFToolOutcomeMeta& meta,
             if (st >= 0) meta.m_webHttpStatus = st;
         }
         if (res.contains("body") && res["body"].is_string()) {
-            meta.m_webBodyBytes = static_cast<long long>(res["body"].get_ref<const std::string&>().size());
+            meta.m_webBody = res["body"].get<std::string>();
+            meta.m_webResponseKnown = true;   // 空 body 也算已知响应正文
+            meta.m_webBodyBytes = static_cast<long long>(meta.m_webBody.size());
         }
         if (res.contains("truncated") && res["truncated"].is_boolean())
             meta.m_webTruncated = res["truncated"].get<bool>();
