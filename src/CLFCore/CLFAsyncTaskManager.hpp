@@ -107,6 +107,9 @@ public:
     void cancelAllAndJoin(const char* source = "kill");      // 取消后锁外 join 全部；join 后清表/完成队列
     void discardCompletions();
     void setWakeCallback(std::function<void()> cb);          // 可空；锁内 copy、锁外调用、异常隔离
+    // 只读活动观察钩子（可空）：launch 成功 / 任务终态落定后，在管理锁外调用；
+    // 仅作 dirty/发布快照提示，不传状态、不参与任务语义、异常隔离。
+    void setActivityChangedCallback(std::function<void()> cb);
     void setMaxActive(std::size_t n);                        // 0 视为 1；只影响后续 launch
 
 private:
@@ -127,6 +130,7 @@ private:
     std::map<std::string, std::shared_ptr<CLFAsyncTaskState>> m_tasks;
     std::vector<CLFAsyncTaskCompletion> m_completions;
     std::function<void()> m_wakeCallback;
+    std::function<void()> m_activityChangedCallback;
 };
 
 } // namespace CLF::CLFCore

@@ -181,6 +181,7 @@ bool CLFAsyncTaskManager::finishTask(const std::shared_ptr<CLFAsyncTaskState>& s
 
     std::function<void(const CLFAsyncTaskInfo&, const CLFAsyncTaskResult*)> onTerminal;
     std::function<void()> wake;
+    std::function<void()> activityChanged;
     CLFAsyncTaskStatus finalStatus = status;
     {
         std::unique_lock<std::mutex> lk(m_mutex);
@@ -221,9 +222,11 @@ bool CLFAsyncTaskManager::finishTask(const std::shared_ptr<CLFAsyncTaskState>& s
             m_completions.push_back(CLFAsyncTaskCompletion{state->m_info, result});
             wake = m_wakeCallback;
         }
+        activityChanged = m_activityChangedCallback;
         m_cv.notify_all();
         lk.unlock();
     }
+    if (activityChanged) invokeIsolated(activityChanged, "activity changed callback");
     if (wake) invokeIsolated(wake, "wake callback");
     return true;
 }
@@ -323,9 +326,22 @@ bool CLFAsyncTaskManager::launch(const CLFAsyncTaskSpec& spec,
         if (onTerminal) {
             try { onTerminal(snapshot, nullptr); } catch (...) {}
         }
+        std::function<void()> activityChanged;
+        {
+            std::lock_guard<std::mutex> lk(m_mutex);
+            activityChanged = m_activityChangedCallback;
+        }
+        if (activityChanged) invokeIsolated(activityChanged, "activity changed callback");
         m_cv.notify_all();
         return false;
     }
+    // 线程已启动：在管理锁外通知只读活动观察者（它可无阻塞地拉取小快照）。
+    std::function<void()> activityChanged;
+    {
+        std::lock_guard<std::mutex> lk(m_mutex);
+        activityChanged = m_activityChangedCallback;
+    }
+    if (activityChanged) invokeIsolated(activityChanged, "activity changed callback");
     return true;
 }
 
@@ -453,6 +469,11 @@ void CLFAsyncTaskManager::discardCompletions() {
 void CLFAsyncTaskManager::setWakeCallback(std::function<void()> cb) {
     std::lock_guard<std::mutex> lk(m_mutex);
     m_wakeCallback = std::move(cb);
+}
+
+void CLFAsyncTaskManager::setActivityChangedCallback(std::function<void()> cb) {
+    std::lock_guard<std::mutex> lk(m_mutex);
+    m_activityChangedCallback = std::move(cb);
 }
 
 void CLFAsyncTaskManager::setMaxActive(std::size_t n) {

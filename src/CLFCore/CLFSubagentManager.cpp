@@ -123,11 +123,48 @@ CLFSubagentManager::CLFSubagentManager(const CLFAgentConfig& parentConfig, Child
     , m_autoWake(parentConfig.m_subagentAutoWake)
     , m_maxDepth(std::max(1, parentConfig.m_subagentMaxDepth))
     , m_maxActive(clampMaxActive(parentConfig.m_subagentMaxActive))
-    , m_maxResultChars(clampResultChars(parentConfig.m_subagentResultMaxChars)) {}
+    , m_maxResultChars(clampResultChars(parentConfig.m_subagentResultMaxChars)) {
+    // 进程内单调 epoch（新 Manager/reset 永不复用旧 epoch）；revision 从1起。
+    static std::atomic<std::uint64_t> nextEpoch{1};
+    m_activityEpoch = nextEpoch.fetch_add(1, std::memory_order_relaxed);
+    m_tasks.setActivityChangedCallback([this] { publishActivitySnapshot(); });
+    publishActivitySnapshot();   // 初始空快照（epoch 新，revision 1）
+}
 
 CLFSubagentManager::~CLFSubagentManager() {
+    m_tasks.setActivityChangedCallback(nullptr);
     m_tasks.setWakeCallback(nullptr);
     cancelAllAndJoin("exit");
+}
+
+std::shared_ptr<const CLF::CLFTypes::CLFActivitySnapshot>
+CLFSubagentManager::current() const {
+    return std::atomic_load(&m_activityPublished);
+}
+
+void CLFSubagentManager::publishActivitySnapshot() {
+    using namespace CLF::CLFTypes;
+    std::lock_guard<std::mutex> publishLock(m_activityPublishMutex);
+    auto snap = std::make_shared<CLFActivitySnapshot>();
+    snap->m_epoch = m_activityEpoch;
+    snap->m_revision = ++m_activityRevision;
+    // 只读拉取既有 active 列表；不改任务表、不成对锁住 UI（此处在任务线程或
+    // Manager 调用线程的锁外执行；UI 只读取下面原子发布的不可变快照）。
+    const auto active = m_tasks.listTasks();
+    snap->m_items.reserve(active.size());
+    for (const auto& info : active) {
+        CLFActivityItem item;
+        item.m_id = info.m_taskId;
+        item.m_kind = CLFActivityKind::Subagent;
+        item.m_name = info.m_label;
+        item.m_status = CLFActivityStatus::Running;   // v3 未产生 Queued/Finishing
+        item.m_startedAtMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            info.m_startedAt.time_since_epoch()).count();
+        item.m_progress = std::nullopt;                // 无 observer 前不造进度
+        snap->m_items.push_back(std::move(item));
+    }
+    std::atomic_store(&m_activityPublished,
+                      std::shared_ptr<const CLFActivitySnapshot>(std::move(snap)));
 }
 
 void CLFSubagentManager::setParentSessionFileGetter(std::function<std::string()> getter) {

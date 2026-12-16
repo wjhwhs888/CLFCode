@@ -20,6 +20,7 @@
 
 #include "CLFCore/CLFAsyncTaskManager.hpp"
 #include "CLFCore/CLFAgentLoop.hpp"
+#include "CLFTypes/CLFActivity.hpp"
 #include "CLFTypes/CLFTypes.hpp"
 
 namespace CLF::CLFCore {
@@ -72,7 +73,7 @@ public:
     virtual long long totalTokens() const = 0;
 };
 
-class CLFSubagentManager {
+class CLFSubagentManager : public CLF::CLFTypes::ICLFActivitySource {
 public:
     using ChildFactory = std::function<std::unique_ptr<ICLFSubagentChild>(const CLFSubagentSpec&)>;
     using ChildFactoryShared = std::function<std::shared_ptr<ICLFSubagentChild>(const CLFSubagentSpec&)>;
@@ -103,6 +104,10 @@ public:
     void setAutoWake(bool on);
     bool autoWake() const;
     int  activeCount() const;
+    // V2a 只读 ActivitySource（§13.5）：current() 无锁读取原子发布的 active-only
+    // 快照；Manager 在 launch 成功/任务终态后锁外发布新 revision（新 Manager 新 epoch）。
+    // subagent v3 目前只映射 Running + 无进度（不造 Queued/Finishing/步数/tokens）。
+    std::shared_ptr<const CLF::CLFTypes::CLFActivitySnapshot> current() const override;
     long long totalChildTokens() const;
     bool hasPendingWork() const;   // activeCount()>0 || hasCompletions()
     void waitForIdle();            // activeCount()==0（有界日志由底座给）
@@ -129,6 +134,13 @@ private:
     std::unordered_set<std::string> m_shownRecovered; // 同一进程内 /resume 幂等：同 taskId 孤儿提示只显示一次
     mutable std::mutex m_recentMutex;
     std::vector<CLFSubagentCompletion> m_recent;
+
+    // V2a 只读活动快照（不改任务状态机/通知语义；不写会话/模型）。
+    void publishActivitySnapshot();
+    std::uint64_t m_activityEpoch = 0;
+    std::uint64_t m_activityRevision = 0;
+    std::mutex m_activityPublishMutex;
+    mutable std::shared_ptr<const CLF::CLFTypes::CLFActivitySnapshot> m_activityPublished;
 };
 
 } // namespace CLF::CLFCore
