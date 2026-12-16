@@ -8,6 +8,10 @@
 `⤷ 子任务 readme-review 完成（1s · 5582 tok）（结果将在下次输入时提供）`，**未自动开新回合**；`03-followup.png` 输入「刚才的子任务结果是什么？」后模型引用该结果，正确给出 `README.md` 前 5 行与项目名 CLFCode；`04-exit.png` `/exit` 正常退出。
 结构化证据（workspace/doc/contextHistory 父 jsonl）：`header=1,event_log=1,subagent_launch=1,subagent_finish=1,turn=2`；finish=completed/task `sub-fee1cfe0`；turn1 是原始用户请求+assistant/tool；turn2 消息=`user:subagent-notice:sub-fee1cfe0`, `user:刚才的子任务结果是什么？`, `assistant`；通知 taskId 唯一出现 1 次、通知正文长度 573；没有自动产生的额外 turn。CUA 初步判定 **PASS**；最终签认待用户。
 
+### M04 退出级联 — PASS
+
+专用证据 `testCLFCode/subagent_test/results/cua-M04-20261216/`。CUA 启动真实 TUI 并派发子任务 `exit-ping`（`sub-f6ad461d`）运行 `ping -n 60 127.0.0.1`。运行期外部记录：`ping`=1，`CLFCode` PID=12076（`01-child-running.png`）。随后输入 `/exit` → 界面「会话已保存。再见 — CLFCode」并回到 PowerShell（`02-after-exit.png`，脚本等待 3024ms 内已返回）。日志：`12:29:14 [Submit] entry, input=/exit` 同秒 `[Turn] interrupted`；无超时挂住。退出后外部 `ping`=0、`CLFCode`=0，无残留。父 jsonl：`subagent_launch=1,subagent_finish=1`；finish `taskId=sub-f6ad461d,status=cancelled,cancelSource=exit,durationMs=12603,textLen=0`。**CUA 初步判定 PASS**（最终用户签认）。
+
 ## 其余 M（待逐项实测）
 - **M02 `/subagent` 四形态（部分 PASS，尚缺 kill all CUA）**：为补齐“最近完成”显示，Manager 增 `listRecent()`（终态 onTerminal 保留最近20，含 Completed/Failed/Cancelled、durationMs、tokens）；`/subagent list` 现在分 Running 与「最近完成」两段。CUA 实测（证据 `testCLFCode/subagent_test/results/cua-M02-20261216/`，专用工作区）：
   - `01-dispatched.png`：真实派发子任务 `sub-87692e6b long-ping`，子代理进入长命令；
@@ -20,4 +24,4 @@
 ### M02 补充：运行中 `/subagent kill all` — PASS（最终 M02=PASS）
 专用证据 `testCLFCode/subagent_test/results/cua-M02b-20261216/`。CUA 输入提示派两个并行长命令子代理，真实模型 `subagent` 两次：`sub-f2665df3 long-a`、`sub-f4af3609 long-b`，运行期外部 `Get-Process ping`=2（`01-two-running.png`）。随后输入 `/subagent kill all` → 界面「已请求取消 2 个子任务」（`02c-kill-all-success.png`），再做 `/exit` 正常退出（`03-exit.png`）。退出后结构化证据：父 jsonl `subagent_launch=2, subagent_finish=2`，两条 finish 均 `status=cancelled, cancelSource=kill, durationMs=35135`；外部 `ping`=0、`CLFCode`=0。结合 M01/M02 的 off/on、Running 列表、kill id 与最近完成显示，**M02 四形态整体 PASS**（CUA 输入时 pressKey Enter 偶尔未提交，改用点击输入区 + typeText('\n') 可提交，属验收输入适配不是产品问题）。
 
-- 结论：L3/M 目前 **M01 PASS、M02 PASS**；其余未全部完成，不能宣称最终验收或签认。
+- 结论：L3/M 目前 **M01 PASS、M02 PASS、M04 PASS**；M03、M05–M11 未全部完成，不能宣称最终验收或签认。
