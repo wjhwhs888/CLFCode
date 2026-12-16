@@ -109,6 +109,9 @@ void CLFAgentLoop::setOutput(CLF::CLFTypes::ICLFOutput* output) {
     if (!m_output) return;
     m_output->onInterrupt([this]() {
         m_interrupted = true;
+        // ESC/Ctrl+C 的回合中断必须同步取消已授权的在途 CUA Attempt，
+        // 否则 helper 会继续向目标窗口派发剩余输入/动作，与中断观感不符。
+        (void)cancelActiveComputerUseAttempt();
         if (m_httpClient) m_httpClient->abort();
     });
 }
@@ -117,6 +120,7 @@ void CLFAgentLoop::requestInterrupt() {
     // 置位顺序固定（S0 §4.4）：sticky 先置 → 即时中断 → 最后 abort HTTP。
     m_cancelRequested.store(true);
     m_interrupted.store(true);
+    (void)cancelActiveComputerUseAttempt();
     if (m_httpClient) m_httpClient->abort();
 }
 
@@ -522,8 +526,16 @@ CLFAgentLoop::ToolExecutionOutcome CLFAgentLoop::executeToolCalls(
                              },
                              m_computerUseManager,
                              [this](std::shared_ptr<CLFComputerUseAttempt> attempt) {
-                                 std::lock_guard<std::mutex> lk(m_cuaAttemptMu);
-                                 m_activeCuaAttempt = std::move(attempt);
+                                 std::shared_ptr<CLFComputerUseAttempt> toCancel;
+                                 {
+                                     std::lock_guard<std::mutex> lk(m_cuaAttemptMu);
+                                     m_activeCuaAttempt = std::move(attempt);
+                                     if (m_interrupted.load(std::memory_order_acquire))
+                                         toCancel = m_activeCuaAttempt;
+                                 }
+                                 // 关闭确认后、尝试刚登记前收到 ESC 的竞态：中断若已置位，
+                                 // 新登记的 Attempt 也必须立即取消，不能继续向目标派发。
+                                 if (toCancel) (void)toCancel->cancel();
                              },
                              &m_consentManager);
     ToolExecutionOutcome outcome;

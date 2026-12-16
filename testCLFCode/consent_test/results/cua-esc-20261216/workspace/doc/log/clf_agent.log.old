@@ -1,0 +1,24 @@
+[2026-12-16 14:19:52] [INFO] CLFCode starting, project root: E:\wjh_work\Project\ProjectClion\CLFCode\testCLFCode\consent_test\results\cua-esc-20261216\workspace
+[2026-12-16 14:19:52] [INFO] [Plugin] 'tools.command' loaded (v1.0.0)
+[2026-12-16 14:19:52] [INFO] [Plugin] 'tools.fileops' loaded (v1.0.0)
+[2026-12-16 14:19:52] [INFO] [Plugin] 'tools.search' loaded (v1.0.0)
+[2026-12-16 14:19:52] [INFO] [Plugin] 'tools.web' loaded (v1.0.0)
+[2026-12-16 14:19:52] [WARN] [Plugin] service 'tool.provider' provided by multiple plugins (4); using first 'tools.command'
+[2026-12-16 14:19:52] [INFO] [Plugin] registered 7 tool(s) from plugins
+[2026-12-16 14:19:55] [INFO] [Submit] entry, input=/vision on
+[2026-12-16 14:19:55] [INFO] [Submit] handled by dispatcher
+[2026-12-16 14:19:57] [INFO] [Submit] entry, input=/computer on
+[2026-12-16 14:19:57] [INFO] [Submit] handled by dispatcher
+[2026-12-16 14:20:03] [INFO] [Submit] entry, input=请重新调用 computer_list_windows，找到标题为“CL...
+[2026-12-16 14:20:03] [INFO] [SessionFile] created: E:\wjh_work\Project\ProjectClion\CLFCode\testCLFCode\consent_test\results\cua-esc-20261216\workspace/doc/contextHistory/2026-12-16_14-20-03_请重新调用 computer_list_windows，找到....jsonl
+[2026-12-16 14:20:03] [INFO] [Turn] start, input=请重新调用 computer_list_windows，找到标题为“CLF CUA ESC Scratch”...
+[2026-12-16 14:20:03] [INFO] [API] streaming request, iter=0, ctx_msgs=2
+[2026-12-16 14:20:06] [INFO] [API] streaming done, content=0chars, reasoning=1687chars, finish=tool_calls
+[2026-12-16 14:20:06] [INFO] [ToolExec] executing: computer_list_windows(list_windows)
+[2026-12-16 14:20:06] [INFO] [ToolExec] computer_list_windows done, ok=true, result=2225 chars
+[2026-12-16 14:20:06] [INFO] [API] streaming request, iter=1, ctx_msgs=4
+[2026-12-16 14:20:06] [INFO] [API] streaming done, content=0chars, reasoning=102chars, finish=tool_calls
+[2026-12-16 14:20:24] [INFO] [ToolExec] executing: computer_screenshot(screenshot window=7e17c2168c3f366de6b52b5dfaf99223:4)
+[2026-12-16 14:20:24] [INFO] [ToolExec] computer_screenshot done, ok=true, result=256 chars
+[2026-12-16 14:20:24] [INFO] [API] streaming request, iter=2, ctx_msgs=6
+[2026-12-16 14:20:28] [INFO] [API] streaming done, content=0chars, reasoning=1945chars, finish=tool_calls
