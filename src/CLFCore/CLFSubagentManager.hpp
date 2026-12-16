@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -71,12 +72,15 @@ public:
     virtual CLFTurnOutcome run() = 0;
     virtual void requestInterrupt() = 0;
     virtual long long totalTokens() const = 0;
+    // 已批准只读进度补充：可选安装；fake/旧 child 默认 no-op，真实 child 转发 loop。
+    virtual void setProgressObserver(CLF::CLFTypes::ICLFAgentProgressObserver*) noexcept {}
 };
 
 class CLFSubagentManager : public CLF::CLFTypes::ICLFActivitySource {
 public:
     using ChildFactory = std::function<std::unique_ptr<ICLFSubagentChild>(const CLFSubagentSpec&)>;
     using ChildFactoryShared = std::function<std::shared_ptr<ICLFSubagentChild>(const CLFSubagentSpec&)>;
+    struct ProgressSink;   // 内部只读进度槽（定义私有于 cpp；Task 自有共享）
 
     CLFSubagentManager(const CLFAgentConfig& parentConfig, ChildFactory factory);
     ~CLFSubagentManager();
@@ -137,6 +141,13 @@ private:
     std::unordered_set<std::string> m_shownRecovered; // 同一进程内 /resume 幂等：同 taskId 孤儿提示只显示一次
     mutable std::mutex m_recentMutex;
     std::vector<CLFSubagentCompletion> m_recent;
+
+    // V2 已批准只读进度：每个子任务独立线程安全 progress sink（Task 自有），
+    // observer 更新 sink 后通知 Manager 锁外发布新快照；终态关闭 sink/移除映射，
+    // 迟到更新忽略，不复活 active。不改任务状态机/通知语义；不写会话/模型。
+    void onSubagentProgress(const std::string& taskId) noexcept;
+    std::mutex m_progressMutex;
+    std::unordered_map<std::string, std::shared_ptr<ProgressSink>> m_progressSinks;
 
     // V2a 只读活动快照（不改任务状态机/通知语义；不写会话/模型）。
     void publishActivitySnapshot();

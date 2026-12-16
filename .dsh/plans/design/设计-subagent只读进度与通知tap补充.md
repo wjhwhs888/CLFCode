@@ -1,10 +1,12 @@
-状态：draft
+状态：已批准
 
-# 设计补充（待批准）— subagent 只读进度观测与类型化完成通知 tap
+# 设计补充（已批准）— subagent 只读进度观测与类型化完成通知 tap
+
+- **批准记录**：2026-12-16 Round47，用户经交互确认选择「批准，按草案实现」。批准后按本文件只读方向实现；若实现中需偏离语义，先报告并重新确认。
 
 - **日期**：2026-12-16（Round46）
 - **上位依据**：已批准《设计-UI界面信息显示优化》v1.2 §4.2、§13.5、§13.6；已批准 subagent v3（行为/状态机/通知/落库/autoWake 不改）。
-- **为何单独提草案**：§13.5 明确“真实 observer 签名在实施前随 subagent 只读补充批准冻结”；§13.6 明确“具体 tap 接口作为 v3 只读配套修订”。因此本文件仅提案，**未获人批准前不编码、不修改 Manager/AgentLoop、不声称真实 progress/tap 已采集**。
+- **批准 gate**：§13.5 明确“真实 observer 签名在实施前随 subagent 只读补充批准冻结”；§13.6 明确“具体 tap 接口作为 v3 只读配套修订”。本文件已于 Round47 获用户批准（状态：已批准）；批准前未编码。实现进度与证据见 `PROGRESS.md`/各报告，不因草案批准而声称全部完成。
 - **提案范围**：仅只读观测辅助接口；不改变调度/取消/超时/重试/落盘顺序/通知文案/autoWake/会话 schema/模型上下文。
 
 ## 一、只读进度 observer 提案
@@ -70,6 +72,10 @@ std::vector<CLFSubagentNoticeRecord> drainSubagentNotices();
 - UI：ActivityBar/F2/`/tasks` 同投影显示 phase/currentStep/轮次/合法steps/tokens省略/最近活动；无progress只 elapsed；typed notice tap drain 后 rich SubagentNotice；legacy 不双打；resume 不重建活动。
 - 以上任何一项在批准并实现前都不得写成 PASS。
 
-## 四、当前状态与请求
-- **状态：draft，未经人批准；未编码、未测试、未改 Manager/AgentLoop/CLFTypes。**
-- 请用户/架构负责人明确：批准本接口方向、要求修改哪部分，或决定 V2 observer/tap 延后。批准前可继续已批准 V1 的安全小批（勿把本草案当批准记录）。
+## 四、实施记录（Round47，仅 observer 第一阶段；tap 未实现）
+- 已按草案添加 `CLFAgentProgressUpdate/ICLFAgentProgressObserver`（并入 `CLFTypes/CLFActivity.hpp`，减少头文件），AgentLoop setter + `notifyProgress` noexcept；真实 `CLFSubagentChild` 转发，fake 默认 no-op；Manager `ProgressSink` per-task mutex/optional/version/active，一次有效 update 一次新 revision快照/锁外 notifier，终态 close+unmap忽略迟到；快照仍只含 `m_tasks.listTasks()` active。
+- 实际检查点：Starting（prepare成功）；每个新模型请求前 WaitingModel（iteration=1-based，内部重试不增轮）；单工具批次 ExecutingTool 携带注册名与0/1，返回后 completed1/1；多工具批次仅通用 ExecutingTool、currentStep空且steps=-1（未做逐工具开始/完成钩子，不冒名）；正常最终答复/触顶收尾前 Finalizing。tokens恒-1。时间用既有 `steady_clock` 毫秒（项目无现成 ICLFClock；与 Manager startedAt 同钟）。
+- 自动：qa_CLFSubagentActivity 4 tests/100 asserts PASS；真实 smoke24 F2 实际目击 `执行工具 execute_command · 第1轮 · 0/1步 · 最近活动5s前`，完成通知后F2空。Starting/WaitingModel/Finalizing及1/1未在真机截图，也无AgentLoop逐步序列单测；详见对应报告。类型化通知队列/tap（§二）尚未实现，留待下一阶段，不把本批准记作已交付。
+
+## 五、当前状态与请求
+- **状态：已批准（Round47 用户确认）；实现按验收逐步回填。** 批准本身不把未实现验收项写成 PASS；真实采集证据以实际代码、测试与真机为准。

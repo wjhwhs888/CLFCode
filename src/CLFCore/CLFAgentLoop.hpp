@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "CLFTypes/CLFTypes.hpp"
+#include "CLFTypes/CLFActivity.hpp"   // 可选只读进度 observer（已批准 subagent 补充）
 #include "CLFTypes/CLFToolFacts.hpp"   // CLFNoticeClass（TurnError 类型化分类）
 #include "CLFTypes/CLFSessionUsage.hpp"
 #include "CLFTypes/ICLFOutput.hpp"
@@ -215,6 +216,11 @@ public:
         m_imageDeliveryObserver = observer;
     }
     // C-high：由 main 装配后注入（非拥有）；Executor 对 ComputerUse 工具只走此 Manager gate。
+    // 可选只读进度 observer（默认 nullptr：行为/线程/IO 完全不变）。只在子 loop
+    // 的自然检查点同步上报非敏感 phase/工具注册名/真实批次计数；回调异常全吞。
+    void setProgressObserver(CLF::CLFTypes::ICLFAgentProgressObserver* observer) noexcept {
+        m_progressObserver.store(observer, std::memory_order_release);
+    }
     void setComputerUseManager(CLFComputerUseManager* manager) { m_computerUseManager = manager; }
     CLFComputerUseManager* getComputerUseManager() const { return m_computerUseManager; }
     // F12：取消当前正在确认/执行后的 CUA 输入 Attempt（不打断普通模型请求回合）。
@@ -377,6 +383,10 @@ private:
     bool                              m_lastRequestHadImages = false; // 最近请求的 manifest 是否含图片
     ICLFImageDeliveryObserver*         m_imageDeliveryObserver = nullptr;
     CLFComputerUseManager*              m_computerUseManager = nullptr;
+    std::atomic<CLF::CLFTypes::ICLFAgentProgressObserver*> m_progressObserver{nullptr};
+    // 只读进度上报：observer 空则立即返回；try/catch 隔离，无调度/状态副作用。
+    void notifyProgress(CLF::CLFTypes::CLFActivityPhase phase, const std::string& currentStep,
+                        int iteration, int completedSteps, int totalSteps) noexcept;
     std::mutex                          m_cuaAttemptMu;
     std::shared_ptr<CLFComputerUseAttempt> m_activeCuaAttempt;
     std::uint64_t                     m_nextResponseId = 1;       // 进程内单调不复用

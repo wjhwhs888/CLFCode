@@ -23,6 +23,10 @@ using CLF::CLFCore::CLFSubagentManager;
 using CLF::CLFCore::CLFSubagentSpec;
 using CLF::CLFCore::CLFTurnOutcome;
 using CLF::CLFCore::ICLFSubagentChild;
+using CLF::CLFTypes::CLFActivityPhase;
+using CLF::CLFTypes::CLFActivityProgress;
+using CLF::CLFTypes::CLFAgentProgressUpdate;
+using CLF::CLFTypes::ICLFAgentProgressObserver;
 using CLF::CLFTypes::CLFActivityKind;
 using CLF::CLFTypes::CLFActivitySnapshot;
 using CLF::CLFTypes::CLFActivityStatus;
@@ -59,6 +63,53 @@ private:
     std::atomic<bool>& m_release;
     std::atomic<bool>& m_started;
     std::atomic<int>& m_interrupts;
+};
+
+// 已批准只读 observer 的 fake child：接到 Manager 安装的 observer 后，在 run 的
+// 自有线程按检查点同步上报；随后阻塞等待测试读快照（不触网/不改真实 child）。
+class ProgressChild final : public ICLFSubagentChild {
+public:
+    ProgressChild(std::atomic<bool>& release, std::atomic<bool>& started)
+        : m_release(release), m_started(started) {}
+    void setProgressObserver(ICLFAgentProgressObserver* observer) noexcept override {
+        m_observer.store(observer);
+    }
+    CLFTurnOutcome run() override {
+        auto* obs = m_observer.load();
+        if (obs) {
+            CLFAgentProgressUpdate u;
+            u.m_progress.m_phase = CLFActivityPhase::Starting;
+            u.m_progress.m_currentStep = "SHOULD_BE_CLEARED";   // 非 ExecutingTool 清空
+            u.m_progress.m_iteration = 0;                       // 非1-based非法→未知
+            u.m_progress.m_tokens = 999;                        // 运行中始终忽略→-1
+            u.m_progress.m_lastActivityAtMs = 100;
+            obs->onAgentProgress(u);
+            CLFAgentProgressUpdate e;
+            e.m_progress.m_phase = CLFActivityPhase::ExecutingTool;
+            e.m_progress.m_currentStep = "read_file; \x1B[参数秘密";  // 只留ASCII白名单短名
+            e.m_progress.m_iteration = 2;
+            e.m_progress.m_completedSteps = 1;
+            e.m_progress.m_totalSteps = 3;
+            e.m_progress.m_tokens = 999;
+            e.m_progress.m_lastActivityAtMs =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count();
+            obs->onAgentProgress(e);
+        }
+        m_started.store(true);
+        while (!m_release.load()) std::this_thread::sleep_for(1ms);
+        CLFTurnOutcome o;
+        o.m_status = CLFTurnOutcome::Status::Completed;
+        o.m_text = "progress-done";
+        o.m_inputCommitted = true;
+        return o;
+    }
+    void requestInterrupt() override {}
+    long long totalTokens() const override { return 5; }
+private:
+    std::atomic<ICLFAgentProgressObserver*> m_observer{nullptr};
+    std::atomic<bool>& m_release;
+    std::atomic<bool>& m_started;
 };
 
 CLFAgentConfig baseCfg() {
@@ -232,6 +283,64 @@ const boost::ut::suite<"CLFSubagentActivitySource"> tests = [] {
         expect(hub.activeCount() == 0_ul);
         auto completions = mgr.takeCompletions();
         expect(completions.size() == 1_ul);
+    };
+
+    "已批准只读进度 observer：fake child 真实回调→Task sink→Manager 快照 progress→Hub→Panel/format；终态清空"_test = [] {
+        std::atomic<bool> release{false}, started{false};
+        CLFSubagentManager mgr(baseCfg(), [&](const CLFSubagentSpec&) -> std::unique_ptr<ICLFSubagentChild> {
+            return std::make_unique<ProgressChild>(release, started);
+        });
+        CLFActivityHub hub;
+        const auto srcId = hub.registerSource(aliasOf(mgr));
+        std::atomic<int> notes{0};
+        mgr.setActivityChangedNotifier([&] { ++notes; hub.notifyChanged(srcId); });
+        expect(hub.pump());   // 初始空
+        std::string id, err;
+        expect(mgr.launch("progress-check", "check real observer plumbing", "t-progress", id, err));
+        expect(waitUntil([&] { return started.load(); }));
+        auto snap = mgr.current();
+        expect(snap != nullptr);
+        if (!snap || snap->m_items.empty()) return;
+        expect(snap->m_items.size() == 1_ul);
+        const auto& it = snap->m_items[0];
+        expect(it.m_id == id);
+        expect(it.m_id != std::string("t-progress"));
+        expect(it.m_progress.has_value());
+        if (!it.m_progress) return;
+        const auto& p = *it.m_progress;
+        expect(p.m_phase == CLFActivityPhase::ExecutingTool);
+        expect(p.m_currentStep == std::string("read_file"));   // 非白名单字符被丢弃
+        expect(p.m_iteration == 2);
+        expect(p.m_completedSteps == 1 && p.m_totalSteps == 3);
+        expect(p.m_tokens == -1);                              // 运行中不暴露 fake 999
+        expect(p.m_lastActivityAtMs > 0 && p.m_lastActivityAtMs < it.m_startedAtMs + 5000);
+        expect(notes.load() >= 2);                             // Starting + Executing 发布锁外notifier
+        expect(hub.isDirty());
+        expect(hub.pump());
+        expect(hub.activeCount(CLFActivityKind::Subagent) == 1_ul);
+        expect(hub.currentItems()[0].m_progress.has_value());
+        const std::string line = CLF::CLFView::formatActivityLine(
+            hub.currentItems()[0], it.m_startedAtMs + 1500);
+        expect(line.find("运行中 · 1s") != std::string::npos);
+        expect(line.find("执行工具 read_file") != std::string::npos);
+        expect(line.find("第 2 轮") != std::string::npos);
+        expect(line.find("1/3 步") != std::string::npos);
+        expect(line.find("tok") == std::string::npos);         // tokens=-1省略
+        // 最近活动 age 用同一单调时钟：相对 lastActivity 后1.5s 计算（独立于调度墙钟）。
+        const std::string ageLine = CLF::CLFView::formatActivityLine(
+            hub.currentItems()[0], p.m_lastActivityAtMs + 1500);
+        expect(ageLine.find("最近活动 1s 前") != std::string::npos);
+        expect(line.find('\x1B') == std::string::npos && line.find("秘密") == std::string::npos);
+        const auto panel = CLF::CLFView::buildActivityPanel(hub.currentItems(), it.m_startedAtMs + 1500);
+        expect(panel.m_lines.size() == 1_ul && panel.m_lines[0].find("执行工具 read_file") != std::string::npos);
+        expect(panel.m_lines[0].find("1/3 步") != std::string::npos);
+
+        release.store(true);
+        expect(waitUntil([&] { auto s = mgr.current(); return s && s->m_items.empty(); }));
+        expect(hub.pump());
+        expect(hub.activeCount() == 0_ul);
+        expect(hub.currentItems().empty());
+        expect(mgr.takeCompletions().size() == 1_ul);          // 既有完成路径不变
     };
 };
 

@@ -29,6 +29,7 @@ public:
     CLF::CLFCore::CLFTurnOutcome run() override;
     void requestInterrupt() override;
     long long totalTokens() const override;
+    void setProgressObserver(CLF::CLFTypes::ICLFAgentProgressObserver* observer) noexcept override;
 
     const std::string& childSessionFile() const { return m_sessionFile; }
     CLF::CLFCore::CLFAgentLoop* loopForTest() const;

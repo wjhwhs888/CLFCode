@@ -100,6 +100,7 @@ struct SubagentState {
     int m_depth = 1;
     std::string m_turnId;
     std::string m_parentFile;
+    std::shared_ptr<CLFSubagentManager::ProgressSink> m_progress;
     std::mutex m_mutex;
     std::shared_ptr<ICLFSubagentChild> m_child;
 
@@ -115,6 +116,78 @@ struct SubagentState {
 };
 
 } // namespace
+
+// subagent 只读进度补充（已批准）：Task 自有小槽，仅 observer 更新；Manager 只在
+// 发布时短暂复制。close() 后迟到回调一律忽略；不触碰现存任务状态/结果/通知。
+struct CLFSubagentManager::ProgressSink final : CLF::CLFTypes::ICLFAgentProgressObserver {
+    CLFSubagentManager* m_owner = nullptr;
+    std::string m_taskId;
+    mutable std::mutex m_mutex;
+    std::optional<CLF::CLFTypes::CLFActivityProgress> m_progress;
+    std::uint64_t m_version = 0;
+    bool m_active = true;
+
+    void onAgentProgress(const CLF::CLFTypes::CLFAgentProgressUpdate& update) noexcept override {
+        CLFSubagentManager* owner = nullptr;
+        try {
+            CLF::CLFTypes::CLFActivityProgress clean = update.m_progress;
+            if (clean.m_phase == CLF::CLFTypes::CLFActivityPhase::ExecutingTool) {
+                std::string safe;
+                for (unsigned char c : clean.m_currentStep) {
+                    if (safe.size() >= 40u) break;
+                    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                        || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') {
+                        safe.push_back(static_cast<char>(c));
+                    }
+                }
+                clean.m_currentStep = std::move(safe);
+            } else {
+                clean.m_currentStep.clear();
+            }
+            if (clean.m_iteration < 1) clean.m_iteration = -1;
+            if (!(clean.m_totalSteps > 0 && clean.m_completedSteps >= 0
+                  && clean.m_completedSteps <= clean.m_totalSteps)) {
+                clean.m_completedSteps = -1;
+                clean.m_totalSteps = -1;
+            }
+            clean.m_tokens = -1;   // subagent 运行中无线程安全 token 快照，恒未知
+            if (clean.m_lastActivityAtMs < 0) clean.m_lastActivityAtMs = -1;
+            const bool meaningful = clean.m_phase != CLF::CLFTypes::CLFActivityPhase::Unknown
+                || !clean.m_currentStep.empty() || clean.m_iteration >= 1
+                || clean.m_completedSteps >= 0 || clean.m_lastActivityAtMs >= 0;
+            {
+                std::lock_guard<std::mutex> lk(m_mutex);
+                if (!m_active) return;
+                if (meaningful) m_progress = clean;
+                else m_progress.reset();
+                ++m_version;
+                owner = m_owner;
+            }
+        } catch (...) {
+            return;
+        }
+        if (owner) {
+            try { owner->onSubagentProgress(m_taskId); } catch (...) {}
+        }
+    }
+
+    std::optional<CLF::CLFTypes::CLFActivityProgress> copy() const {
+        std::lock_guard<std::mutex> lk(m_mutex);
+        return m_active ? m_progress : std::nullopt;
+    }
+
+    bool isActive() const {
+        std::lock_guard<std::mutex> lk(m_mutex);
+        return m_active;
+    }
+
+    void close() noexcept {
+        std::lock_guard<std::mutex> lk(m_mutex);
+        m_active = false;
+        m_progress.reset();
+        m_owner = nullptr;
+    }
+};
 
 CLFSubagentManager::CLFSubagentManager(const CLFAgentConfig& parentConfig, ChildFactory factory)
     : m_parentConfig(parentConfig)
@@ -136,6 +209,11 @@ CLFSubagentManager::~CLFSubagentManager() {
     m_tasks.setActivityChangedCallback(nullptr);
     m_tasks.setWakeCallback(nullptr);
     cancelAllAndJoin("exit");
+    {
+        std::lock_guard<std::mutex> lk(m_progressMutex);
+        for (auto& kv : m_progressSinks) if (kv.second) kv.second->close();
+        m_progressSinks.clear();
+    }
 }
 
 std::shared_ptr<const CLF::CLFTypes::CLFActivitySnapshot>
@@ -168,7 +246,15 @@ void CLFSubagentManager::publishActivitySnapshot() {
         item.m_status = CLFActivityStatus::Running;   // v3 未产生 Queued/Finishing
         item.m_startedAtMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             info.m_startedAt.time_since_epoch()).count();
-        item.m_progress = std::nullopt;                // 无 observer 前不造进度
+        // 只复制该 active 任务由已批准 observer 上报的真实 progress；无上报
+        // （fake/旧 child/尚未到检查点）保持 nullopt，不估算任何字段。
+        std::shared_ptr<ProgressSink> sink;
+        {
+            std::lock_guard<std::mutex> lk(m_progressMutex);
+            auto pit = m_progressSinks.find(info.m_taskId);
+            if (pit != m_progressSinks.end()) sink = pit->second;
+        }
+        if (sink) item.m_progress = sink->copy();
         snap->m_items.push_back(std::move(item));
     }
     published = std::shared_ptr<const CLFActivitySnapshot>(std::move(snap));
@@ -182,6 +268,23 @@ void CLFSubagentManager::publishActivitySnapshot() {
     }
     if (notifier) {
         try { notifier(); } catch (...) {}
+    }
+}
+
+void CLFSubagentManager::onSubagentProgress(const std::string& taskId) noexcept {
+    // observer 已在 Task 自有 sink 更新；此处仅触发新 revision 不可变快照发布，
+    // 锁外 notifier 沿用 publishActivitySnapshot；全部异常吞掉，不影响子任务。
+    try {
+        std::shared_ptr<ProgressSink> sink;
+        {
+            std::lock_guard<std::mutex> lk(m_progressMutex);
+            auto it = m_progressSinks.find(taskId);
+            if (it == m_progressSinks.end()) return;
+            sink = it->second;
+        }
+        if (!sink || !sink->isActive()) return;
+        publishActivitySnapshot();
+    } catch (...) {
     }
 }
 
@@ -274,6 +377,8 @@ bool CLFSubagentManager::launch(const std::string& name, const std::string& brie
     state->m_depth = depth;
     state->m_turnId = turnId;
     state->m_parentFile = parentFile;
+    state->m_progress = std::make_shared<ProgressSink>();
+    state->m_progress->m_owner = this;
 
     CLFAsyncTaskSpec taskSpec;
     taskSpec.m_kind = "subagent";
@@ -281,6 +386,13 @@ bool CLFSubagentManager::launch(const std::string& name, const std::string& brie
     taskSpec.m_idPrefix = "sub";
     taskSpec.m_work = [this, state, spec](CLFAsyncTaskContext& ctx) mutable {
         spec.m_taskId = ctx.taskId();
+        // 只读进度槽在任务开始即登记（launch 成功回调可能早于此处，首个快照可
+        // 暂为 nullopt；observer 首次 Starting 更新后即发布带 progress 快照）。
+        if (state->m_progress) {
+            state->m_progress->m_taskId = spec.m_taskId;
+            std::lock_guard<std::mutex> lk(m_progressMutex);
+            m_progressSinks[spec.m_taskId] = state->m_progress;
+        }
         // 取消优先：一旦 cancel() 置位并调用本 handler，立即把终态 CAS 为 Cancelled。
         // （取消在 handler 注册前到达时，setCancelHandler 会立即锁外调用它。）
         ctx.setCancelHandler([&ctx, state]() {
@@ -313,6 +425,10 @@ bool CLFSubagentManager::launch(const std::string& name, const std::string& brie
             }
             if (ctx.cancelRequested() && childPtr) {
                 try { childPtr->requestInterrupt(); } catch (...) {}
+            }
+            // 只读 observer 安装：fake/旧 child 默认 no-op；失败吞掉不改运行。
+            if (state->m_progress) {
+                try { childPtr->setProgressObserver(state->m_progress.get()); } catch (...) {}
             }
             CLFTurnOutcome outcome = childPtr->run();
             long long tokens = 0;
@@ -370,6 +486,14 @@ bool CLFSubagentManager::launch(const std::string& name, const std::string& brie
         }
     };
     taskSpec.m_onTerminal = [this, state](const CLFAsyncTaskInfo& info, const CLFAsyncTaskResult* raw) {
+        // 终态先关闭进度槽并移除映射：迟到 observer 更新不再发布/不复活 active。
+        if (state->m_progress) {
+            state->m_progress->close();
+            std::lock_guard<std::mutex> lk(m_progressMutex);
+            auto it = m_progressSinks.find(info.m_taskId);
+            if (it != m_progressSinks.end() && it->second == state->m_progress)
+                m_progressSinks.erase(it);
+        }
         const auto* r = dynamic_cast<const CLFSubagentResult*>(raw);
         if (r && r->m_tokens > 0) m_totalChildTokens.fetch_add(r->m_tokens);
         std::string status = "failed";

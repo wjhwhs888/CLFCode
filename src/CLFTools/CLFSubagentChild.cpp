@@ -85,6 +85,15 @@ long long CLFSubagentChild::totalTokens() const {
     return m_tokens.load(std::memory_order_acquire);
 }
 
+void CLFSubagentChild::setProgressObserver(
+    CLF::CLFTypes::ICLFAgentProgressObserver* observer) noexcept {
+    try {
+        if (m_loop) m_loop->setProgressObserver(observer);
+    } catch (...) {
+        // 只读观测不得影响子代理构造/运行/取消。
+    }
+}
+
 CLF::CLFCore::CLFAgentLoop* CLFSubagentChild::loopForTest() const {
     return m_loop.get();
 }

@@ -200,6 +200,45 @@ std::string CLFAgentLoop::runTurn(const std::string& userInput) {
     return {};
 }
 
+// V2 只读进度：仅在自然检查点同步上报；无 observer 时零工作。事件只含固定
+// phase、注册工具短名（ASCII 白名单≤40）、真实 1-based 模型轮次与单工具批次
+// 计数；不读运行中 token（-1）、不写日志/会话/通知、不改变任何控制流。
+void CLFAgentLoop::notifyProgress(CLF::CLFTypes::CLFActivityPhase phase,
+                                  const std::string& currentStep,
+                                  int iteration, int completedSteps, int totalSteps) noexcept {
+    try {
+        auto* observer = m_progressObserver.load(std::memory_order_acquire);
+        if (!observer) return;
+        CLF::CLFTypes::CLFActivityProgress p;
+        p.m_phase = phase;
+        if (phase == CLF::CLFTypes::CLFActivityPhase::ExecutingTool) {
+            std::string safe;
+            for (unsigned char c : currentStep) {
+                if (safe.size() >= 40u) break;
+                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') {
+                    safe.push_back(static_cast<char>(c));
+                }
+            }
+            p.m_currentStep = std::move(safe);
+        }
+        p.m_iteration = iteration >= 1 ? iteration : -1;
+        if (totalSteps > 0 && completedSteps >= 0 && completedSteps <= totalSteps) {
+            p.m_completedSteps = completedSteps;
+            p.m_totalSteps = totalSteps;
+        }
+        // 运行中 tokens 未提供线程安全快照 → 始终未知，不因 UI 放宽既有约束。
+        p.m_tokens = -1;
+        p.m_lastActivityAtMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        CLF::CLFTypes::CLFAgentProgressUpdate update;
+        update.m_progress = std::move(p);
+        observer->onAgentProgress(update);
+    } catch (...) {
+        // 只读观测失败绝不改变子任务行为/结果/取消/落库/通知。
+    }
+}
+
 CLFTurnOutcome CLFAgentLoop::runTurnEx(const CLFTurnInput& input) {
     // v2.4 §4.11.5：所有退出路径统一回调 onTurnEnded（RAII，异常/早退也覆盖）。
     CLFImageTurnEndReason imageEndReason = CLFImageTurnEndReason::Error;
@@ -216,6 +255,7 @@ CLFTurnOutcome CLFAgentLoop::runTurnEx(const CLFTurnInput& input) {
         outcome.m_inputCommitted = m_turnInputCommitted;   // 应为 false
         return outcome;
     }
+    notifyProgress(CLF::CLFTypes::CLFActivityPhase::Starting, "", -1, -1, -1);
 
     // ② 回合计时 RAII：50ms 状态行计时 + 转圈动画驱动（析构停表复位状态行）
     TurnTimerGuard timer(this);
@@ -237,6 +277,8 @@ CLFTurnOutcome CLFAgentLoop::runTurnEx(const CLFTurnInput& input) {
             imageEndReason = CLFImageTurnEndReason::Interrupted;
             return abortTurn();
         }
+        // 每个真实模型请求检查点；迭代/内部重试不制造假的新轮次。
+        notifyProgress(CLF::CLFTypes::CLFActivityPhase::WaitingModel, "", iteration + 1, -1, -1);
         try {
             // ④ 单次模型请求（流式/同步收敛 + 重试 + 防御 + usage）
             TurnRequestResult req =
@@ -289,9 +331,20 @@ CLFTurnOutcome CLFAgentLoop::runTurnEx(const CLFTurnInput& input) {
                     return abortTurn();
                 }
                 // ⑦ 工具执行（addAssistantToolCalls + executor + 结果回填）
+                // 进度只给真实工具注册名；多工具并发批次 total/currentStep 不可靠，
+                // 仅显示通用「执行工具」，不把其中一个名字冒充当前步骤。
+                const bool singleTool = req.m_response.m_toolCalls.size() == 1u;
+                const std::string singleName = singleTool
+                    ? req.m_response.m_toolCalls.front().m_name : std::string();
+                notifyProgress(CLF::CLFTypes::CLFActivityPhase::ExecutingTool, singleName,
+                               iteration + 1, singleTool ? 0 : -1, singleTool ? 1 : -1);
                 ToolExecutionOutcome oc = executeToolCalls(
                     req.m_response.m_toolCalls, req.m_response.m_content, thinking);
                 notifyImageResponseFinished();
+                if (!oc.m_interrupted && singleTool) {
+                    notifyProgress(CLF::CLFTypes::CLFActivityPhase::ExecutingTool, "",
+                                   iteration + 1, 1, 1);
+                }
                 if (oc.m_interrupted) {
                     imageEndReason = CLFImageTurnEndReason::Interrupted;
                     // executeToolCalls 已 emitInterrupted（不重复发射）
@@ -313,6 +366,7 @@ CLFTurnOutcome CLFAgentLoop::runTurnEx(const CLFTurnInput& input) {
                 : CLF::CLFTypes::ICLFOutput::StatusKind::Done;
             notifyImageResponseFinished();
             imageEndReason = CLFImageTurnEndReason::Normal;
+            notifyProgress(CLF::CLFTypes::CLFActivityPhase::Finalizing, "", iteration + 1, -1, -1);
             CLFTurnOutcome outcome;
             outcome.m_status = CLFTurnOutcome::Status::Completed;
             outcome.m_text = finishTurn(finalContent, timer.turnStart(), finishKind,
@@ -347,6 +401,7 @@ CLFTurnOutcome CLFAgentLoop::runTurnEx(const CLFTurnInput& input) {
     // 已给最终发言机会，直接复用完成分支收尾（Done，设计 §3.1 改动 3）
     if (concluded) {
         imageEndReason = CLFImageTurnEndReason::Concluded;
+        notifyProgress(CLF::CLFTypes::CLFActivityPhase::Finalizing, "", -1, -1, -1);
         CLFTurnOutcome outcome;
         outcome.m_status = CLFTurnOutcome::Status::Completed;
         outcome.m_text = finishTurn(finalContent, timer.turnStart(),
@@ -357,6 +412,7 @@ CLFTurnOutcome CLFAgentLoop::runTurnEx(const CLFTurnInput& input) {
 
     // ⑨ 触顶收尾（A5-B：优雅收尾，设计 §3.2）
     imageEndReason = CLFImageTurnEndReason::WrapUp;
+    notifyProgress(CLF::CLFTypes::CLFActivityPhase::Finalizing, "", -1, -1, -1);
     return runWrapUp(finalContent, timer.turnStart());
 }
 

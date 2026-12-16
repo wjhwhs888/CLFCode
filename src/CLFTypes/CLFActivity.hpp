@@ -70,6 +70,19 @@ struct CLFActivitySnapshot {
     std::vector<CLFActivityItem> m_items;
 };
 
+// subagent 只读进度观测补充（已批准《设计-subagent只读进度与通知tap补充》）：
+// 仅在子 loop 自有线程的明确检查点同步调用；observer 实现必须非阻塞、
+// 无异常逃逸，不得改变子任务调度/取消/落库/通知/结果。字段沿用上方冻结语义。
+struct CLFAgentProgressUpdate {
+    CLFActivityProgress m_progress;
+};
+
+class ICLFAgentProgressObserver {
+public:
+    virtual ~ICLFAgentProgressObserver() = default;
+    virtual void onAgentProgress(const CLFAgentProgressUpdate& update) noexcept = 0;
+};
+
 // 只读活动源：current() 由 provider 用 atomic_load 无锁读取（不得加 Manager 锁）。
 class ICLFActivitySource {
 public:
