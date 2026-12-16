@@ -24,7 +24,8 @@ if (-not (Test-Path "$INSTALL_DIR\bin\Release\CLFCode.exe")) {
     Write-Host "  CLFCode 未安装，请先运行安装脚本:" -ForegroundColor Yellow
     Write-Host "  irm $GITEE_RAW_BASE/install.ps1 | iex" -ForegroundColor White
     Write-Host "  GitHub 备用入口: irm $GITHUB_RAW_BASE/install.ps1 | iex" -ForegroundColor White
-    exit 1
+    $global:LASTEXITCODE = 1
+    return
 }
 
 # ── 取得安装器（Gitee 主，GitHub 兜底） ──
@@ -107,12 +108,15 @@ try {
     Write-Host "  安装脚本来源: $sourceUsed" -ForegroundColor Gray
     [System.IO.File]::WriteAllText($tmpBom, $content, [System.Text.UTF8Encoding]::new($true))
     & $tmpBom
-    $code = $LASTEXITCODE
-    if ($null -eq $code) { $code = 0 }
-    exit $code
+    # 官方入口是 irm ... | iex：脚本在当前会话作用域执行，不能再 exit（会关闭用户
+    # 整个 PowerShell 会话/终端窗口，看起来像“脚本崩溃”）。成功直接返回；安装器
+    # 的失败以 throw 抛出，由本壳 catch 统一展示。$LASTEXITCODE 仅作可检查状态。
+    $global:LASTEXITCODE = 0
+    return
 } catch {
     Write-Host "  ✗ $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    $global:LASTEXITCODE = 1
+    return
 } finally {
     Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue
     Remove-Item -Path $tmpBom -Force -ErrorAction SilentlyContinue

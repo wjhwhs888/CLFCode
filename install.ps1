@@ -329,7 +329,7 @@ function Assert-ClfNotLocked {
         if (Test-ClfFileLocked $p) {
             Write-Host "  ✗ 文件被占用: $p" -ForegroundColor Red
             Write-Host "    请先退出正在运行的 CLFCode（或占用该文件的进程）后重试" -ForegroundColor Yellow
-            exit 1
+            throw "安装/升级已中止：文件被占用 $p"
         }
     }
 }
@@ -380,7 +380,7 @@ try {
     Write-Host "  Gitee 发布页: https://gitee.com/$REPO_OWNER/$REPO_NAME/releases" -ForegroundColor Yellow
     Write-Host "  GitHub 发布页: https://github.com/$GITHUB_OWNER/$REPO_NAME/releases" -ForegroundColor Yellow
     Write-Host "  请稍后重试，或从上述发布页手动下载完整包。" -ForegroundColor Yellow
-    exit 1
+    throw
 }
 $latestVersion = $versionInfo.Version
 $versionSource = $versionInfo.Source
@@ -421,7 +421,7 @@ try {
     Write-Host "  Gitee 发布页: https://gitee.com/$REPO_OWNER/$REPO_NAME/releases" -ForegroundColor Yellow
     Write-Host "  GitHub 发布页: https://github.com/$GITHUB_OWNER/$REPO_NAME/releases" -ForegroundColor Yellow
     Write-Host "  请稍后重试；也可从发布页手动下载 $latestVersion 的 win64.zip 并解压到: $INSTALL_DIR" -ForegroundColor Yellow
-    exit 1
+    throw
 }
 Write-Host "  下载来源: $($packageInfo.Label)（$($packageInfo.Via)）" -ForegroundColor Gray
 Write-Host "  下载完成 ($([math]::Round((Get-Item $zipPath).Length / 1MB, 1)) MB)" -ForegroundColor Green
@@ -522,7 +522,7 @@ try {
     }
     Write-Host "  ✗ 安装失败: $_" -ForegroundColor Red
     Write-Host "    提示：请勿在安装目录内启动终端后升级；若文件被占用请先关闭相关进程" -ForegroundColor Yellow
-    exit 1
+    throw
 }
 
 # ── 4. 添加到 PATH ──
@@ -596,5 +596,5 @@ if (Test-Path "$binDir\CLFCode.exe") {
     Write-Host "    GitHub 备用入口: irm $GITHUB_RAW_BASE/upgrade.ps1 | iex" -ForegroundColor Gray
 } else {
     Write-Host "✗ 安装验证失败，请检查" -ForegroundColor Red
-    exit 1
+    throw "安装验证失败：未找到 $binDir\CLFCode.exe"
 }
