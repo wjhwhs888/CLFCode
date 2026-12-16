@@ -141,6 +141,9 @@ CLFRepl::CLFRepl(CLF::CLFCore::CLFAgentLoop& agent, const std::string& historyDi
         m_activitySourceId = m_activityHub.registerSource(std::move(src));
         m_activityHub.pump();   // 接受初始空快照
     }
+    if (m_dispatcher) {
+        m_dispatcher->setActivityProvider([this] { return m_activityHub.currentItems(); });
+    }
     // UI 设计 v1.2 V1-C：rich 视图只在显式请求且输出是真实 CLFTerminal 时启用；
     // mock/旧测试（richView=false）保持 legacy 输出完全不变。
     CLFTerminal* richTerminal = richView ? dynamic_cast<CLFTerminal*>(m_output) : nullptr;

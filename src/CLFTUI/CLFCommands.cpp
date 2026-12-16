@@ -3,6 +3,8 @@
 
 #include "CLFTUI/CLFCommandDispatcher.hpp"
 #include "CLFTUI/CLFTerminal.hpp"   // 输入回显视觉锚点（cyan/bold/gray）
+#include "CLFView/CLFActivityPanel.hpp"  // /tasks 与 F2 同投影（只读）
+#include "CLFView/CLFActivityText.hpp"
 #include "CLFTypes/ICLFOutput.hpp"
 #include "CLFCore/CLFAgentLoop.hpp"
 #include "CLFCore/CLFBackgroundShellManager.hpp"
@@ -749,6 +751,31 @@ bool cmdSubagent(const std::string&, const std::string& args,
 
 } // anonymous namespace
 
+// V2a /tasks：只读 Hub active-only 快照，与 F2 面板共用 buildActivityPanel
+// 投影（排序/8行/溢出/空态词表）。不取消任务、不修改计数、不写会话。
+bool cmdTasks(const std::string& args, ICLFOutput* output,
+              const std::function<std::vector<CLF::CLFTypes::CLFActivityItem>()>& provider) {
+    if (output) {
+        if (!args.empty()) {
+            output->emitContent("用法：/tasks\n");
+            return true;
+        }
+        const auto items = provider ? provider() : std::vector<CLF::CLFTypes::CLFActivityItem>{};
+        if (items.empty()) {
+            output->emitContent(std::string(CLF::CLFView::kActivityEmptyText) + "\n");
+            return true;
+        }
+        const long long nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        const auto panel = CLF::CLFView::buildActivityPanel(
+            items, nowMs, CLF::CLFView::kActivityPanelDefaultRows);
+        std::string text;
+        for (const auto& line : panel.m_lines) text += line + "\n";
+        output->emitContent(text);
+    }
+    return true;
+}
+
 // ============================================================================
 // 注册入口
 // ============================================================================
@@ -795,6 +822,12 @@ void registerBuiltinCommands(CLFCommandDispatcher& dispatcher) {
                       CLFAgentLoop& agent, const std::string& h,
                       ICLFOutput* output) -> bool {
             return cmdSubagent(c, a, agent, h, output, dispatcher.subagentManager());
+        });
+    reg("/tasks", "查看正在运行的任务（只读，与 F2 同投影）",
+        [&dispatcher](const std::string&, const std::string& args,
+                      CLFAgentLoop&, const std::string&,
+                      ICLFOutput* output) -> bool {
+            return cmdTasks(args, output, [&dispatcher] { return dispatcher.activityItems(); });
         });
     // 2.2c：/plugin——handler 经 lambda 拿 dispatcher 注入的 manager/busy
     // （命令签名固定 5 参，注入通道见 CLFCommandDispatcher 构造）

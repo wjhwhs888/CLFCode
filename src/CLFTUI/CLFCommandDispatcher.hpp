@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include "CLFTypes/CLFActivity.hpp"
+
 namespace CLF::CLFCore { class CLFAgentLoop; class CLFPluginManager; class CLFBackgroundShellManager; class CLFSubagentManager; }
 namespace CLF::CLFTypes { class ICLFOutput; }
 
@@ -82,6 +84,15 @@ public:
     void setSubagentManager(CLF::CLFCore::CLFSubagentManager* manager) { m_subagents = manager; }
     CLF::CLFCore::CLFSubagentManager* subagentManager() const { return m_subagents; }
 
+    // V2a：/tasks 只读活动快照来源（Repl 注入 Hub.currentItems 拷贝；未注入=空）。
+    using CLFActivityItemsProvider = std::function<std::vector<CLF::CLFTypes::CLFActivityItem>()>;
+    void setActivityProvider(CLFActivityItemsProvider provider) {
+        m_activityProvider = std::move(provider);
+    }
+    std::vector<CLF::CLFTypes::CLFActivityItem> activityItems() const {
+        return m_activityProvider ? m_activityProvider() : std::vector<CLF::CLFTypes::CLFActivityItem>{};
+    }
+
 private:
     CLF::CLFCore::CLFAgentLoop& m_agent;
     std::string m_historyDir;
@@ -91,6 +102,7 @@ private:
     std::function<bool()> m_isBusy;
     CLF::CLFCore::CLFBackgroundShellManager* m_backgroundShell = nullptr;
     CLF::CLFCore::CLFSubagentManager* m_subagents = nullptr;
+    CLFActivityItemsProvider m_activityProvider;
 
     std::vector<CLFCommand> m_commands;  // 注册表（线性搜索，11 个命令性能充足）
 };

@@ -103,7 +103,7 @@ struct CmdSetup {
 // 注册序全集（registerBuiltinCommands 顺序钉——防误删命令，
 // qa_CLFConfigLoader 26 字段先例）
 const std::vector<std::string> kAllCommands = {
-"/exit", "/help", "/clear", "/background", "/subagent", "/plugin", "/model", "/vision", "/computer", "/mode",
+"/exit", "/help", "/clear", "/background", "/subagent", "/tasks", "/plugin", "/model", "/vision", "/computer", "/mode",
     "/config", "/context", "/skill", "/history", "/resume", "/init", "/version",
 };
 
@@ -469,6 +469,60 @@ suite<"CLFCommandDispatcher"> cmdSuite = [] {
         submit.launch([] {});
         submit.join();
         expect(!submit.busy());
+    };
+
+    "M-TASKS /tasks：空态精确；9 active→排序前8+溢出/总计数不丢；重复只读不改快照；带参用法不查源"_test = [] {
+        using CLF::CLFTypes::CLFActivityItem;
+        using CLF::CLFTypes::CLFActivityKind;
+        using CLF::CLFTypes::CLFActivityStatus;
+        CmdSetup s;
+        int providerCalls = 0;
+        std::vector<CLFActivityItem> snapshot;
+        s.dispatcher->setActivityProvider([&] { ++providerCalls; return snapshot; });
+
+        expect(s.dispatcher->handle("/tasks"));
+        expect(s.output.joined() == std::string("没有正在运行的任务\n"));
+        expect(providerCalls == 1);
+        expect(s.output.contents.size() == 1_ul);
+
+        // 9 个 Running，startedAt 故意倒序；预期排序后 job-0..job-7 显示 + 溢出1。
+        snapshot.clear();
+        for (int i = 8; i >= 0; --i) {
+            CLFActivityItem it;
+            it.m_id = "id-" + std::to_string(i);
+            it.m_kind = CLFActivityKind::Subagent;
+            it.m_name = "job-" + std::to_string(i);
+            it.m_status = CLFActivityStatus::Running;
+            it.m_startedAtMs = 500000 + i * 1000;
+            snapshot.push_back(it);
+        }
+        const auto original = snapshot;
+        s.output.contents.clear();
+        expect(s.dispatcher->handle("/tasks"));
+        const std::string out = s.output.joined();
+        expect(providerCalls == 2);
+        expect(out.find("job-0 · 运行中") == 0_ul);
+        expect(out.find("job-7 · 运行中") != std::string::npos);
+        expect(out.find("job-8") == std::string::npos);   // 超出的项只在计数，不逐行
+        expect(out.find("… 另有 1 项（/tasks）") != std::string::npos);
+        expect(out.find('\n') != std::string::npos);
+        // 只读：provider 快照内容/顺序完全未改；重复查询同输出
+        expect(snapshot.size() == original.size());
+        bool same = snapshot.size() == original.size();
+        for (size_t i = 0; same && i < snapshot.size(); ++i) {
+            same = snapshot[i].m_id == original[i].m_id && snapshot[i].m_status == original[i].m_status;
+        }
+        expect(same);
+        const std::string first = out;
+        s.output.contents.clear();
+        expect(s.dispatcher->handle("/tasks"));
+        expect(s.output.joined() == first);
+
+        // 带参：只提示用法，不调用 provider（不会发取消/变更）。
+        s.output.contents.clear();
+        expect(s.dispatcher->handle("/tasks now"));
+        expect(providerCalls == 3);
+        expect(s.output.joined() == std::string("用法：/tasks\n"));
     };
 };
 
