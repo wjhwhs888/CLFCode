@@ -331,6 +331,65 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         CLFViewRenderOptions verbose; verbose.m_verbose = true;
         expect(joinLines(CLFViewRenderer::render(blocks, verbose)).find(marker) != std::string::npos);
     };
+
+    "detailed/verbose 去重：失败 execute_command 的 compact 诊断行若与 stderr 分区重复只显示一次，告警保留；compact 不变"_test = [] {
+        CLFUiProjector p;
+        CLFViewStore store;
+        projectInto(store, p, toolStarted("t-fail", "c-fail", "execute_command", "runbad"));
+        CLFAgentEvent ev;
+        ev.m_type = CLFEventType::ToolFinished;
+        ev.m_turnId = "t-fail"; ev.m_callId = "c-fail";
+        ev.m_name = "execute_command"; ev.m_ok = false;
+        ev.m_summary = R"({"success":false,"stderr":"RAWJSON-MUST-NOT-SHOW"})";
+        CLFToolOutcomeMeta meta;
+        meta.m_outcome = CLFToolOutcome::Failure;
+        meta.m_failureKind = CLF::CLFTypes::CLFToolFailureKind::ProcessExit;
+        meta.m_processExitCode = 2;
+        meta.m_stdout = "out-line\n"; meta.m_stdoutLineCount = 1;
+        meta.m_stderr = "bad\x1B[31m\nsecond\nthird\nfourth\n";
+        meta.m_stderrLineCount = 4;
+        CLF::CLFTypes::CLFToolWarning warn;
+        warn.m_code = "test_warning"; warn.m_text = "WARN keep";
+        meta.m_warnings.push_back(warn);
+        ev.m_toolOutcome = meta;
+        projectInto(store, p, ev);
+        expect(store.blockCount() == 1_ul);
+        if (store.blockCount() != 1_ul) return;
+        const auto& b = store.blocks()[0];
+        expect(b.m_lines.size() == 4_ul);   // 1 warning + 3 stderr 诊断行
+        expect(b.m_copyText == std::string("stdout (1 行):\nout-line\nstderr (4 行):\nbad\\x1B[31m\nsecond\nthird\nfourth"));
+
+        auto countText = [](const std::vector<CLFViewRenderedLine>& ls, const std::string& target) {
+            int n = 0;
+            for (const auto& l : ls) if (l.m_text == target) ++n;
+            return n;
+        };
+        auto compact = CLFViewRenderer::render(store, CLFViewRenderOptions{80, false, false, false});
+        expect(countText(compact, "  WARN keep") == 1);
+        expect(countText(compact, "  bad\\x1B[31m") == 1);
+        expect(joinLines(compact).find("fourth") == std::string::npos);   // compact 只前3诊断
+        expect(joinLines(compact).find("stdout (1 行):") == std::string::npos);
+
+        for (int mode = 0; mode < 2; ++mode) {
+            CLFViewRenderOptions o; o.m_width = 80;
+            if (mode == 0) o.m_detailed = true; else o.m_verbose = true;
+            auto rendered = CLFViewRenderer::render(store, o);
+            expect(countText(rendered, "  WARN keep") == 1);                  // 不同告警不误删
+            expect(countText(rendered, "  bad\\x1B[31m") == 1);               // 摘要/详情只留一份
+            expect(countText(rendered, "  second") == 1);
+            expect(countText(rendered, "  third") == 1);
+            expect(countText(rendered, "  fourth") == 1);                     // 仅详情中的完整第4行
+            expect(countText(rendered, "  stdout (1 行):") == 1);
+            expect(countText(rendered, "  out-line") == 1);
+            // stdout raw 自带尾换行不再制造 stdout/stderr 段之间的空行。
+            expect(joinLines(rendered).find("  out-line\n  stderr (4 行):") != std::string::npos);
+            bool warningStillWarn = false;
+            for (const auto& l : rendered)
+                if (l.m_text == "  WARN keep" && l.m_tone == CLFViewTone::Warning) warningStillWarn = true;
+            expect(warningStillWarn);
+            expect(joinLines(rendered).find("RAWJSON") == std::string::npos);
+        }
+    };
 };
 
 int main() {}

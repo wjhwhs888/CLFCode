@@ -149,8 +149,23 @@ std::vector<CLFViewRenderedLine> CLFViewRenderer::render(
                     if (options.m_asciiSymbols) title = asciiizeTitle(title);
                     appendStyled(out, title, "", mainTone, options);
                 }
+                // Ctrl+O/verbose 且详情 copyText 存在时，若块摘要行与详情正文某行
+                // 完全相同（典型：execute_command 失败 compact 首几行 stderr 又出现
+                // 在 stderr 分区），只保留详情里的那一份，避免重复；不同的告警/
+                // 状态行仍照常显示。compact 路径不跳过任何行。
+                std::vector<std::string> detailLinesForDedup;
+                if ((options.m_detailed || options.m_verbose) && !block.m_copyText.empty()
+                    && block.m_kind == CLFViewBlockKind::ToolInvocation) {
+                    detailLinesForDedup = splitRawLines(block.m_copyText);
+                }
                 for (const auto& line : block.m_lines) {
-                    appendStyled(out, line.m_text, "  ", line.m_tone, options);
+                    bool duplicateInDetail = false;
+                    for (const auto& detailLine : detailLinesForDedup) {
+                        if (detailLine == line.m_text) { duplicateInDetail = true; break; }
+                    }
+                    if (!duplicateInDetail) {
+                        appendStyled(out, line.m_text, "  ", line.m_tone, options);
+                    }
                 }
                 if ((options.m_detailed || options.m_verbose) && !block.m_copyText.empty()
                     && block.m_kind != CLFViewBlockKind::Assistant

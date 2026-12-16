@@ -407,7 +407,11 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
                 && meta.m_stdoutLineCount >= 1 && meta.m_stdoutLineCount <= 2;
             std::string detail;
             auto appendSection = [&](const char* label, int count, const std::string& raw) {
-                if (!detail.empty()) detail += "\n";
+                if (!detail.empty()) {
+                    // 上一段 raw 自带的尾换行只作段结束，不额外制造空行。
+                    while (!detail.empty() && detail.back() == '\n') detail.pop_back();
+                    detail += "\n";
+                }
                 detail += std::string(label) + " (" + std::to_string(count) + " 行):";
                 if (raw.empty()) detail += " (空)";
                 else detail += "\n" + CLFViewText::sanitizeUntrusted(raw);
