@@ -158,6 +158,7 @@ add_library(clf_core STATIC
     CLFCore/CLFSessionWriter.cpp
     CLFCore/CLFSessionSummarizer.cpp
     CLFCore/CLFSkillLoader.cpp
+    CLFCore/CLFSubagentManager.cpp
     CLFCore/CLFSubprocessRunner.cpp
     CLFCore/CLFSummaryCache.cpp
     CLFCore/CLFSystemInfoProvider.cpp

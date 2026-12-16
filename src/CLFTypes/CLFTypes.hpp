@@ -181,6 +181,12 @@ struct CLFAgentConfig {
     int  m_backgroundCommandMaxRuntimeSec  = 0;       // 0=不自动超时；1..3600
     int  m_backgroundCommandMaxOutputBytes = 262144;  // 每流上限；clamp [4KiB,1MiB]
     int  m_backgroundCommandResultMaxChars = 4000;    // 通知正文上限
+
+    // —— subagent S1（设计 v3 §3.5；末尾追加；S7 再接 ConfigLoader/模板）——
+    int  m_subagentMaxActive = 2;            // 同时存活上限（1-4 钳制）
+    int  m_subagentMaxDepth = 1;             // 1 = 禁止孙代理
+    bool m_subagentAutoWake = true;
+    int  m_subagentResultMaxChars = 4000;    // 结果截断 UTF-8 安全 头60%+尾40%
 };
 
 // ============================================================================
