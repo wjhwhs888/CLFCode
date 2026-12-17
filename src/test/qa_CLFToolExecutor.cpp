@@ -1080,6 +1080,7 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                 if (c.started[0].m_toolInvocation) {
                     expect(c.started[0].m_toolInvocation->m_safeTarget == std::string("检查 日志 第二行"));
                     expect(c.started[0].m_toolInvocation->m_safeTarget.find("SECRET") == std::string::npos);
+                    expect(c.started[0].m_toolInvocation->m_safeInput.empty());   // prompt绝不进详情输入
                 }
             }
             if (!c.finished.empty()) {
@@ -1108,6 +1109,21 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
             auto c = invoke("execute_command", R"({"command":"{\nWrite-Output hi\n}"})");
             if (!c.started.empty() && c.started[0].m_toolInvocation)
                 expect(c.started[0].m_toolInvocation->m_safeTarget.find("Write-Output hi") != std::string::npos);
+            // Round86：详细安全输入保留完整多行命令（不同于标题摘要），Started/Finished均有。
+            if (!c.started.empty() && c.started[0].m_toolInvocation)
+                expect(c.started[0].m_toolInvocation->m_safeInput == std::string("{\nWrite-Output hi\n}"));
+            if (!c.finished.empty() && c.finished[0].m_toolInvocation)
+                expect(c.finished[0].m_toolInvocation->m_safeInput == std::string("{\nWrite-Output hi\n}"));
+        }
+        {
+            const std::string longCmd(3000, 'a');
+            auto c = invoke("execute_command", nlohmann::json{{"command", longCmd}}.dump());
+            if (!c.started.empty() && c.started[0].m_toolInvocation) {
+                const std::string& safeInput = c.started[0].m_toolInvocation->m_safeInput;
+                expect(safeInput.find("输入过长已截断") != std::string::npos);
+                expect(safeInput.size() < longCmd.size());
+                expect(safeInput.rfind("aaaa", 0) == 0);
+            }
         }
         for (const char* quiet : {"todo_write", "compress_context"}) {
             auto c = invoke(quiet, R"({"todos":[{"content":"SECRET_BODY"}]})");

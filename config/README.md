@@ -120,6 +120,7 @@ CLFCode 自身的运行行为参数，**不传给 API**。
 - 缺 `ui` 节/字段保留默认（等价上表）。UI 配置只影响显示，不写会话/模型上下文。
 - `Ctrl+O`（rich）：同一 ViewStore compact/detailed 投影切换；`F2`（rich）：Active 任务面板；`/tasks`：只读同投影命令。三者不自造状态/终态，活动源为真实 SubagentManager + BackgroundShellManager；真实 subagent 只读 progress observer 与类型化终态通知 tap 已接入（详见上表/最新报告，运行中tokens未知等边界仍在）。
 - **默认主显示区降噪（rich compact）**：成功的低信号内部簿记 `todo_write`/`compress_context` 不追加独立工具卡（运行中/成功安静；失败/取消等异常必显），业务待办条仍显示；按 `Ctrl+O` 详细视图或 `ui.verbose=true` 仍可审计这些调用。`subagent` 标题只显示 `description` 短标签，不把 `prompt`/原始 JSON 搬进主显示区；未知工具原始对象无安全标量时只显示工具名。`todo_write`成功在Ctrl+O/verbose的详情由后端规范化todos生成`已完成/进行中/待办 · 内容`人话状态行（最多50项，超出提示另有N项），默认仍隐藏该工具卡；其它原始审计文本未做二次美化。
+- **execute_command 完整输入按需审计**：默认compact只保留截断命令摘要，不显示全文；按Ctrl+O详细或`ui.verbose=true`时在同卡以Muted `输入:`显示完整command（最多2KiB，超限明示截断，多行续行对齐并自动换行）。仅非CUA execute_command填充；subagent prompt/CUA不填，其他工具未填。
 - **execute_command 紧凑耗时**：默认 rich 工具标题在后端实测耗时已知（≥0ms）时追加 `· 1.4s`/`· 42ms` 等短字段，成功按退出码→耗时→行数/无输出排列；失败/取消实际耗时已知也显示；未知/fallback不造、不加行。其它工具未显示耗时。
 - **默认rich小diff高信号**：成功写操作且后端完整计数/着色样式对齐、总改动≤24、预览已含全部+/-改动时，默认compact直接显示diff hunk/上下文/+/−语义行（跳过与标题重复的灰色统计摘要）；大diff>24、截断、样式缺失或预览漏改动仅显示标题统计。仍非完整DiffCard（>24折叠/hunk导航/60行预算/锚定未做）。
 - **rich 思考行按需显示**：默认 compact 不绘制 `Thought for…` 摘要/推理片段以减少主显示噪声；按 `Ctrl+O` 详细视图或 `ui.verbose=true` 时显示并自动展开已有思考快照，显式 `Ctrl+T` 在 compact 也强制可见；legacy 非 rich 保持旧行为。仅门控绘制，不改模型推理、快照、落库或脱敏内容；模型写在最终答复正文里的推理属于答案正文，不会被裁剪。

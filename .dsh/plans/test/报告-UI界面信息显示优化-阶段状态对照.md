@@ -2,6 +2,7 @@
 
 - **基线**：v0.13.1；`37d649c`（已与 origin/master 同步，工作区干净）
 - **目的**：把设计 v1.2/测试 v1.0 的已落实现、真机/自动证据与未完成项放在一处，防止把部分实现误报为整体 PASS。
+- **延长后连续第六批（详细输入丰富度）**：execute_command非CUA完整command→InvocationMeta safeInput≤2KiB→块m_inputText；Renderer仅Ctrl+O/verbose显示Muted输入全文/多行对齐，默认compact仍短摘要不加噪。ToolExecutor19/295、Renderer16/295、全量84/84 18.22s；真机smoke44默认`退出0·937ms·2行`+两行stdout，Ctrl+O见完整命令尾部折行。非阶段PASS；见 `报告-UI界面信息显示优化-命令完整输入按需审计.md`。
 - **延长后连续第五批（主显示性能信息）**：execute_command默认标题追加后端实测紧凑耗时（ms/一位s/分钟），退出后行数前，未知-1不造；真机Sleep1200ms默认标题`退出0·1.4s·1行`+TIMING_OK；Renderer15/281、全量84/84 16.21s；其它工具耗时未改。非阶段PASS；见 `报告-UI界面信息显示优化-命令耗时与标题信息.md`。
 - **延长后连续第四批（详细视图可读丰富度）**：todo_write成功后端规范化todos追加为OutcomeMeta事实（known/total/前50项）；Projector成功known以`已完成/进行中/待办 · 内容`人话状态tone替代raw JSON，默认仍隐藏；空/超50提示、净化自动。ToolExecutor19/289、Renderer14/265、全量84/84 11.85s；真机smoke42默认只见答复+待办面板1/3，Ctrl+O见三行可读状态无raw JSON。非阶段PASS；见 `报告-UI界面信息显示优化-todo详情人话清单.md`。
 - **延长后连续第三批（主显示高信号丰富度）**：默认rich小diff≤24且后端计数完整/样式对齐/预览含全部改动时compact直接显示hunk/上下文/+−语义行，省重复灰摘要；>24/截断/漏改动/styles缺只标题统计，未做完整DiffCard折叠导航。Renderer13/240、全量84/84 11.60s；真机smoke41默认NO_COLOR edit_file +1/-1实际看到diff行、Ctrl+O无重复。见 `报告-UI界面信息显示优化-小diff默认高信号.md`。

@@ -1115,6 +1115,22 @@ CLF::CLFTypes::CLFToolInvocationMeta makeInvocationMeta(
     m.m_safeTarget = makeInvocationSafeTarget(call, keyParam, isCua);
     m.m_redacted = isCua;          // CUA 原始参数/type_text/窗口消息绝不进新视图
     m.m_detailAllowed = !isCua;    // 普通工具详情权限后续携带安全输入
+    // §3.2/13.5：详细/verbose按需看完整命令输入（默认标题仍只短摘要）。仅
+    // execute_command；限2KiB UTF8安全，超限有明确标记；CUA/其他输入不填充。
+    if (!isCua && call.m_name == "execute_command") {
+        try {
+            const auto args = nlohmann::json::parse(call.m_arguments);
+            if (args.is_object() && args.contains("command") && args["command"].is_string()) {
+                const std::string cmd = args["command"].get<std::string>();
+                if (!cmd.empty()) {
+                    m.m_safeInput = cmd.size() <= 2048u
+                        ? cmd : CLFTextUtil::utf8SafeHead(cmd, 2048u, "\n…（输入过长已截断）");
+                }
+            }
+        } catch (...) {
+            // 非法参数不构造“安全输入”，详细视图保持只有标题/其他可得事实。
+        }
+    }
     return m;
 }
 

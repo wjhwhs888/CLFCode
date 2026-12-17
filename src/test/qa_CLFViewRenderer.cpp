@@ -687,6 +687,46 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
                || out.find("✗ execute_command false · 退出 2 · 1.5s") != std::string::npos);
     };
 
+    "execute_command安全输入按需丰富：默认compact不显示完整命令；Ctrl+O/verbose显示Muted“输入:”及对齐多行，控制符净化不执行"_test = [] {
+        CLFViewStore s; CLFUiProjector p;
+        CLFAgentEvent st = toolStarted("ti", "ci", "execute_command", "powershell -File script.ps1");
+        CLF::CLFTypes::CLFToolInvocationMeta inv;
+        inv.m_safeName = "execute_command";
+        inv.m_safeTarget = "powershell -File script.ps1";
+        inv.m_detailAllowed = true;
+        inv.m_safeInput = "powershell -NoProfile -File script.ps1\nWrite-Output \x1B[31mTAIL_INPUT";
+        st.m_toolInvocation = inv;
+        projectInto(s, p, st);
+        CLFAgentEvent fin = st;
+        fin.m_type = CLFEventType::ToolFinished; fin.m_ok = true;
+        CLF::CLFTypes::CLFToolOutcomeMeta m; m.m_outcome = CLF::CLFTypes::CLFToolOutcome::Success;
+        m.m_processExitCode = 0; m.m_stdoutLineCount = 0;
+        fin.m_toolOutcome = m;
+        projectInto(s, p, fin);
+        expect(s.blockCount() == 1_ul);
+        if (s.blockCount() == 1_ul) {
+            const auto& b = s.blocks()[0];
+            expect(b.m_inputText.find("TAIL_INPUT") != std::string::npos);
+            CLFViewRenderOptions compact; compact.m_width = 120;
+            std::string txt = joinLines(CLFViewRenderer::render(s, compact));
+            expect(txt.find("输入:") == std::string::npos);
+            expect(txt.find("TAIL_INPUT") == std::string::npos);
+            for (int mode = 0; mode < 2; ++mode) {
+                CLFViewRenderOptions o; o.m_width = 120;
+                if (mode == 0) o.m_detailed = true; else o.m_verbose = true;
+                auto lines = CLFViewRenderer::render(s, o);
+                txt = joinLines(lines);
+                expect(txt.find("输入: powershell -NoProfile -File script.ps1") != std::string::npos);
+                expect(txt.find("\\x1B[31mTAIL_INPUT") != std::string::npos);
+                expect(txt.find('\x1B') == std::string::npos);
+                bool inputMuted = false;
+                for (const auto& l : lines)
+                    if (l.m_text.find("TAIL_INPUT") != std::string::npos && l.m_tone == CLFViewTone::Muted) inputMuted = true;
+                expect(inputMuted);
+            }
+        }
+    };
+
     "思考行可见性策略：legacy保持；rich默认compact隐藏噪声，Ctrl+T显式或Ctrl+O详细/verbose展开"_test = [] {
         // legacy/non-rich：原行为，不因新策略消失。
         expect(shouldRenderThinkingRows(false, false, false));

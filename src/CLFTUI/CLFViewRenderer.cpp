@@ -187,6 +187,19 @@ std::vector<CLFViewRenderedLine> CLFViewRenderer::render(
                         appendStyled(out, dl.m_text, "  ", dl.m_tone, options);
                     }
                 }
+                // Ctrl+O/verbose安全输入（如execute_command完整命令）：默认compact不
+                // 绘制，不给标题增加第二份；详细里以“输入:”标签展示，多行续行对齐。
+                if ((options.m_detailed || options.m_verbose) && !block.m_inputText.empty()
+                    && (block.m_kind == CLFViewBlockKind::ToolInvocation
+                        || block.m_kind == CLFViewBlockKind::CommandOutput)) {
+                    CLFViewRenderOptions inputOptions = options;
+                    inputOptions.m_detailed = true;
+                    const std::vector<std::string> inputLines = splitRawLines(block.m_inputText);
+                    for (std::size_t i = 0; i < inputLines.size(); ++i) {
+                        appendStyled(out, inputLines[i], i == 0 ? "  输入: " : "        ",
+                                     CLFViewTone::Muted, inputOptions);
+                    }
+                }
                 if ((options.m_detailed || options.m_verbose) && !block.m_copyText.empty()
                     && block.m_kind != CLFViewBlockKind::Assistant
                     && block.m_kind != CLFViewBlockKind::User) {

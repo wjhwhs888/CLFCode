@@ -50,6 +50,7 @@ bool sameBlock(const CLFViewBlock& a, const CLFViewBlock& b) {
         || a.m_compactDetailVisible != b.m_compactDetailVisible
         || a.m_previewLines != b.m_previewLines
         || a.m_copyText != b.m_copyText
+        || a.m_inputText != b.m_inputText
         || a.m_trusted != b.m_trusted
         || a.m_sanitizeAsData != b.m_sanitizeAsData
         || a.m_detailTruncated != b.m_detailTruncated

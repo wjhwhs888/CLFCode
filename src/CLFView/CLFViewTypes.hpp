@@ -121,6 +121,9 @@ struct CLFViewBlock {
     bool m_compactDetailVisible = false;
     int m_previewLines = 0;
     std::string m_copyText;       // 已净化纯文本；不含宿主装饰
+    // Ctrl+O/verbose按需安全输入（如execute_command完整命令，后端限长/净化）；
+    // 默认compact不绘制，CUA永不填充。空=无。
+    std::string m_inputText;
     bool m_trusted = false;       // 宿主生成的标题/状态为 true；工具原文为 false
     bool m_sanitizeAsData = true; // 不可信原文必须净化显示
     std::vector<CLFViewAttachment> m_attachments;

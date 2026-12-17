@@ -319,6 +319,10 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolStarted(const CLFAgentEvent& ev)
     b.m_kind = CLFViewBlockKind::ToolInvocation;
     b.m_status = CLFViewBlockStatus::Running;
     b.m_title = makeToolTitle("⋯ ", name, targetSafe);
+    if (ev.m_toolInvocation && ev.m_toolInvocation->m_detailAllowed
+        && !ev.m_toolInvocation->m_safeInput.empty()) {
+        b.m_inputText = CLFViewText::sanitizeUntrusted(ev.m_toolInvocation->m_safeInput);
+    }
     b.m_compactHidden = isQuietBookkeepingTool(name);
     b.m_trusted = true;
     b.m_sanitizeAsData = false;
@@ -361,6 +365,10 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
     b.m_kind = CLFViewBlockKind::ToolInvocation;
     b.m_status = status;
     b.m_title = makeToolTitle(prefix.c_str(), name, targetSafe);
+    if (ev.m_toolInvocation && ev.m_toolInvocation->m_detailAllowed
+        && !ev.m_toolInvocation->m_safeInput.empty()) {
+        b.m_inputText = CLFViewText::sanitizeUntrusted(ev.m_toolInvocation->m_safeInput);
+    }
     // 仅成功的内部簿记降噪；失败/取消/部分/不确定/旧失败事件继续显示。
     b.m_compactHidden = isQuietBookkeepingTool(name) && status == CLFViewBlockStatus::Ok;
     b.m_trusted = true;
