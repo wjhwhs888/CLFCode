@@ -166,6 +166,11 @@ CLFToolScheduler::GroupOutcome CLFToolScheduler::runGroup(
     // future 析构阻塞怪癖；收敛后统一 join（inFlight==0 保证不阻塞）
     std::vector<std::thread> workers;
     GroupOutcome outcome;
+    // 只读进度回调：不参与调度决策；任何异常在此吞掉（回调契约要求自身noexcept）。
+    auto reportProgress = [&](const CLFToolCall& call, bool finished) noexcept {
+        if (!m_toolProgressCallback) return;
+        try { m_toolProgressCallback(call.m_name, finished); } catch (...) {}
+    };
 
     // 提交游标（调度线程）：模型序连续推进——队首未完成，后面已完成的
     // 必须等（head-of-line，dsh §4.3）
@@ -231,17 +236,22 @@ CLFToolScheduler::GroupOutcome CLFToolScheduler::runGroup(
                 s.displayError = std::move(po.displayError);   // 分册 4
                 s.warningText = std::move(po.warningText);
                 s.finished = true;   // 同步完成，走提交游标
+                reportProgress(calls[from + idx], true);   // 未执行handler：只计完成步，无start
             } else if (m_maxParallel == 1) {
                 // cap=1：同步执行（串行语义等价 + 免线程开销；qa 静态期
                 // 环境无 dispatch 线程——规避动态初始化期 CRT 竞态死锁，
                 // 取证见文件头注释与调度器偏差记录）
+                reportProgress(calls[from + idx], false);
                 slots[idx].raw = m_executor.run(calls[from + idx], slots[idx].pc);
+                reportProgress(calls[from + idx], true);
                 slots[idx].ok = slots[idx].raw->ok;   // 写序 ok → finished
                 slots[idx].finished = true;
             } else {
                 ++inFlight;
                 workers.emplace_back([&, idx] {
+                    reportProgress(calls[from + idx], false);
                     auto raw = m_executor.run(calls[from + idx], slots[idx].pc);
+                    reportProgress(calls[from + idx], true);
                     const bool ok = raw.ok;
                     {
                         std::lock_guard<std::mutex> lk(mtx);

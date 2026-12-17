@@ -1791,6 +1791,139 @@ const boost::ut::suite<"CLFAgentLoop"> tests = [] {
         expect(r2.find("no-observer-final") != std::string::npos);
         expect(rec.updates.empty());
     };
+
+    "已批准进度observer：一次模型响应2个工具调用→逐工具start/finish真实计数0/2→1/2→2/2，currentStep仅实际运行工具名"_test = [] {
+        struct RecordingProgress final : CLF::CLFTypes::ICLFAgentProgressObserver {
+            std::vector<CLF::CLFTypes::CLFActivityProgress> updates;
+            void onAgentProgress(const CLF::CLFTypes::CLFAgentProgressUpdate& update) noexcept override {
+                try { updates.push_back(update.m_progress); } catch (...) {}
+            }
+        };
+        auto mock = std::make_shared<MockHttpClient>();
+        mock->pushResponse(R"({
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [{
+                        "id": "call_multi_1", "type": "function",
+                        "function": {"name": "echo", "arguments": "{\"msg\":\"one\"}"}
+                    }, {
+                        "id": "call_multi_2", "type": "function",
+                        "function": {"name": "echo", "arguments": "{\"msg\":\"two\"}"}
+                    }]
+                },
+                "finish_reason": "tool_calls"
+            }]
+        })");
+        mock->pushResponse(stopBody("multi-progress-final"));
+        auto agent = makeAgent(mock);
+        RecordingProgress rec;
+        agent->setProgressObserver(&rec);
+        const std::string result = agent.runTurn("go two tools");
+        expect(mock->syncCallCount() == 2);
+        expect(result.find("multi-progress-final") != std::string::npos);
+        using P = CLF::CLFTypes::CLFActivityPhase;
+        // 2个echo在makeAgent中未声明并发安全→Exclusive逐个run：每个实际start/finish都有观测。
+        expect(rec.updates.size() == 8_ul);
+        if (rec.updates.size() == 8_ul) {
+            const auto& u = rec.updates;
+            expect(u[0].m_phase == P::Starting);
+            expect(u[1].m_phase == P::WaitingModel && u[1].m_iteration == 1);
+            expect(u[2].m_phase == P::ExecutingTool && u[2].m_iteration == 1);
+            expect(u[2].m_currentStep == std::string("echo"));
+            expect(u[2].m_completedSteps == 0 && u[2].m_totalSteps == 2);
+            expect(u[3].m_phase == P::ExecutingTool && u[3].m_iteration == 1);
+            expect(u[3].m_currentStep.empty());   // 第一个已结束/第二个尚未start，不冒充当前步骤
+            expect(u[3].m_completedSteps == 1 && u[3].m_totalSteps == 2);
+            expect(u[4].m_phase == P::ExecutingTool && u[4].m_iteration == 1);
+            expect(u[4].m_currentStep == std::string("echo"));
+            expect(u[4].m_completedSteps == 1 && u[4].m_totalSteps == 2);
+            expect(u[5].m_phase == P::ExecutingTool && u[5].m_iteration == 1);
+            expect(u[5].m_currentStep.empty());
+            expect(u[5].m_completedSteps == 2 && u[5].m_totalSteps == 2);
+            expect(u[6].m_phase == P::WaitingModel && u[6].m_iteration == 2);
+            expect(u[7].m_phase == P::Finalizing && u[7].m_iteration == 2);
+            for (const auto& p : u) {
+                expect(p.m_tokens == -1);
+                expect(p.m_lastActivityAtMs >= 0);
+            }
+        }
+    };
+
+    "已批准进度observer：两个并发安全工具真实并行→start/finish回调串行观测completed非递减0..2、total2，峰值并行2"_test = [] {
+        struct RecordingProgress final : CLF::CLFTypes::ICLFAgentProgressObserver {
+            std::vector<CLF::CLFTypes::CLFActivityProgress> updates;
+            void onAgentProgress(const CLF::CLFTypes::CLFAgentProgressUpdate& update) noexcept override {
+                try { updates.push_back(update.m_progress); } catch (...) {}
+            }
+        };
+        auto mock = std::make_shared<MockHttpClient>();
+        mock->pushResponse(R"({
+            "choices": [{
+                "message": {"role":"assistant","content":"","tool_calls":[{
+                    "id":"call_par_1","type":"function",
+                    "function":{"name":"par_echo","arguments":"{\"msg\":\"one\"}"}
+                },{
+                    "id":"call_par_2","type":"function",
+                    "function":{"name":"par_echo","arguments":"{\"msg\":\"two\"}"}
+                }]},
+                "finish_reason":"tool_calls"
+            }]
+        })");
+        mock->pushResponse(stopBody("parallel-final"));
+        CLFAgentConfig config;
+        config.m_apiKey = "test-key"; config.m_modelName = "test-model";
+        config.m_stream = false; config.m_securityMode = "edit";
+        config.m_maxToolCallIterations = 8; config.m_maxParallelToolCalls = 2;
+        AgentHarness h;
+        h.agent = std::make_unique<CLFAgentLoop>(config, mock);
+        std::atomic<int> active{0}, peak{0};
+        CLFTool tool;
+        tool.m_name = "par_echo"; tool.m_description = "parallel echo";
+        tool.m_parametersSchema = R"({"type":"object","properties":{"msg":{"type":"string"}},"required":["msg"]})";
+        tool.m_risk = CLF::CLFCore::CLFToolRisk::Read;
+        tool.m_isConcurrencySafe = [](const std::string&) { return true; };
+        tool.m_handler = [&active, &peak](const std::string& args) {
+            const int now = ++active;
+            int prev = peak.load();
+            while (now > prev && !peak.compare_exchange_weak(prev, now)) {}
+            std::this_thread::sleep_for(std::chrono::milliseconds(60));
+            --active;
+            return "Par:" + args;
+        };
+        h.agent->registerTool(tool);
+        h.agent->setEventBus(h.bus.get());
+        RecordingProgress rec;
+        h.agent->setProgressObserver(&rec);
+        (void)h.runTurn("go parallel");
+        expect(mock->syncCallCount() == 2);
+        expect(peak.load() == 2);   // 实际两个handler重叠运行，不是串行假并行
+        using P = CLF::CLFTypes::CLFActivityPhase;
+        expect(rec.updates.size() == 8_ul);
+        if (rec.updates.size() == 8_ul) {
+            const auto& u = rec.updates;
+            expect(u[0].m_phase == P::Starting);
+            expect(u[1].m_phase == P::WaitingModel && u[1].m_iteration == 1);
+            int prevCompleted = -1;
+            bool sawRunningStep = false;
+            for (std::size_t i = 2; i <= 5; ++i) {
+                expect(u[i].m_phase == P::ExecutingTool && u[i].m_iteration == 1);
+                expect(u[i].m_totalSteps == 2);
+                expect(u[i].m_completedSteps >= 0 && u[i].m_completedSteps <= 2);
+                expect(u[i].m_completedSteps >= prevCompleted);   // 通知串行，不得倒退
+                prevCompleted = u[i].m_completedSteps;
+                if (u[i].m_completedSteps < 2 && u[i].m_currentStep == std::string("par_echo"))
+                    sawRunningStep = true;
+                if (u[i].m_completedSteps == 2) expect(u[i].m_currentStep.empty());
+            }
+            expect(prevCompleted == 2);
+            expect(sawRunningStep);   // 仅运行中工具名；全完成后不冒充当前步骤
+            expect(u[6].m_phase == P::WaitingModel && u[6].m_iteration == 2);
+            expect(u[7].m_phase == P::Finalizing && u[7].m_iteration == 2);
+            for (const auto& p : u) expect(p.m_tokens == -1);
+        }
+    };
 };
 
 // Boost.UT：测试在静态初始化时注册，cfg 析构时自动运行并输出报告

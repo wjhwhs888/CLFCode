@@ -29,7 +29,10 @@
 
 #pragma once
 
+#include <functional>
 #include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "CLFTypes/CLFTypes.hpp"
@@ -62,6 +65,12 @@ public:
         std::optional<CLFToolResult> m_firstFailure;
     };
 
+    // 只读观测回调（可选，V2 subagent进度）：实际 handler run 开始/结束各一次；
+    // prepare fallback 未运行 handler 只报 finished；aborted/skipped 不报。
+    // 回调可从 dispatch 工作线程并发调用，实现须自行同步且不得抛异常/改调度。
+    using ToolProgressCallback = std::function<void(const std::string& name, bool finished)>;
+    void setToolProgressCallback(ToolProgressCallback cb) { m_toolProgressCallback = std::move(cb); }
+
     // 主循环（§3.2）：分组 + 屏障 + 协议闭合 + 失败静默
     Result schedule(const std::vector<CLFToolCall>& calls);
 
@@ -80,6 +89,7 @@ private:
 
     CLFToolExecutor& m_executor;
     int m_maxParallel;
+    ToolProgressCallback m_toolProgressCallback;
 };
 
 } // namespace CLF::CLFCore

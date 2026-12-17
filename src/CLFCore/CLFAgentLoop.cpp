@@ -239,6 +239,32 @@ void CLFAgentLoop::notifyProgress(CLF::CLFTypes::CLFActivityPhase phase,
     }
 }
 
+// 多工具批次：只在scheduler真实handler开始/结束时更新；fallback只finished；
+// skipped/aborted不回调→completed<total真实部分，不虚报。并行回调可来自多个
+// dispatch线程，用batch mutex串行化计数/当前活动工具名及对应通知次序。
+void CLFAgentLoop::notifyToolProgress(const std::string& name, bool finished) noexcept {
+    try {
+        // 通知也在同一batch mutex内发出：并行完成线程不得让completed/steps倒退；
+        // observer契约非阻塞，不参与调度/结果计算。
+        std::lock_guard<std::mutex> lk(m_progressBatchMutex);
+        if (m_progressBatchTotal <= 0) return;
+        if (!finished) {
+            m_progressRunningTools.push_back(name);
+        } else {
+            if (m_progressBatchCompleted < m_progressBatchTotal)
+                ++m_progressBatchCompleted;
+            auto it = std::find(m_progressRunningTools.begin(), m_progressRunningTools.end(), name);
+            if (it != m_progressRunningTools.end()) m_progressRunningTools.erase(it);
+        }
+        const std::string step = m_progressRunningTools.empty()
+            ? std::string() : m_progressRunningTools.back();
+        notifyProgress(CLF::CLFTypes::CLFActivityPhase::ExecutingTool, step,
+                       m_progressBatchIteration, m_progressBatchCompleted, m_progressBatchTotal);
+    } catch (...) {
+        // 只读进度异常不得影响工具执行/结果/取消/落库。
+    }
+}
+
 CLFTurnOutcome CLFAgentLoop::runTurnEx(const CLFTurnInput& input) {
     // v2.4 §4.11.5：所有退出路径统一回调 onTurnEnded（RAII，异常/早退也覆盖）。
     CLFImageTurnEndReason imageEndReason = CLFImageTurnEndReason::Error;
@@ -331,20 +357,11 @@ CLFTurnOutcome CLFAgentLoop::runTurnEx(const CLFTurnInput& input) {
                     return abortTurn();
                 }
                 // ⑦ 工具执行（addAssistantToolCalls + executor + 结果回填）
-                // 进度只给真实工具注册名；多工具并发批次 total/currentStep 不可靠，
-                // 仅显示通用「执行工具」，不把其中一个名字冒充当前步骤。
-                const bool singleTool = req.m_response.m_toolCalls.size() == 1u;
-                const std::string singleName = singleTool
-                    ? req.m_response.m_toolCalls.front().m_name : std::string();
-                notifyProgress(CLF::CLFTypes::CLFActivityPhase::ExecutingTool, singleName,
-                               iteration + 1, singleTool ? 0 : -1, singleTool ? 1 : -1);
+                // 进度由实际dispatch started/finished事件驱动（单/多工具统一）；
+                // 实际未启动的 skipped/aborted 不虚报。
                 ToolExecutionOutcome oc = executeToolCalls(
-                    req.m_response.m_toolCalls, req.m_response.m_content, thinking);
+                    req.m_response.m_toolCalls, req.m_response.m_content, thinking, iteration + 1);
                 notifyImageResponseFinished();
-                if (!oc.m_interrupted && singleTool) {
-                    notifyProgress(CLF::CLFTypes::CLFActivityPhase::ExecutingTool, "",
-                                   iteration + 1, 1, 1);
-                }
                 if (oc.m_interrupted) {
                     imageEndReason = CLFImageTurnEndReason::Interrupted;
                     // executeToolCalls 已 emitInterrupted（不重复发射）
@@ -568,7 +585,14 @@ void CLFAgentLoop::endImageTurn(CLFImageTurnEndReason reason) {
 // 串行现行为，声明一个放开一个
 CLFAgentLoop::ToolExecutionOutcome CLFAgentLoop::executeToolCalls(
     const std::vector<CLFToolCall>& toolCalls, const std::string& assistantContent,
-    TurnThinkingClock& thinking) {
+    TurnThinkingClock& thinking, int progressIteration) {
+    {
+        std::lock_guard<std::mutex> lk(m_progressBatchMutex);
+        m_progressBatchIteration = progressIteration;
+        m_progressBatchTotal = static_cast<int>(toolCalls.size());
+        m_progressBatchCompleted = 0;
+        m_progressRunningTools.clear();
+    }
     m_context.addAssistantToolCalls(toolCalls, assistantContent);
     CLFToolExecutor executor(m_tools, m_securityPolicy,
                              m_confirmCallback, m_lastToolStats,
@@ -597,7 +621,17 @@ CLFAgentLoop::ToolExecutionOutcome CLFAgentLoop::executeToolCalls(
                              m_currentTurnId);   // UI 视图块身份 (turnId,callId)
     ToolExecutionOutcome outcome;
     CLFToolScheduler scheduler(executor, m_config.m_maxParallelToolCalls);
+    scheduler.setToolProgressCallback([this](const std::string& name, bool finished) {
+        notifyToolProgress(name, finished);
+    });
     auto r = scheduler.schedule(toolCalls);
+    {
+        // 只读批次簿记收尾：回调已随schedule全部join结束；防迟到/下次初值混用。
+        std::lock_guard<std::mutex> lk(m_progressBatchMutex);
+        m_progressBatchTotal = 0;
+        m_progressBatchCompleted = 0;
+        m_progressRunningTools.clear();
+    }
     {
         std::lock_guard<std::mutex> lk(m_cuaAttemptMu);
         m_activeCuaAttempt.reset();

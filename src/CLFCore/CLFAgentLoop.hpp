@@ -332,7 +332,8 @@ private:
     // ⑦ 工具执行段（addAssistantToolCalls + executor + 结果回填）
     ToolExecutionOutcome executeToolCalls(const std::vector<CLFToolCall>& toolCalls,
                                           const std::string& assistantContent,
-                                          TurnThinkingClock& thinking);
+                                          TurnThinkingClock& thinking,
+                                          int progressIteration);
     // ⑨ 触顶收尾（wrap-up 请求 + 提示文案 + worked + Warn）→ CapReached/Interrupted
     CLFTurnOutcome runWrapUp(std::string& finalContent,
                              std::chrono::steady_clock::time_point turnStart);
@@ -387,6 +388,13 @@ private:
     // 只读进度上报：observer 空则立即返回；try/catch 隔离，无调度/状态副作用。
     void notifyProgress(CLF::CLFTypes::CLFActivityPhase phase, const std::string& currentStep,
                         int iteration, int completedSteps, int totalSteps) noexcept;
+    // 多工具批次真实 started/finished 观测（scheduler回调，可从dispatch线程并发调用）。
+    void notifyToolProgress(const std::string& name, bool finished) noexcept;
+    std::mutex m_progressBatchMutex;
+    int m_progressBatchIteration = -1;
+    int m_progressBatchTotal = 0;
+    int m_progressBatchCompleted = 0;
+    std::vector<std::string> m_progressRunningTools;
     std::mutex                          m_cuaAttemptMu;
     std::shared_ptr<CLFComputerUseAttempt> m_activeCuaAttempt;
     std::uint64_t                     m_nextResponseId = 1;       // 进程内单调不复用
