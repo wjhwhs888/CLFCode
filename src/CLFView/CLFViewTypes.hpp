@@ -106,6 +106,11 @@ struct CLFViewBlock {
     CLFViewBlockStatus m_status = CLFViewBlockStatus::Streaming;
     std::string m_title;
     std::string m_subtitle;
+    // 工具卡主命令/动作行（中性Muted，始终在状态行上方）；空=旧块按m_title单行原样。
+    // 例：`⚙ execute_command git status…`；终态绿色/红色结果仍用m_title。
+    std::string m_actionText;
+    // 默认浅色摘要预览因预算隐藏的行数；>0时compact显示`… +N 行 · Ctrl+O 展开`。
+    int m_summaryHiddenLines = 0;
     std::vector<CLFViewLine> m_lines;
     // 可选 tone-aware 详情行（如写操作 diff 预览：Added/Removed 着色）；非空时
     // detailed/verbose 优先按这些行渲染，copyText 仍是纯文本回退/复制/预算对象。
@@ -147,7 +152,8 @@ struct CLFViewEvent {
 
 // 设计 §3.3/§13.2/§13.5 的固定阈值/上限（CLFUiLimits v1）。
 struct CLFUiLimits {
-    static constexpr int kCompactCommandInlineLines = 2;
+    static constexpr int kCompactCommandInlineLines = 2;   // v1旧阈值保留兼容；新呈现用下行预算
+    static constexpr int kCompactCommandPreviewLines = 8;  // 用户确认样式：主命令/绿色结果/浅色摘要默认预览上限
     static constexpr int kFailurePreviewLines = 3;
     static constexpr int kDiffFullMaxChanged = 24;   // C≤24 全显
     static constexpr int kDiffHeadChanged = 12;      // C>24 前 12

@@ -608,7 +608,8 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
             return out.empty() ? CLFViewBlock{} : out[0].m_block;
         };
 
-        // 成功 exit0，stdout 3 个非空行：只看摘要，不内联正文；显示退出码与行数
+        // 成功 exit0，stdout 3 个非空行：按用户确认的参考样式，默认浅色摘要
+        // 预览最多8行（旧≤2阈值已被新呈现预算替代），状态行仍显示退出码/行数。
         CLFViewBlock b = produce(CLFToolOutcome::Success, CLFToolFailureKind::None,
                                  std::optional<int>(0), "line1\nline2\nline3\n", 3, "", 0);
         expect(b.m_status == CLFViewBlockStatus::Ok);
@@ -616,15 +617,24 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
         expect(contains(b.m_title, "退出 0"));
         expect(contains(b.m_title, "3 行"));
         expect(!contains(b.m_title, "无输出"));
-        expect(b.m_lines.empty());
+        expect(b.m_lines.size() == 3_ul && b.m_summaryHiddenLines == 0);
+        expect(b.m_actionText == std::string("⚙ execute_command echo hi"));
 
-        // 成功 ≤2 非空行（CRLF/空行容错）：内联，Normal tone
+        // 9行输出：默认摘要只显示前8行，明确余1行由Ctrl+O展开（数据仍全保留在详情）。
+        b = produce(CLFToolOutcome::Success, CLFToolFailureKind::None,
+                    std::optional<int>(0), "1\n2\n3\n4\n5\n6\n7\n8\n9\n", 9, "", 0);
+        expect(b.m_lines.size() == 8_ul && b.m_lines[7].m_text == std::string("8"));
+        expect(b.m_summaryHiddenLines == 1);
+        expect(b.m_lines[0].m_tone == CLFViewTone::Muted);   // 浅色摘要
+        expect(contains(b.m_copyText, "9\n"));
+
+        // 成功短输出（CRLF/空行容错）：内联，Muted浅色摘要
         b = produce(CLFToolOutcome::Success, CLFToolFailureKind::None,
                     std::optional<int>(0), "a\r\n\r\nb\r\n", 2, "", 0);
         expect(b.m_lines.size() == 2_ul);
         expect(b.m_lines.size() == 2_ul && b.m_lines[0].m_text == std::string("a")
                && b.m_lines[1].m_text == std::string("b"));
-        expect(b.m_lines.size() == 2_ul && b.m_lines[0].m_tone == CLFViewTone::Normal);
+        expect(b.m_lines.size() == 2_ul && b.m_lines[0].m_tone == CLFViewTone::Muted);
         expect(contains(b.m_title, "2 行"));
 
         // 成功空输出 → 无输出
@@ -640,9 +650,9 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
         expect(contains(b.m_title, "退出 1（正常结果）"));
         expect(!contains(b.m_title, "✗"));
         expect(b.m_lines.size() == 1_ul && b.m_lines[0].m_text == std::string("no match"));
-        expect(b.m_lines.size() == 1_ul && b.m_lines[0].m_tone == CLFViewTone::Normal);
+        expect(b.m_lines.size() == 1_ul && b.m_lines[0].m_tone == CLFViewTone::Muted);
 
-        // 失败 exit3：优先 stderr 非空前 3 行，超出丢弃；不混 stdout；不重复 m_reason
+        // 失败 exit3：优先 stderr 非空前3行，超出只计折叠行数；不混 stdout；不重复 m_reason
         b = produce(CLFToolOutcome::Failure, CLFToolFailureKind::ProcessExit,
                     std::optional<int>(3), "stdout-should-not-appear", 1,
                     "err1\n\nboom\nextra\n", 3);

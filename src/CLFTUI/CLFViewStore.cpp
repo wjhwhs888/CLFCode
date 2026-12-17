@@ -44,6 +44,8 @@ bool sameBlock(const CLFViewBlock& a, const CLFViewBlock& b) {
         || a.m_callId != b.m_callId || a.m_taskId != b.m_taskId
         || a.m_kind != b.m_kind || a.m_status != b.m_status
         || a.m_title != b.m_title || a.m_subtitle != b.m_subtitle
+        || a.m_actionText != b.m_actionText
+        || a.m_summaryHiddenLines != b.m_summaryHiddenLines
         || a.m_collapsible != b.m_collapsible
         || a.m_defaultExpanded != b.m_defaultExpanded
         || a.m_compactHidden != b.m_compactHidden

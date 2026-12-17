@@ -113,9 +113,12 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         done.m_toolOutcome->m_readSizeBytes = 10;
         for (const auto& e : p2.project(done)) expect(s2.apply(e));
         auto tv = CLFViewRenderer::render(s2, CLFViewRenderOptions{80, false, false});
-        expect(tv.size() == 1_ul);
-        expect(tv[0].m_text == std::string("✓ read_file a.txt:1-2 · 2 行 · 10 B"));
-        expect(tv[0].m_tone == CLFViewTone::Success);
+        // 用户确认样式：主命令/动作行（中性）在上，绿色结果行在下。
+        expect(tv.size() == 2_ul);
+        expect(tv[0].m_text == std::string("⚙ read_file a.txt"));
+        expect(tv[0].m_tone == CLFViewTone::Normal);
+        expect(tv[1].m_text == std::string("✓ read_file a.txt:1-2 · 2 行 · 10 B"));
+        expect(tv[1].m_tone == CLFViewTone::Success);
 
         CLFViewStore s3;
         CLFUiProjector p3;
@@ -125,11 +128,12 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
             expect(s3.apply(e));
         }
         auto fv = CLFViewRenderer::render(s3, CLFViewRenderOptions{80, false, false});
-        expect(fv.size() == 3_ul);
-        expect(fv[0].m_tone == CLFViewTone::Error);
-        expect(fv[1].m_text == std::string("  boom"));
-        expect(fv[2].m_text == std::string("  second"));
-        expect(fv[1].m_tone == CLFViewTone::Error && fv[2].m_tone == CLFViewTone::Error);
+        expect(fv.size() == 4_ul);
+        expect(fv[0].m_text == std::string("⚙ some_tool target") && fv[0].m_tone == CLFViewTone::Normal);
+        expect(fv[1].m_text == std::string("✗ some_tool target") && fv[1].m_tone == CLFViewTone::Error);
+        expect(fv[2].m_text == std::string("  boom"));
+        expect(fv[3].m_text == std::string("  second"));
+        expect(fv[2].m_tone == CLFViewTone::Error && fv[3].m_tone == CLFViewTone::Error);
     };
 
     "状态→tone 与 ASCII fallback：✓→[OK] ✗→[FAIL] ⏹→[STOP] ↗→[sent-unverified] ◐→[partial]"_test = [] {
@@ -194,7 +198,8 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
             for (const auto& line : lines) {
                 expect(CLFViewText::displayWidth(line.m_text) <= w);
                 if (line.m_tone == CLFViewTone::Normal
-                    && line.m_text.rfind("❯ ", 0) != 0 && line.m_text.rfind("⋯ ", 0) != 0)
+                    && line.m_text.rfind("❯ ", 0) != 0 && line.m_text.rfind("⚙ ", 0) != 0
+                    && line.m_text.rfind("[tool] ", 0) != 0 && line.m_text.rfind("⋯ ", 0) != 0)
                     assistantJoined += line.m_text;
             }
             // 助手正文（主体）默认compact也完整换行，即使窄到20列也不截尾。
@@ -877,6 +882,53 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
             expect(headerMuted);
         }
         expect(b.m_copyText == std::string("| 项 | 内容 |\n|---|---|\n| 定位 | `CLFServer` 引擎 |\n| 分支 | master |\ntail **ok**\n```text\n| code | untouched |\n|---|---|\n```"));
+    };
+
+    "用户确认三层工具卡：明亮主命令→绿色结果行→Muted浅色摘要预览8行，余行折叠提示仅compact；Ctrl+O完整展开不重复"_test = [] {
+        using CLF::CLFTypes::CLFToolOutcomeMeta;
+        CLFViewStore s; CLFUiProjector p;
+        projectInto(s, p, toolStarted("t3l", "c3l", "execute_command", "echo loop"));
+        CLFAgentEvent ev;
+        ev.m_type = CLFEventType::ToolFinished; ev.m_turnId = "t3l"; ev.m_callId = "c3l";
+        ev.m_name = "execute_command"; ev.m_ok = true;
+        CLFToolOutcomeMeta m; m.m_outcome = CLF::CLFTypes::CLFToolOutcome::Success;
+        m.m_processExitCode = 0; m.m_durationMs = -1; m.m_stdoutLineCount = 10;
+        m.m_stderrLineCount = 0;   // 两分区行数已知才走完整命令详情事实
+        for (int i = 1; i <= 10; ++i) m.m_stdout += "out-" + std::to_string(i) + "\n";
+        ev.m_toolOutcome = m;
+        projectInto(s, p, ev);
+        expect(s.blockCount() == 1_ul);
+        if (s.blockCount() != 1_ul) return;
+        expect(s.blocks()[0].m_lines.size() == 8_ul && s.blocks()[0].m_summaryHiddenLines == 2);
+        auto compact = CLFViewRenderer::render(s, CLFViewRenderOptions{120, false, false, false});
+        const std::string cj = joinLines(compact);
+        auto findTone = [&](const std::vector<CLFViewRenderedLine>& ls, const std::string& needle) {
+            for (const auto& l : ls) if (l.m_text.find(needle) != std::string::npos) return l.m_tone;
+            return CLFViewTone::Normal;
+        };
+        expect(findTone(compact, "⚙ execute_command echo loop") == CLFViewTone::Normal);
+        expect(findTone(compact, "✓ execute_command echo loop · 退出 0 · 10 行") == CLFViewTone::Success);
+        expect(findTone(compact, "  out-1") == CLFViewTone::Muted);
+        expect(findTone(compact, "  out-8") == CLFViewTone::Muted);
+        expect(cj.find("out-9") == std::string::npos);       // 默认摘要预算外
+        expect(findTone(compact, "… +2 行 · Ctrl+O 展开") == CLFViewTone::Muted);
+        // detailed/verbose：主命令/绿色结果仍各一份；完整stdout全部可见且不重复前8行或折叠提示。
+        for (int mode = 0; mode < 2; ++mode) {
+            CLFViewRenderOptions o; o.m_width = 120;
+            if (mode == 0) o.m_detailed = true; else o.m_verbose = true;
+            auto full = CLFViewRenderer::render(s, o);
+            const std::string fj = joinLines(full);
+            int actionCount = 0, titleCount = 0, out1Count = 0;
+            for (const auto& l : full) {
+                if (l.m_text.find("⚙ execute_command echo loop") != std::string::npos) ++actionCount;
+                if (l.m_text.find("✓ execute_command echo loop") != std::string::npos) ++titleCount;
+                if (l.m_text.find("out-1") != std::string::npos
+                    && l.m_text.find("out-10") == std::string::npos) ++out1Count;
+            }
+            expect(actionCount == 1 && titleCount == 1 && out1Count == 1);
+            expect(fj.find("out-8") != std::string::npos && fj.find("out-9") != std::string::npos && fj.find("out-10") != std::string::npos);
+            expect(fj.find("Ctrl+O 展开") == std::string::npos);   // 已完整显示，无假折叠提示
+        }
     };
 
     "思考行可见性策略：legacy保持；rich默认compact隐藏噪声，Ctrl+T显式或Ctrl+O详细/verbose展开"_test = [] {

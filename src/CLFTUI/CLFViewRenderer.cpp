@@ -40,6 +40,7 @@ CLFViewTone toneForStatus(CLFViewBlockStatus status) {
 std::string asciiizeTitle(const std::string& title) {
     struct Mapping { const char* glyph; const char* ascii; };
     static const Mapping kMappings[] = {
+        {"⚙", "[tool]"},
         {"✓", "[OK]"},
         {"✗", "[FAIL]"},
         {"⏹", "[STOP]"},
@@ -304,7 +305,17 @@ std::vector<CLFViewRenderedLine> CLFViewRenderer::render(
                 // 由projector设false，首行/诊断永远可见。
                 if (block.m_compactHidden && !options.m_detailed && !options.m_verbose) break;
                 const CLFViewTone mainTone = toneForStatus(block.m_status);
-                if (!block.m_title.empty()) {
+                // 用户确认的三层工具卡：①主命令/动作行（明亮中性）②状态结果行
+                // （成功绿✓/失败红✗/警告等）③下面浅色摘要预览（Muted）。旧块无
+                // m_actionText仍只绘制m_title，兼容历史/直接构造测试。运行中只显示
+                // 主命令行，终态才追加结果行，不在运行中重复两行。
+                if (!block.m_actionText.empty()) {
+                    std::string action = block.m_actionText;
+                    if (options.m_asciiSymbols) action = asciiizeTitle(action);
+                    appendStyled(out, action, "", CLFViewTone::Normal, options);
+                }
+                if (!block.m_title.empty()
+                    && (block.m_actionText.empty() || block.m_status != CLFViewBlockStatus::Running)) {
                     std::string title = block.m_title;
                     if (options.m_asciiSymbols) title = asciiizeTitle(title);
                     appendStyled(out, title, "", mainTone, options);
@@ -326,6 +337,12 @@ std::vector<CLFViewRenderedLine> CLFViewRenderer::render(
                     if (!duplicateInDetail) {
                         appendStyled(out, line.m_text, "  ", line.m_tone, options);
                     }
+                }
+                // 摘要预算折叠提示：仅默认紧凑，详细/verbose已显示完整安全详情。
+                if (!options.m_detailed && !options.m_verbose && block.m_summaryHiddenLines > 0
+                    && block.m_kind == CLFViewBlockKind::ToolInvocation) {
+                    appendStyled(out, "… +" + std::to_string(block.m_summaryHiddenLines)
+                                 + " 行 · Ctrl+O 展开", "  ", CLFViewTone::Muted, options);
                 }
                 // 默认compact的小diff高信号例外：只绘制Projector认证的完整小diff
                 // （全部+/-改动已含，≤24）。省略与标题重复的灰色计数摘要行；

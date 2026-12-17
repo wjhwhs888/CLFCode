@@ -81,6 +81,7 @@ const boost::ut::suite<"CLFViewContract"> tests = [] {
 
     "V0 CLFUiLimits 冻结阈值：§3.3/§13.2/§13.5 数值逐项"_test = [] {
         static_assert(CLFUiLimits::kCompactCommandInlineLines == 2);
+        static_assert(CLFUiLimits::kCompactCommandPreviewLines == 8);
         static_assert(CLFUiLimits::kFailurePreviewLines == 3);
         static_assert(CLFUiLimits::kDiffFullMaxChanged == 24);
         static_assert(CLFUiLimits::kDiffHeadChanged == 12);

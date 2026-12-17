@@ -99,8 +99,8 @@ const boost::ut::suite<"CLFViewTerminalAdapter"> tests = [] {
         ts.m_turnId = "t2"; ts.m_callId = "c1"; ts.m_name = "read_file"; ts.m_argsPreview = "a.txt";
         send(bus, ts);
         auto lines = terminal.contentSnapshot().lines;
-        expect(lines.size() == 1_ul && lines[0].find("⋯ read_file a.txt") != std::string::npos);
-        // 无色模式使用 ASCII fallback 标题前缀（⋯ 非 outcome 映射保持不变）
+        // 运行中只显示中性主命令/动作行；无色模式工具图标ASCII fallback为[tool]。
+        expect(lines.size() == 1_ul && lines[0] == std::string("[tool] read_file a.txt"));
         CLFAgentEvent tf;
         tf.m_type = CLFEventType::ToolFinished;
         tf.m_turnId = "t2"; tf.m_callId = "c1"; tf.m_name = "read_file"; tf.m_ok = true;
@@ -111,8 +111,9 @@ const boost::ut::suite<"CLFViewTerminalAdapter"> tests = [] {
         tf.m_toolOutcome = meta;
         send(bus, tf);
         lines = terminal.contentSnapshot().lines;
-        expect(lines.size() == 1_ul);
-        expect(lines.size() == 1_ul && lines[0] == std::string("[OK] read_file a.txt:1-2 · 2 行 · 10 B"));
+        expect(lines.size() == 2_ul);
+        expect(lines.size() == 2_ul && lines[0] == std::string("[tool] read_file a.txt"));
+        expect(lines.size() == 2_ul && lines[1] == std::string("[OK] read_file a.txt:1-2 · 2 行 · 10 B"));
         expect(adapter.store().blockCount() == 1_ul);
 
         // TurnError TransientStatus：只在视图末尾出现一行瞬态提示，不新增块

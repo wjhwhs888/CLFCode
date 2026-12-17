@@ -319,6 +319,7 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolStarted(const CLFAgentEvent& ev)
     b.m_kind = CLFViewBlockKind::ToolInvocation;
     b.m_status = CLFViewBlockStatus::Running;
     b.m_title = makeToolTitle("⋯ ", name, targetSafe);
+    b.m_actionText = makeToolTitle("⚙ ", name, targetSafe);
     if (ev.m_toolInvocation && ev.m_toolInvocation->m_detailAllowed
         && !ev.m_toolInvocation->m_safeInput.empty()) {
         b.m_inputText = CLFViewText::sanitizeUntrusted(ev.m_toolInvocation->m_safeInput);
@@ -365,6 +366,7 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
     b.m_kind = CLFViewBlockKind::ToolInvocation;
     b.m_status = status;
     b.m_title = makeToolTitle(prefix.c_str(), name, targetSafe);
+    b.m_actionText = makeToolTitle("⚙ ", name, targetSafe);
     if (ev.m_toolInvocation && ev.m_toolInvocation->m_detailAllowed
         && !ev.m_toolInvocation->m_safeInput.empty()) {
         b.m_inputText = CLFViewText::sanitizeUntrusted(ev.m_toolInvocation->m_safeInput);
@@ -634,26 +636,35 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
         }
 
         if (commandFacts) {
-            // 成功：≤2 个非空 stdout 行可内联短上下文；>2 仅摘要行；
-            // 失败：优先非空 stderr，空则 stdout，最多 3 行首要诊断。
+            // 用户确认样式：主命令行→绿色结果行→浅色摘要预览。成功stdout默认
+            // 显示最多kCompactCommandPreviewLines行（8），其余计数折叠提示交由
+            // Renderer compact绘制；Ctrl+O/verbose仍用完整安全详情不丢。
+            // 失败仍优先非空stderr，空则stdout，最多kFailurePreviewLines行首要诊断。
             if (meta.m_outcome == CLFToolOutcome::Success) {
-                // 只有真实行数 ≤2 才内联短上下文；>2 仅摘要（行数未知不内联）。
-                if (meta.m_stdoutLineCount >= 0 && meta.m_stdoutLineCount <= 2) {
+                if (meta.m_stdoutLineCount > 0) {
                     auto outLines = nonEmptyRawLines(meta.m_stdout);
-                    const std::size_t take = outLines.size() < 2u ? outLines.size() : 2u;
+                    const std::size_t budget =
+                        static_cast<std::size_t>(CLFUiLimits::kCompactCommandPreviewLines);
+                    const std::size_t take = outLines.size() < budget ? outLines.size() : budget;
                     for (std::size_t i = 0; i < take; ++i) {
                         b.m_lines.push_back(CLFViewLine{
-                            CLFViewText::sanitizeUntrusted(outLines[i]), CLFViewTone::Normal});
+                            CLFViewText::sanitizeUntrusted(outLines[i]), CLFViewTone::Muted});
                     }
+                    if (outLines.size() > take)
+                        b.m_summaryHiddenLines = static_cast<int>(outLines.size() - take);
                 }
             } else if (meta.m_outcome == CLFToolOutcome::Failure) {
                 auto rawLines = nonEmptyRawLines(meta.m_stderr);
                 if (rawLines.empty()) rawLines = nonEmptyRawLines(meta.m_stdout);
-                const std::size_t take = rawLines.size() < 3u ? rawLines.size() : 3u;
+                const std::size_t budget =
+                    static_cast<std::size_t>(CLFUiLimits::kFailurePreviewLines);
+                const std::size_t take = rawLines.size() < budget ? rawLines.size() : budget;
                 for (std::size_t i = 0; i < take; ++i) {
                     b.m_lines.push_back(CLFViewLine{
                         CLFViewText::sanitizeUntrusted(rawLines[i]), CLFViewTone::Error});
                 }
+                if (rawLines.size() > take)
+                    b.m_summaryHiddenLines = static_cast<int>(rawLines.size() - take);
             }
         } else if (meta.m_outcome != CLFToolOutcome::Success && !meta.m_reason.empty()) {
             const CLFViewTone tone =
