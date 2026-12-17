@@ -116,6 +116,23 @@ bool isQuietBookkeepingTool(const std::string& name) {
     return name == "todo_write" || name == "compress_context";
 }
 
+// §3.2 紧凑耗时：后端实际handler耗时ms；<1s用毫秒避免0.0s误导，<60s一位小数秒，
+// 更久用整数分钟/秒。仅显示，不参与outcome或任何业务判定；未知(-1)不调用。
+std::string formatToolDuration(int durationMs) {
+    if (durationMs < 0) return std::string();
+    if (durationMs < 1000) return std::to_string(durationMs) + "ms";
+    if (durationMs < 60000) {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%.1fs", static_cast<double>(durationMs) / 1000.0);
+        return std::string(buf);
+    }
+    const long long totalSeconds = (static_cast<long long>(durationMs) + 500) / 1000;
+    const long long minutes = totalSeconds / 60;
+    const long long seconds = totalSeconds % 60;
+    if (seconds == 0) return std::to_string(minutes) + "m";
+    return std::to_string(minutes) + "m" + std::to_string(seconds) + "s";
+}
+
 std::string makeToolTitle(const char* prefix, const std::string& nameRaw,
                           const std::string& targetSafe) {
     std::string title(prefix);
@@ -359,6 +376,8 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
 
         // execute_command 正式标题后缀（§3.2/§13.1）：退出码来自后端事实，
         // 白名单 exit1 Success 标“正常结果”；超时/取消无退出码不显示。
+        // 实际handler耗时已知时按“退出 · 耗时 · 行数”顺序追加高信号性能信息；
+        // fallback m_durationMs=-1不造耗时。
         if (name == "execute_command") {
             if (meta.m_outcome == CLFToolOutcome::Success) {
                 if (meta.m_processExitCode.has_value()) {
@@ -366,6 +385,7 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
                     b.m_title += code == 1 ? " · 退出 1（正常结果）"
                                            : " · 退出 " + std::to_string(code);
                 }
+                if (meta.m_durationMs >= 0) b.m_title += " · " + formatToolDuration(meta.m_durationMs);
                 if (meta.m_stdoutLineCount == 0) {
                     b.m_title += " · 无输出";
                 } else if (meta.m_stdoutLineCount > 0) {
@@ -375,6 +395,9 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
                        && meta.m_failureKind == CLFToolFailureKind::ProcessExit
                        && meta.m_processExitCode.has_value()) {
                 b.m_title += " · 退出 " + std::to_string(*meta.m_processExitCode);
+                if (meta.m_durationMs >= 0) b.m_title += " · " + formatToolDuration(meta.m_durationMs);
+            } else if (meta.m_durationMs >= 0) {
+                b.m_title += " · " + formatToolDuration(meta.m_durationMs);
             }
         }
 

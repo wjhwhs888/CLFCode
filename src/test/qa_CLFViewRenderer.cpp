@@ -652,6 +652,41 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         }
     };
 
+    "execute_command紧凑耗时：后端实际ms→<1s毫秒/<60s一位小数秒/分钟秒；耗时在退出后行数前，未知-1/fallback不造"_test = [] {
+        using CLF::CLFTypes::CLFToolOutcomeMeta;
+        auto renderCompleted = [](const std::string& preview, const CLFToolOutcomeMeta& meta) -> std::string {
+            CLFViewStore s; CLFUiProjector p;
+            projectInto(s, p, toolStarted("tm", "cm", "execute_command", preview));
+            CLFAgentEvent ev;
+            ev.m_type = CLFEventType::ToolFinished;
+            ev.m_turnId = "tm"; ev.m_callId = "cm"; ev.m_name = "execute_command";
+            ev.m_ok = meta.m_outcome == CLF::CLFTypes::CLFToolOutcome::Success;
+            ev.m_toolOutcome = meta;
+            projectInto(s, p, ev);
+            return joinLines(CLFViewRenderer::render(s, CLFViewRenderOptions{120, false, false, false}));
+        };
+        CLFToolOutcomeMeta ok; ok.m_outcome = CLF::CLFTypes::CLFToolOutcome::Success;
+        ok.m_processExitCode = 0; ok.m_durationMs = 42; ok.m_stdoutLineCount = 1;
+        std::string out = renderCompleted("echo hello", ok);
+        expect(out.find("✓ execute_command echo hello · 退出 0 · 42ms · 1 行") != std::string::npos);
+        ok.m_durationMs = 12345; ok.m_stdoutLineCount = 0;
+        out = renderCompleted("echo none", ok);
+        expect(out.find("✓ execute_command echo none · 退出 0 · 12.3s · 无输出") != std::string::npos);
+        ok.m_durationMs = 65000; ok.m_stdoutLineCount = -1; ok.m_processExitCode.reset();
+        out = renderCompleted("slow", ok);
+        expect(out.find("✓ execute_command slow · 1m5s") != std::string::npos);
+        ok.m_durationMs = -1;
+        out = renderCompleted("unknown-time", ok);
+        expect(out.find("✓ execute_command unknown-time") != std::string::npos);
+        expect(out.find("ms") == std::string::npos);   // -1未知不造耗时/单位
+        CLFToolOutcomeMeta fail; fail.m_outcome = CLF::CLFTypes::CLFToolOutcome::Failure;
+        fail.m_failureKind = CLF::CLFTypes::CLFToolFailureKind::ProcessExit;
+        fail.m_processExitCode = 2; fail.m_durationMs = 1500; fail.m_stdoutLineCount = 0;
+        out = renderCompleted("false", fail);
+        expect(out.find("✗ execute_command false · 退出 2 · 1.50s") != std::string::npos
+               || out.find("✗ execute_command false · 退出 2 · 1.5s") != std::string::npos);
+    };
+
     "思考行可见性策略：legacy保持；rich默认compact隐藏噪声，Ctrl+T显式或Ctrl+O详细/verbose展开"_test = [] {
         // legacy/non-rich：原行为，不因新策略消失。
         expect(shouldRenderThinkingRows(false, false, false));
