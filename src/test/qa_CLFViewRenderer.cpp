@@ -538,6 +538,67 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         expect(store.blocks()[2].m_compactHidden == false);
     };
 
+    "todo_write成功详情人话清单：默认仍隐藏；Ctrl+O显示状态/内容语义tone，不露raw JSON；净化控制/换行，超50条有界提示"_test = [] {
+        using CLF::CLFTypes::CLFToolOutcomeMeta;
+        auto project = [](const CLFToolOutcomeMeta& meta, const std::string& rawSummary) {
+            CLFViewStore s; CLFUiProjector p;
+            projectInto(s, p, toolStarted("tt", "ct", "todo_write", "{}"));
+            CLFAgentEvent ev;
+            ev.m_type = CLFEventType::ToolFinished;
+            ev.m_turnId = "tt"; ev.m_callId = "ct"; ev.m_name = "todo_write"; ev.m_ok = true;
+            ev.m_summary = rawSummary; ev.m_toolOutcome = meta;
+            projectInto(s, p, ev);
+            return s;
+        };
+        CLFViewRenderOptions compact; compact.m_width = 100;
+        CLFViewRenderOptions detailed; detailed.m_width = 100; detailed.m_detailed = true;
+        CLFToolOutcomeMeta m; m.m_outcome = CLF::CLFTypes::CLFToolOutcome::Success;
+        m.m_todoKnown = true; m.m_todoTotalCount = 3;
+        m.m_todoItems = {{"检查主显示区降噪", "in_progress"}, {"含\x1B[31m控制\n第二行", "pending"}, {"核对精细视图", "completed"}};
+        auto s = project(m, R"({"success":true,"todos":[{"secret-todo-raw":"MUST_NOT_SHOW"}]})");
+        expect(s.blockCount() == 1_ul);
+        if (s.blockCount() == 1_ul) {
+            expect(s.blocks()[0].m_compactHidden);
+            expect(CLFViewRenderer::render(s, compact).empty());
+            auto lines = CLFViewRenderer::render(s, detailed);
+            const std::string txt = joinLines(lines);
+            expect(txt.find("[OK] todo_write") != std::string::npos
+                   || txt.find("✓ todo_write") != std::string::npos);
+            expect(txt.find("进行中 · 检查主显示区降噪") != std::string::npos);
+            expect(txt.find("待办 · 含") != std::string::npos);
+            expect(txt.find("\\x1B[31m") != std::string::npos);   // ESC已是可见文本，不解释
+            expect(txt.find('\x1B') == std::string::npos);
+            expect(txt.find("第二行") != std::string::npos);       // 仍同一数据行内，不伪造第二行
+            expect(txt.find("已完成 · 核对精细视图") != std::string::npos);
+            expect(txt.find("MUST_NOT_SHOW") == std::string::npos);
+            expect(txt.find("\"todos\"") == std::string::npos);
+            CLFViewTone tone = CLFViewTone::Normal;
+            for (const auto& l : lines) {
+                if (l.m_text.find("进行中 ·") != std::string::npos) tone = l.m_tone;
+            }
+            expect(tone == CLFViewTone::Warning);
+            for (const auto& l : lines) {
+                if (l.m_text.find("已完成 ·") != std::string::npos) tone = l.m_tone;
+            }
+            expect(tone == CLFViewTone::Success);
+            for (const auto& l : lines) {
+                if (l.m_text.find("含\\x1B") != std::string::npos) tone = l.m_tone;
+            }
+            expect(tone == CLFViewTone::Muted);
+            expect(s.blocks()[0].m_copyText.find("进行中 · 检查主显示区降噪") != std::string::npos);
+        }
+        CLFToolOutcomeMeta empty; empty.m_outcome = CLF::CLFTypes::CLFToolOutcome::Success;
+        empty.m_todoKnown = true; empty.m_todoTotalCount = 0;
+        auto se = project(empty, R"({"success":true,"todos":[]})");
+        expect(joinLines(CLFViewRenderer::render(se, detailed)).find("（空清单）") != std::string::npos);
+        CLFToolOutcomeMeta many = empty; many.m_todoTotalCount = 52;
+        many.m_todoItems.assign(50, CLF::CLFTypes::CLFTodoFactItem{"条目", "pending"});
+        auto sm = project(many, R"({"success":true,"todos":[{"secret":"MUST_NOT_SHOW"}]})");
+        const std::string mt = joinLines(CLFViewRenderer::render(sm, detailed));
+        expect(mt.find("… 另有 2 项未显示（详情仅保留前 50 项）") != std::string::npos);
+        expect(mt.find("MUST_NOT_SHOW") == std::string::npos);
+    };
+
     "小diff默认例外边界：>24改动/预览遗漏任一改动/截断/样式未对齐→不开启compact详情，只留摘要；Ctrl+O仍按原文着色审计"_test = [] {
         using CLF::CLFTypes::CLFToolOutcomeMeta;
         auto projectedBlock = [](const CLFToolOutcomeMeta& meta, CLFViewStore& store) {

@@ -1115,6 +1115,71 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                 expect(c.started[0].m_toolInvocation->m_safeTarget.empty());
         }
     };
+
+    "UI-DETAIL todo_write事实：成功规范化todos→known/total/content/status去空项，详情保前50条且结果原文不改；失败/畸形不造"_test = [] {
+        using CLF::CLFTypes::CLFAgentEvent;
+        struct Captured { std::vector<CLFAgentEvent> finished; std::vector<CLF::CLFCore::CLFToolResult> results; };
+        auto runTodo = [](const std::string& resultJson) -> Captured {
+            std::vector<CLFTool> tools;
+            CLFTool t;
+            t.m_name = "todo_write"; t.m_risk = CLF::CLFCore::CLFToolRisk::Read; t.m_isRead = true;
+            t.m_handler = [resultJson](const std::string&) { return resultJson; };
+            tools.push_back(t);
+            MockOutput out; std::atomic<int> thinkingSec{5}; CLF::CLFCore::ToolStats stats;
+            auto h = makeExecutor(tools, out, thinkingSec, stats);
+            Captured cap;
+            auto sub = h.bus.subscribe([&](const CLFAgentEvent& ev) {
+                if (ev.m_type == CLF::CLFTypes::CLFEventType::ToolFinished) cap.finished.push_back(ev);
+            }, CLF::CLFTypes::ChannelPolicy::Lossless);
+            CLF::CLFCore::CLFToolCall call;
+            call.m_id = "call-todo-facts"; call.m_name = "todo_write"; call.m_arguments = "{}";
+            cap.results = h.execute({call});
+            sub.unsubscribe();
+            return cap;
+        };
+        {
+            const std::string json = R"({"success":true,"todos":[{"id":"1","content":"检查主显示区降噪","status":"in_progress"},{"id":"2","content":"","status":"pending"},{"id":"3","content":"核对精细视图","status":"completed"}]})";
+            auto c = runTodo(json);
+            expect(c.finished.size() == 1_ul && c.finished[0].m_toolOutcome.has_value());
+            if (!c.finished.empty() && c.finished[0].m_toolOutcome) {
+                const auto& m = *c.finished[0].m_toolOutcome;
+                expect(m.m_todoKnown);
+                expect(m.m_todoTotalCount == 3);   // 后端数组总数，含被跳过的空content项
+                expect(m.m_todoItems.size() == 2_ul);
+                if (m.m_todoItems.size() == 2_ul) {
+                    expect(m.m_todoItems[0].m_content == std::string("检查主显示区降噪"));
+                    expect(m.m_todoItems[0].m_status == std::string("in_progress"));
+                    expect(m.m_todoItems[1].m_content == std::string("核对精细视图"));
+                    expect(m.m_todoItems[1].m_status == std::string("completed"));
+                }
+            }
+            expect(c.results.size() == 1_ul && c.results[0].m_content == json);   // 模型/落库原JSON不改
+        }
+        {
+            nlohmann::json arr = nlohmann::json::array();
+            for (int i = 0; i < 51; ++i) arr.push_back({{"id", std::to_string(i + 1)}, {"content", "todo-" + std::to_string(i)}, {"status", "pending"}});
+            auto c = runTodo(nlohmann::json{{"success", true}, {"todos", arr}}.dump());
+            expect(c.finished.size() == 1_ul && c.finished[0].m_toolOutcome.has_value());
+            if (!c.finished.empty() && c.finished[0].m_toolOutcome) {
+                expect(c.finished[0].m_toolOutcome->m_todoKnown);
+                expect(c.finished[0].m_toolOutcome->m_todoTotalCount == 51);
+                expect(c.finished[0].m_toolOutcome->m_todoItems.size() == 50_ul);   // 详情有界
+                expect(c.finished[0].m_toolOutcome->m_todoItems.front().m_content == std::string("todo-0"));
+                expect(c.finished[0].m_toolOutcome->m_todoItems.back().m_content == std::string("todo-49"));
+            }
+        }
+        for (const std::string& json : {std::string(R"({"success":false,"error":"bad","todos":[{"content":"x","status":"pending"}]})"),
+                                         std::string(R"({"success":true,"todos":"not-array"})"),
+                                         std::string("not json")}) {
+            auto c = runTodo(json);
+            expect(c.finished.size() == 1_ul && c.finished[0].m_toolOutcome.has_value());
+            if (!c.finished.empty() && c.finished[0].m_toolOutcome) {
+                expect(!c.finished[0].m_toolOutcome->m_todoKnown);
+                expect(c.finished[0].m_toolOutcome->m_todoTotalCount == -1);
+                expect(c.finished[0].m_toolOutcome->m_todoItems.empty());
+            }
+        }
+    };
 };
 
 int main() {}

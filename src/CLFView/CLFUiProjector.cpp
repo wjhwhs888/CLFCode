@@ -557,6 +557,38 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
             b.m_lines.insert(b.m_lines.end(), warnLines.begin(), warnLines.end());
         }
 
+        // todo_write成功簿记默认隐藏，但Ctrl+O/verbose的详情不该只是一坨handler
+        // JSON：用后端已规范化的todos事实生成可读清单（仍是数据行，净化+预算）。
+        if (name == "todo_write" && meta.m_outcome == CLFToolOutcome::Success
+            && meta.m_todoKnown) {
+            detailFromFacts = true;
+            b.m_copyText.clear();
+            b.m_detailLines.clear();
+            auto appendTodoLine = [&](const std::string& text, CLFViewTone tone) {
+                if (!b.m_copyText.empty()) b.m_copyText += '\n';
+                b.m_copyText += text;
+                b.m_detailLines.push_back(CLFViewLine{text, tone});
+            };
+            if (meta.m_todoTotalCount == 0) {
+                appendTodoLine("（空清单）", CLFViewTone::Muted);
+            } else {
+                for (const auto& item : meta.m_todoItems) {
+                    const std::string content = safeTitlePart(item.m_content);
+                    std::string label = "未知状态";
+                    CLFViewTone tone = CLFViewTone::Muted;
+                    if (item.m_status == "completed") { label = "已完成"; tone = CLFViewTone::Success; }
+                    else if (item.m_status == "in_progress") { label = "进行中"; tone = CLFViewTone::Warning; }
+                    else if (item.m_status == "pending") { label = "待办"; tone = CLFViewTone::Muted; }
+                    appendTodoLine(label + " · " + content, tone);
+                }
+                if (meta.m_todoTotalCount > static_cast<int>(meta.m_todoItems.size())) {
+                    appendTodoLine("… 另有 " + std::to_string(meta.m_todoTotalCount
+                                   - static_cast<int>(meta.m_todoItems.size()))
+                                   + " 项未显示（详情仅保留前 50 项）", CLFViewTone::Muted);
+                }
+            }
+        }
+
         if (commandFacts) {
             // 成功：≤2 个非空 stdout 行可内联短上下文；>2 仅摘要行；
             // 失败：优先非空 stderr，空则 stdout，最多 3 行首要诊断。

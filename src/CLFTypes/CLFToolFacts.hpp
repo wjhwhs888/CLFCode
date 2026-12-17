@@ -54,6 +54,13 @@ enum class CLFNoticeClass : std::uint8_t {
     HistoryNotice
 };
 
+// todo_write成功结果的结构化清单项（§3.2/13.5详情审计）：来自后端规范化结果，
+// 非解析模型自然语言；详情显示用，不改变待办业务状态/持久化格式。
+struct CLFTodoFactItem {
+    std::string m_content;
+    std::string m_status;   // pending / in_progress / completed（后端已规范化）
+};
+
 struct CLFToolWarning {
     std::string m_code;      // 稳定类别码（后端给出；如危险命令/远端副作用）
     std::string m_text;      // 已净化可显示文本（仅数据；projector 再安全净化）
@@ -109,6 +116,11 @@ struct CLFToolOutcomeMeta {
     int m_searchMatchedLineCount = -1;        // 有效命中行累计（含head/tail折叠中间行）；-1未知
     int m_searchMatchedFileCount = -1;        // 去重命中文件数；-1未知
     bool m_searchCountsComplete = false;      // true=无500截断/中断/跳过大文件的精确全集
+
+    // —— todo_write 专属（成功规范化结果；详情人类可读清单用）——
+    bool m_todoKnown = false;                 // 成功解析到todos数组（含空清单）
+    int m_todoTotalCount = -1;                // 后端返回清单总数（不必等于m_todoItems条数）
+    std::vector<CLFTodoFactItem> m_todoItems; // 详情保留前50条；超出用totalCount提示另有N项
 
     // —— list_directory 专属（§13.1；成功解析到 handler 返回内容时填充；否则 -1/false）——
     int m_listEntryCount = -1;                // 后端实际返回条目数（文件+目录按返回行）；-1未知
