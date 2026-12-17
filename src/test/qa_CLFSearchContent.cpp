@@ -14,6 +14,7 @@
 
 using namespace boost::ut;
 using CLF::CLFTools::searchContent;
+using CLF::CLFTools::CLFSearchResultStats;
 
 namespace {
 
@@ -79,6 +80,51 @@ const boost::ut::suite<"CLFSearchContent"> tests = [] {
 
         auto out = searchContent("zzz-no-such", dir.path().string(), "");
         expect(out == "(no matches)");
+    };
+
+    "后端权威统计：跨文件去重命中行/文件；完整精确、500触顶/中断只作下界；零命中完整0；校验失败invalid"_test = [] {
+        CLFTest::CLFTestTempDir dir("clf_search_stats_");
+        writeNeedleFile(dir.path() / "a.txt", 2);
+        writeNeedleFile(dir.path() / "b.txt", 3);
+        std::filesystem::create_directory(dir.path() / "sub");
+        writeNeedleFile(dir.path() / "sub" / "c.txt", 4);
+        {
+            CLFSearchResultStats s;
+            auto out = searchContent("needle", dir.path().string(), "", {}, &s);
+            expect(out.find("[结果超过") == std::string::npos);
+            expect(s.m_valid);
+            expect(s.m_matchedLineCount == 9);   // 2+3+4
+            expect(s.m_matchedFileCount == 3);   // a,b,sub/c 去重
+            expect(s.m_countsComplete);
+            expect(!s.m_truncated && !s.m_interrupted);
+        }
+        {
+            CLFSearchResultStats s;
+            (void)searchContent("zzz-no-such", dir.path().string(), "", {}, &s);
+            expect(s.m_valid);
+            expect(s.m_matchedLineCount == 0);
+            expect(s.m_matchedFileCount == 0);
+            expect(s.m_countsComplete);          // 合法零命中=完整0
+            expect(!s.m_truncated && !s.m_interrupted);
+        }
+        {
+            CLFSearchResultStats s;
+            (void)searchContent("needle", dir.path().string(), ".txt", {}, &s);
+            expect(s.m_matchedLineCount == 9 && s.m_matchedFileCount == 3);   // 全部txt含sub
+        }
+        {
+            // 回调立即取消：valid但countsComplete=false/ interrupted，决不当完整0。
+            CLFSearchResultStats s;
+            (void)searchContent("needle", dir.path().string(), "", [] { return true; }, &s);
+            expect(s.m_valid && s.m_interrupted);
+            expect(!s.m_countsComplete && !s.m_truncated);
+            expect(s.m_matchedLineCount == 0);   // 已找到下界0，不是全集真0
+        }
+        {
+            CLFSearchResultStats s;
+            (void)searchContent("", dir.path().string(), "", {}, &s);
+            expect(!s.m_valid && !s.m_countsComplete);
+        }
     };
 };
 

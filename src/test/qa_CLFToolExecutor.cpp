@@ -987,6 +987,65 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
             }
         }
     };
+
+    "UI-FACTS search_content：仅接受后端结构化matched lines/files/countsComplete；完整/下界/缺字段/失败不造"_test = [] {
+        using CLF::CLFTypes::CLFAgentEvent;
+        using CLF::CLFTypes::CLFToolOutcome;
+        struct Captured { std::vector<CLFAgentEvent> finished; std::vector<CLF::CLFCore::CLFToolResult> results; };
+        auto runSearch = [](const std::string& resultJson) -> Captured {
+            std::vector<CLFTool> tools;
+            CLFTool t;
+            t.m_name = "search_content";
+            t.m_risk = CLF::CLFCore::CLFToolRisk::Read;
+            t.m_isSearch = true;
+            t.m_handler = [resultJson](const std::string&) { return resultJson; };
+            tools.push_back(t);
+            MockOutput out; std::atomic<int> thinkingSec{5}; CLF::CLFCore::ToolStats stats;
+            auto h = makeExecutor(tools, out, thinkingSec, stats);
+            Captured cap;
+            auto sub = h.bus.subscribe([&](const CLFAgentEvent& ev) {
+                if (ev.m_type == CLF::CLFTypes::CLFEventType::ToolFinished) cap.finished.push_back(ev);
+            }, CLF::CLFTypes::ChannelPolicy::Lossless);
+            CLF::CLFCore::CLFToolCall call;
+            call.m_id = "call-search"; call.m_name = "search_content";
+            call.m_arguments = R"({"pattern":"needle","directory":"src"})";
+            cap.results = h.execute({call});
+            sub.unsubscribe();
+            return cap;
+        };
+        {
+            const std::string json = R"({"success":true,"content":"a:1: needle\nb:1: needle\nb:2: needle","matchedLineCount":3,"matchedFileCount":2,"countsComplete":true})";
+            auto c = runSearch(json);
+            expect(c.finished.size() == 1_ul && c.finished[0].m_toolOutcome.has_value());
+            if (!c.finished.empty() && c.finished[0].m_toolOutcome) {
+                const auto& m = *c.finished[0].m_toolOutcome;
+                expect(m.m_outcome == CLFToolOutcome::Success);
+                expect(m.m_searchMatchedLineCount == 3);
+                expect(m.m_searchMatchedFileCount == 2);
+                expect(m.m_searchCountsComplete);
+            }
+            expect(c.results.size() == 1_ul && c.results[0].m_content == json);
+        }
+        {
+            auto c = runSearch(R"({"success":true,"content":"partial","matchedLineCount":500,"matchedFileCount":12,"countsComplete":false})");
+            if (!c.finished.empty() && c.finished[0].m_toolOutcome) {
+                expect(c.finished[0].m_toolOutcome->m_searchMatchedLineCount == 500);
+                expect(c.finished[0].m_toolOutcome->m_searchMatchedFileCount == 12);
+                expect(!c.finished[0].m_toolOutcome->m_searchCountsComplete);   // 下界不得当完整
+            }
+        }
+        for (const std::string& json : {std::string(R"({"success":true,"content":"no stats old handler"})"),
+                                         std::string(R"({"success":true,"content":"x","matchedLineCount":3})"),
+                                         std::string(R"({"success":false,"error":"x","matchedLineCount":3,"matchedFileCount":2,"countsComplete":true})")}) {
+            auto c = runSearch(json);
+            expect(c.finished[0].m_toolOutcome.has_value());
+            if (c.finished[0].m_toolOutcome) {
+                expect(c.finished[0].m_toolOutcome->m_searchMatchedLineCount == -1);
+                expect(c.finished[0].m_toolOutcome->m_searchMatchedFileCount == -1);
+                expect(!c.finished[0].m_toolOutcome->m_searchCountsComplete);
+            }
+        }
+    };
 };
 
 int main() {}

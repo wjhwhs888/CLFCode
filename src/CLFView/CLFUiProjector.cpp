@@ -383,6 +383,24 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
             }
         }
 
+        // search_content 正式摘要（§13.1）：只用后端权威统计；完整才显示精确
+        // 命中行/文件，不完整用 ≥下界并明示「部分结果」；零命中合法显示0处。
+        if (name == "search_content" && meta.m_outcome == CLFToolOutcome::Success
+            && meta.m_searchMatchedLineCount >= 0 && meta.m_searchMatchedFileCount >= 0) {
+            if (meta.m_searchCountsComplete) {
+                b.m_title += " · " + std::to_string(meta.m_searchMatchedLineCount) + " 处命中";
+                if (meta.m_searchMatchedLineCount > 0) {
+                    b.m_title += " · " + std::to_string(meta.m_searchMatchedFileCount) + " 个文件";
+                }
+            } else {
+                if (meta.m_searchMatchedLineCount > 0) {
+                    b.m_title += " · ≥" + std::to_string(meta.m_searchMatchedLineCount) + " 处命中";
+                    b.m_title += " · ≥" + std::to_string(meta.m_searchMatchedFileCount) + " 个文件";
+                }
+                b.m_title += " · 部分结果";
+            }
+        }
+
         // list_directory 正式摘要（§13.1）：仅后端成功解析出的实际返回条目数；
         // 后端声明 truncated 时只用 ≥N 下界，不当完整总数；未知/失败省略不造。
         if (name == "list_directory" && meta.m_outcome == CLFToolOutcome::Success

@@ -18,7 +18,15 @@ std::string searchContentToolHandler(const std::string& args,
             std::string directory = params.value("directory", ".");
             std::string fileTypes = params.value("fileTypes", "");
             result["success"] = true;
-            result["content"] = searchContent(pattern, directory, fileTypes, isCancelled);
+            CLFSearchResultStats stats;
+            result["content"] = searchContent(pattern, directory, fileTypes, isCancelled, &stats);
+            // 后端统计随结果JSON追加（不改既有content/文本语义）；校验失败(空pattern/
+            // 非目录)无有效统计则不填，不造0。countsComplete=false时只是已找到下界。
+            if (stats.m_valid) {
+                result["matchedLineCount"] = stats.m_matchedLineCount;
+                result["matchedFileCount"] = stats.m_matchedFileCount;
+                result["countsComplete"] = stats.m_countsComplete;
+            }
         });
 }
 

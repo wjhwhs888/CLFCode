@@ -1269,6 +1269,31 @@ int countGetlineLines(const std::string& text) {
 // §13.1 read_file 事实：从原始 args（offset/limit）+ 已返回的 content 推导实际范围，
 // 不修改 handler 返回文本/模型可见内容。仅完整读取（offset<=0 && limit<=0）能
 // 可靠得到 totalLineCount；局部读取 total 保持 -1（不猜）。图片结果不算行文本。
+// search_content：只接受后端searchContent权威统计（handler随结果JSON追加的只读字段）；
+// 不从格式化命中文本反向猜数。缺失/非法保持-1/false；countsComplete只由后端true给出。
+void enrichSearchContentFacts(CLF::CLFTypes::CLFToolOutcomeMeta& meta,
+                              const std::string& resultJson) {
+    using namespace CLF::CLFTypes;
+    if (meta.m_outcome != CLFToolOutcome::Success) return;
+    try {
+        const auto res = nlohmann::json::parse(resultJson);
+        if (!res.is_object() || !res.value("success", false)) return;
+        if (!res.contains("matchedLineCount") || !res["matchedLineCount"].is_number_integer()
+            || !res.contains("matchedFileCount") || !res["matchedFileCount"].is_number_integer())
+            return;
+        const int lines = res["matchedLineCount"].get<int>();
+        const int files = res["matchedFileCount"].get<int>();
+        if (lines < 0 || files < 0) return;
+        const bool complete = res.contains("countsComplete") && res["countsComplete"].is_boolean()
+            && res["countsComplete"].get<bool>();
+        meta.m_searchMatchedLineCount = lines;
+        meta.m_searchMatchedFileCount = files;
+        meta.m_searchCountsComplete = complete;
+    } catch (...) {
+        // 非JSON/缺失字段保持未知，不改变模型结果/outcome。
+    }
+}
+
 // list_directory：handler 成功 JSON 的 content 是后端逐条生成的 "[DIR]/[FILE] name\n"。
 // ToolExecutor 属后端域，只数已返回的条目行（不从模型文本猜）；每行恰一个实际返回项。
 // handler 当前无截断上限；如未来 JSON 带 truncated=true，则只显示下界 ≥N 不冒充完整。
@@ -1398,6 +1423,9 @@ CLFToolExecutor::FinalizeOutcome CLFToolExecutor::finalize(
         }
         if (call.m_name == "list_directory" && toolOk) {
             enrichListDirectoryFacts(outcomeMeta, out.result.m_content);
+        }
+        if (call.m_name == "search_content" && toolOk) {
+            enrichSearchContentFacts(outcomeMeta, out.result.m_content);
         }
         // 写操作 diff 事实：仅成功且 prepare 已产生预览时复制后端统计/安全文本行；
         // 截断的预览只保留已截断标记，不用于精确完整摘要。无预览时保持 -1/空。

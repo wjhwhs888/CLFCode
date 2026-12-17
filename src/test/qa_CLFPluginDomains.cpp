@@ -134,6 +134,11 @@ const boost::ut::suite<"CLFPluginDomains"> tests = [] {
             const auto parsed = nlohmann::json::parse(out);
             expect(parsed.value("success", false));
             expect(parsed.value("content", "").find("needle") != std::string::npos);
+            // Round64：后端结构化统计随handler JSON追加（不改content），供ToolExecutor事实用。
+            expect(parsed.value("matchedLineCount", -1) == 1);
+            expect(parsed.value("matchedFileCount", -1) == 1);
+            expect(parsed.contains("countsComplete") && parsed["countsComplete"].is_boolean());
+            expect(parsed.value("countsComplete", false));   // 完整扫描一文件一命中
         }
     };
 

@@ -983,6 +983,31 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
         expect(b.m_title == std::string("✓ web_fetch https://example.com/docs"));
     };
 
+    "search_content 正式摘要：仅后端权威matched lines/files；完整精确、零命中0；不完整≥下界+部分结果；未知省略"_test = [] {
+        auto produce = [](int lines, int files, bool complete) -> CLFViewBlock {
+            CLFUiProjector p;
+            p.project(toolStarted("t-search", "c-search", "search_content", "needle src"));
+            CLFAgentEvent ev = toolFinished("t-search", "c-search", "search_content", true);
+            CLF::CLFTypes::CLFToolOutcomeMeta m;
+            m.m_outcome = CLF::CLFTypes::CLFToolOutcome::Success;
+            m.m_searchMatchedLineCount = lines;
+            m.m_searchMatchedFileCount = files;
+            m.m_searchCountsComplete = complete;
+            ev.m_toolOutcome = m;
+            ev.m_summary = R"({"success":true,"content":"RAWJSON-MUST-NOT-SHOW"})";
+            auto out = p.project(ev);
+            expect(out.size() == 1_ul);
+            return out.empty() ? CLFViewBlock{} : out[0].m_block;
+        };
+        expect(produce(9, 3, true).m_title == std::string("✓ search_content needle src · 9 处命中 · 3 个文件"));
+        expect(produce(500, 12, false).m_title == std::string("✓ search_content needle src · ≥500 处命中 · ≥12 个文件 · 部分结果"));
+        expect(produce(0, 0, true).m_title == std::string("✓ search_content needle src · 0 处命中"));
+        expect(produce(0, 0, false).m_title == std::string("✓ search_content needle src · 部分结果"));
+        expect(produce(-1, -1, false).m_title == std::string("✓ search_content needle src"));
+        for (const auto& b : {produce(9, 3, true), produce(-1, -1, false)})
+            expect(b.m_lines.empty());
+    };
+
     "list_directory 正式摘要：后端解析的实际返回条目数；truncated→≥N下界；未知/失败省略不造"_test = [] {
         auto produce = [](int count, bool truncated, bool complete) -> CLFViewBlock {
             CLFUiProjector p;

@@ -2,6 +2,7 @@
 
 - **基线**：v0.13.1；`37d649c`（已与 origin/master 同步，工作区干净）
 - **目的**：把设计 v1.2/测试 v1.0 的已落实现、真机/自动证据与未完成项放在一处，防止把部分实现误报为整体 PASS。
+- **Round64 更新**：search_content加入后端权威matchedLineCount/matchedFileCount/countsComplete：searchContent可选stats（去重文件集合），valid完整/下界判定；handler JSON追加三字段（additive模型可见）；ToolExecutor结构化meta；Projector完整`·N处命中·M文件`/不完整≥N+部分结果/零命中0处/未知省略。qa_CLFSearchContent4/327、ToolExecutor17/249、Projector17/491、PluginDomains9/52、全量84/84 11.84s；真机`[OK] search_content CLFActivityHub · 25处命中 · 2个文件`对照PowerShell25行2文件。仅完整低命中真机，其他自动；无阶段PASS。见 `报告-UI界面信息显示优化-search_content权威命中统计.md`。
 - **Round62 补充**：真机web_fetch example.com不存在路径HTTP404：实际卡`[OK] … HTTP 404 · 577 B`，curl旁证404；后端transport success仍✓，UI不自行改判，真实状态可见。仅普通404/outcome Success；transport error/后端Failure/二进制截断等仍缺。见 `报告-UI界面信息显示优化-HTTP404真机边界.md`。
 - **Round62 更新**：V1-B list_directory加入后端返回条目数事实：ToolExecutor解析handler content `[DIR]/[FILE]`逐条计数→meta；Projector标题`· N 项`（truncated ≥N；空目录0；失败/非约定/未知不造）。qa_CLFToolExecutor16/228、qa_CLFUiProjector16/477、全量84/84 12.57s；真机`[OK] list_directory src/CLFView · 16 项`对照PowerShell16条。仅普通目录真机，其余自动；search_content等stats仍缺；无阶段PASS。见 `报告-UI界面信息显示优化-list_directory条目事实.md`。
 - **Round61 更新**：用户续做→max80 active；新增scheduler started/finished→AgentLoop逐工具progress（currentStep仅实际运行工具名、多工具completed/total逐工具推进；并行通知串行非递减）。qa_CLFAgentLoop52/40299（+2/+69，真实并行峰值2）连续5次PASS、全量84/84 14.05s；真机hookcheck F2实见`运行中·12s·等待模型·第2轮·最近活动0s前`→typed完成/F2空。多工具逐步仅自动Mock；BackgroundShell/tokens/错误重试等仍余。见 `报告-UI界面信息显示优化-多工具逐步进度observer.md`。

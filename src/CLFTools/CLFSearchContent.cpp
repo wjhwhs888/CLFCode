@@ -110,6 +110,7 @@ void searchDir(const fs::path& dir, const std::string& pattern,
                std::vector<std::string>& headLines,
                std::vector<std::string>& tailRing,
                std::vector<std::pair<std::string, std::string>>& skippedLarge,
+               std::set<std::string>& matchedFiles,
                const std::function<bool()>& isCancelled,
                bool& interrupted) {
     if (interrupted || depth > kMaxDepth || resultCount >= kMaxResults) return;
@@ -129,7 +130,7 @@ void searchDir(const fs::path& dir, const std::string& pattern,
             if (!isIgnoredDir(entry.path())) {
                 searchDir(entry.path(), pattern, fileTypes,
                           depth + 1, resultCount, headLines, tailRing,
-                          skippedLarge, isCancelled, interrupted);
+                          skippedLarge, matchedFiles, isCancelled, interrupted);
             }
         } else if (entry.is_regular_file(ec)) {
             if (!matchesExtension(entry.path(), fileTypes)) continue;
@@ -159,6 +160,7 @@ void searchDir(const fs::path& dir, const std::string& pattern,
                     // 只校验命中行而非整个文件：省去无谓开销，且 GBK 文件里的
                     // ASCII 行仍可正常匹配。
                     if (!CLF::CLFCore::CLFEncoding::isValidUtf8(line)) continue;
+                    matchedFiles.insert(relative);   // 后端权威去重命中文件数（含折叠中间行来源）
                     // P0-2: 前 kHeadLines 条进 head；其余进 tail 环形（容量 kTailLines，挤掉最旧）
                     std::string entry = relative + ":" + std::to_string(lineNum) + ": " + line;
                     if (resultCount < kHeadLines) {
@@ -180,7 +182,9 @@ void searchDir(const fs::path& dir, const std::string& pattern,
 std::string searchContent(const std::string& pattern,
                           const std::string& directory,
                           const std::string& fileTypes,
-                          const std::function<bool()>& isCancelled) {
+                          const std::function<bool()>& isCancelled,
+                          CLFSearchResultStats* stats) {
+    if (stats) *stats = CLFSearchResultStats{};
     if (pattern.empty()) return "[Error] pattern is required";
 
     fs::path dir(directory);
@@ -195,10 +199,21 @@ std::string searchContent(const std::string& pattern,
     std::vector<std::string> headLines;
     std::vector<std::string> tailRing;
     std::vector<std::pair<std::string, std::string>> skippedLarge;
+    std::set<std::string> matchedFiles;
     bool interrupted = false;
 
     searchDir(dir, pattern, exts, 0, resultCount, headLines, tailRing,
-              skippedLarge, isCancelled, interrupted);
+              skippedLarge, matchedFiles, isCancelled, interrupted);
+
+    if (stats) {
+        stats->m_valid = true;
+        stats->m_matchedLineCount = resultCount;
+        stats->m_matchedFileCount = static_cast<int>(matchedFiles.size());
+        stats->m_truncated = resultCount >= kMaxResults;
+        stats->m_interrupted = interrupted;
+        // 只有完整扫描到全部可搜索内容且没有触上限/中断/跳过大文件时才是精确全集。
+        stats->m_countsComplete = !interrupted && resultCount < kMaxResults && skippedLarge.empty();
+    }
 
     if (resultCount == 0 && headLines.empty()) {
         output << "(no matches)";
