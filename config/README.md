@@ -120,6 +120,7 @@ CLFCode 自身的运行行为参数，**不传给 API**。
 - 缺 `ui` 节/字段保留默认（等价上表）。UI 配置只影响显示，不写会话/模型上下文。
 - `Ctrl+O`（rich）：同一 ViewStore compact/detailed 投影切换；`F2`（rich）：Active 任务面板；`/tasks`：只读同投影命令。三者不自造状态/终态，活动源为真实 SubagentManager + BackgroundShellManager；真实 subagent 只读 progress observer 与类型化终态通知 tap 已接入（详见上表/最新报告，运行中tokens未知等边界仍在）。
 - **默认主显示区降噪（rich compact）**：成功的低信号内部簿记 `todo_write`/`compress_context` 不追加独立工具卡（运行中/成功安静；失败/取消等异常必显），业务待办条仍显示；按 `Ctrl+O` 详细视图或 `ui.verbose=true` 仍可审计这些调用。`subagent` 标题只显示 `description` 短标签，不把 `prompt`/原始 JSON 搬进主显示区；未知工具原始对象无安全标量时只显示工具名。详细视图的原始审计文本未做二次美化。
+- **rich 思考行按需显示**：默认 compact 不绘制 `Thought for…` 摘要/推理片段以减少主显示噪声；按 `Ctrl+O` 详细视图或 `ui.verbose=true` 时显示并自动展开已有思考快照，显式 `Ctrl+T` 在 compact 也强制可见；legacy 非 rich 保持旧行为。仅门控绘制，不改模型推理、快照、落库或脱敏内容；模型写在最终答复正文里的推理属于答案正文，不会被裁剪。
 
 ---
 

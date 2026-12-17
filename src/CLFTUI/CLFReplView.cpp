@@ -5,6 +5,8 @@
 #include "CLFTUI/CLFReplView.hpp"
 
 #include "CLFTUI/CLFRepl.hpp"
+#include "CLFTUI/CLFViewTerminalAdapter.hpp"
+#include "CLFTUI/CLFViewRenderer.hpp"
 #include "CLFTUI/CLFAnsiParser.hpp"
 #include "CLFTUI/CLFAsyncSubmit.hpp"
 #include "CLFTUI/CLFCommandDispatcher.hpp"
@@ -218,21 +220,30 @@ ftxui::Element CLFReplView::render() {
         }
     }
 
-    // ---- 思考过程（内容区最后，Ctrl+T 折叠/展开） ----
+    // ---- 思考过程（内容区最后；rich默认降噪，Ctrl+T显式/Ctrl+O详细/verbose展开）----
+    // §13 B8：thinking仅Ctrl+O/verbose展开（遵守现有思考内容开关/脱敏）；
+    // legacy非rich保持原行为。仅门控绘制，不改snapshot、模型推理或落库。
     if (snap.thinkingActive || !snap.thinkingLines.empty()) {
-        // P1-3: 折叠行摘要——running 取实时尾行，完成取首行
-        // （A2：UTF-8 边界截断 lambda → CLFTextUtil::utf8SafeHead）
-        std::string fold = "  Thought for " + CLF::CLFCore::formatDurationSeconds(snap.thinkingElapsed);
-        if (!snap.thinkingLines.empty()) {
-            const std::string& src = snap.thinkingActive
-                ? snap.thinkingLines.back() : snap.thinkingLines.front();
-            fold += " · " + CLFTextUtil::utf8SafeHead(src, 80);
-        }
-        fold += " (ctrl+t 展开)";
-        addRow(fold, RowKind::ThinkingFold, 0, 0, 3);
-        if (!snap.thinkingActive && m_showThinking && !snap.thinkingLines.empty()) {
-            for (size_t i = 0; i < snap.thinkingLines.size(); ++i)
-                addRow("  " + snap.thinkingLines[i], RowKind::ThinkingLine, i, 0, 3);
+        const bool richView = m_repl.m_viewAdapter != nullptr;
+        const bool auditView = richView && (m_repl.m_viewAdapter->isDetailed()
+                                             || m_repl.m_viewAdapter->isVerbose());
+        if (shouldRenderThinkingRows(richView, m_showThinking, auditView)) {
+            // P1-3: 折叠行摘要——running 取实时尾行，完成取首行
+            // （A2：UTF-8 边界截断 lambda → CLFTextUtil::utf8SafeHead）
+            std::string fold = "  Thought for " + CLF::CLFCore::formatDurationSeconds(snap.thinkingElapsed);
+            if (!snap.thinkingLines.empty()) {
+                const std::string& src = snap.thinkingActive
+                    ? snap.thinkingLines.back() : snap.thinkingLines.front();
+                fold += " · " + CLFTextUtil::utf8SafeHead(src, 80);
+            }
+            fold += " (ctrl+t 展开)";
+            addRow(fold, RowKind::ThinkingFold, 0, 0, 3);
+            if (!snap.thinkingActive
+                && shouldExpandThinkingLines(m_showThinking, auditView)
+                && !snap.thinkingLines.empty()) {
+                for (size_t i = 0; i < snap.thinkingLines.size(); ++i)
+                    addRow("  " + snap.thinkingLines[i], RowKind::ThinkingLine, i, 0, 3);
+            }
         }
     }
 

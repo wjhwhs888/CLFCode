@@ -21,6 +21,17 @@ namespace CLF::CLFTUI {
 
 class CLFViewStore;
 
+// 思考行可见性（§13 B8）：legacy非rich保持旧行为；rich默认compact不绘制思考
+// 噪声，用户显式Ctrl+T或在Ctrl+O详细/ui.verbose审计时显示并展开推理行。
+// 仅决定是否绘制已有snapshot思考行，不改变模型推理/快照/落库内容。
+inline bool shouldRenderThinkingRows(bool richView, bool showThinking,
+                                     bool auditView) noexcept {
+    return !richView || showThinking || auditView;
+}
+inline bool shouldExpandThinkingLines(bool showThinking, bool auditView) noexcept {
+    return showThinking || auditView;
+}
+
 struct CLFViewRenderOptions {
     int  m_width = 80;           // 目标显示宽度（列）
     bool m_detailed = false;     // Ctrl+O 全局详细视图

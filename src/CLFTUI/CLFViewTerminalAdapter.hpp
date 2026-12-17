@@ -50,6 +50,7 @@ public:
     bool toggleDetailed();
     void setDetailed(bool detailed);
     bool isDetailed() const;
+    bool isVerbose() const noexcept { return m_verbose; }   // 启动期只读，无锁
 
     // rich 命令响应：把一段输出作为有序 CommandOutput 终态块追加到同一 store
     // （在已有转录之后、后续回合之前），整份重渲染；不改 Projector/块模型。

@@ -18,6 +18,8 @@ using CLF::CLFTUI::CLFViewRenderer;
 using CLF::CLFTUI::CLFViewRenderOptions;
 using CLF::CLFTUI::CLFViewRenderedLine;
 using CLF::CLFTUI::CLFViewStore;
+using CLF::CLFTUI::shouldRenderThinkingRows;
+using CLF::CLFTUI::shouldExpandThinkingLines;
 using CLF::CLFView::CLFUiProjector;
 using CLF::CLFView::CLFViewBlock;
 using CLF::CLFView::CLFViewBlockKind;
@@ -529,6 +531,22 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         projectInto(store, p, toolFinished("tq", "c-read", "read_file", CLFToolOutcome::Success));
         expect(joinLines(CLFViewRenderer::render(store, compact)).find("read_file") != std::string::npos);
         expect(store.blocks()[2].m_compactHidden == false);
+    };
+
+    "思考行可见性策略：legacy保持；rich默认compact隐藏噪声，Ctrl+T显式或Ctrl+O详细/verbose展开"_test = [] {
+        // legacy/non-rich：原行为，不因新策略消失。
+        expect(shouldRenderThinkingRows(false, false, false));
+        expect(shouldRenderThinkingRows(false, true, false));
+        expect(!shouldExpandThinkingLines(false, false));
+        expect(shouldExpandThinkingLines(true, false));
+        // rich compact：默认完全安静；用户显式Ctrl+T立即可见并展开。
+        expect(!shouldRenderThinkingRows(true, false, false));
+        expect(shouldRenderThinkingRows(true, true, false));
+        expect(shouldExpandThinkingLines(true, false));
+        // rich审计层：Ctrl+O detailed或ui.verbose=true自动展开完整推理行。
+        expect(shouldRenderThinkingRows(true, false, true));
+        expect(shouldExpandThinkingLines(false, true));
+        expect(shouldExpandThinkingLines(true, true));
     };
 };
 
