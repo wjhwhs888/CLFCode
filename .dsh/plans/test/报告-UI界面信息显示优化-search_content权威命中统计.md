@@ -23,7 +23,7 @@
 | 项 | 结果 |
 |---|---|
 | 全量构建 `cmake --build build --config Debug -j6` | exit0 |
-| SearchContent（扩写）`qa_CLFSearchContent.exe` | **4 tests / 327 asserts PASS** |
+| SearchContent（扩写）`qa_CLFSearchContent.exe` | **4 tests / 327 asserts PASS**；Round65补边界断言后 **5 tests / 336 asserts PASS** |
 | ToolExecutor（扩写）`qa_CLFToolExecutor.exe` | **17 tests / 249 asserts PASS**（Round62 16/228；+1/+21） |
 | Projector（扩写）`qa_CLFUiProjector.exe` | **17 tests / 491 asserts PASS**（16/477；+1/+14） |
 | PluginDomains（D4扩写）`qa_CLFPluginDomains.exe` | **9 tests / 52 asserts PASS**（真实插件handler输出stats） |
@@ -42,6 +42,6 @@
 - CUA真实模型只调用一次 `search_content(pattern=CLFActivityHub,directory=src/CLFView)`、不传fileTypes→rich工具卡实际 **`[OK] search_content CLFActivityHub · 25 处命中 · 2 个文件`**；模型最终答`matched-lines: 25, files: 2`。与独立统计一致；rich compact不刷命中原文；`/exit`正常回PowerShell/窗口关/进程0。证据 `testCLFCode/ui_test/results/rich-search-facts-smoke-20261216/`（README+1png）。
 
 ## 四、边界/剩余
-- 真机只完整低命中普通txt/cpp混合文件；≥N/部分结果、零命中、中断、跳过大文件仅自动（跳过大文件触发未专门造1MB+测试，代码countsComplete包含skippedLarge.empty条件但本轮未新增覆盖）；真机未制造500截断文件。
+- 真机只完整低命中普通txt/cpp混合文件；≥N/部分结果、零命中、中断、跳过大文件仅自动。Round65已补自动：恰好500行→stats line500/file1/truncated=true/countsComplete=false；300行虽渲染省略中间仍完整精确300/1；临时目录2行小文件+1MiB+大文件→输出“跳过1个大文件”、stats line2/file1/interrupted=false/truncated=false但countsComplete=false（只下界）。真机未制造500截断/超大文件。
 - `matchedLineCount`口径=通过现有UTF8校验并计入resultCount的命中行累计（含中间折叠），不是重新定义匹配；`matchedFileCount`是这些命中行的去重相对文件数。handler JSON新增字段模型可见(additive)，与早期不改模型JSON的facts不同，未回传/不写会话额外数据。
 - 其它 V1 缺口仍在：完整DiffCard/锚定/专用复制/plain、typed warnings/safeInput/m_factsComplete、web_fetch更多字段/失败边界、其它工具stats；V2若干boundary仍同Round63。无正式UI-M/golden/90项整体回填/阶段PASS；整体目标未完成active。

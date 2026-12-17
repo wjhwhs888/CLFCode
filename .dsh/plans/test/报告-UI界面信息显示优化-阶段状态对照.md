@@ -2,6 +2,7 @@
 
 - **基线**：v0.13.1；`37d649c`（已与 origin/master 同步，工作区干净）
 - **目的**：把设计 v1.2/测试 v1.0 的已落实现、真机/自动证据与未完成项放在一处，防止把部分实现误报为整体 PASS。
+- **Round65 补强**：qa_CLFSearchContent边界自动：500触顶truncated/completefalse、300省略仍精确完整、2小行+1MiB大文件→跳过1大文件且completefalse下界。5 tests/336 asserts；全量84/84 11.72s；真机范围未变。见search_content报告边界更新。
 - **Round64 更新**：search_content加入后端权威matchedLineCount/matchedFileCount/countsComplete：searchContent可选stats（去重文件集合），valid完整/下界判定；handler JSON追加三字段（additive模型可见）；ToolExecutor结构化meta；Projector完整`·N处命中·M文件`/不完整≥N+部分结果/零命中0处/未知省略。qa_CLFSearchContent4/327、ToolExecutor17/249、Projector17/491、PluginDomains9/52、全量84/84 11.84s；真机`[OK] search_content CLFActivityHub · 25处命中 · 2个文件`对照PowerShell25行2文件。仅完整低命中真机，其他自动；无阶段PASS。见 `报告-UI界面信息显示优化-search_content权威命中统计.md`。
 - **Round62 补充**：真机web_fetch example.com不存在路径HTTP404：实际卡`[OK] … HTTP 404 · 577 B`，curl旁证404；后端transport success仍✓，UI不自行改判，真实状态可见。仅普通404/outcome Success；transport error/后端Failure/二进制截断等仍缺。见 `报告-UI界面信息显示优化-HTTP404真机边界.md`。
 - **Round62 更新**：V1-B list_directory加入后端返回条目数事实：ToolExecutor解析handler content `[DIR]/[FILE]`逐条计数→meta；Projector标题`· N 项`（truncated ≥N；空目录0；失败/非约定/未知不造）。qa_CLFToolExecutor16/228、qa_CLFUiProjector16/477、全量84/84 12.57s；真机`[OK] list_directory src/CLFView · 16 项`对照PowerShell16条。仅普通目录真机，其余自动；search_content等stats仍缺；无阶段PASS。见 `报告-UI界面信息显示优化-list_directory条目事实.md`。
