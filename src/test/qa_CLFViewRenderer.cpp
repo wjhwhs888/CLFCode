@@ -789,6 +789,47 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         }
     };
 
+    "助手Markdown强调/ATX标题轻量显示降噪：只去除明确成对**与标题#；内联代码/围栏代码/未闭合/下划线标识原样；copyText保留原文"_test = [] {
+        CLFViewBlock b;
+        b.m_blockId = "assistant:md"; b.m_turnId = "md";
+        b.m_kind = CLFViewBlockKind::Assistant; b.m_status = CLFViewBlockStatus::Ok;
+        const std::string raw =
+            "## 结论\n"
+            "这是 **重点** 与 `code **保留**` 文本\n"
+            "```cpp\n"
+            "int **pp = nullptr;\n"
+            "```\n"
+            "### 小节 ###\n"
+            "普通 **未闭合\n"
+            "prefix __bold__ 不改";
+        b.m_copyText = raw;
+        for (const std::string& line : {"## 结论", "这是 **重点** 与 `code **保留**` 文本", "```cpp",
+                                        "int **pp = nullptr;", "```", "### 小节 ###", "普通 **未闭合",
+                                        "prefix __bold__ 不改"})
+            b.m_lines.push_back(CLFViewLine{line, CLFViewTone::Normal});
+        for (bool detailed : {false, true}) {
+            CLFViewRenderOptions o; o.m_width = 120; o.m_detailed = detailed;
+            auto lines = CLFViewRenderer::render(std::vector<CLFViewBlock>{b}, o);
+            const std::string txt = joinLines(lines);
+            expect(txt.find("## 结论") == std::string::npos);
+            expect(txt.find("结论") != std::string::npos);
+            expect(txt.find("**重点**") == std::string::npos);
+            expect(txt.find("这是 重点 与 `code **保留**` 文本") != std::string::npos);
+            expect(txt.find("int **pp = nullptr;") != std::string::npos);
+            expect(txt.find("### 小节 ###") == std::string::npos);
+            expect(txt.find("小节") != std::string::npos);
+            expect(txt.find("普通 **未闭合") != std::string::npos);
+            expect(txt.find("prefix __bold__ 不改") != std::string::npos);
+            expect(txt.find("```cpp") != std::string::npos);   // fence行保留，只作状态边界
+        }
+        expect(b.m_copyText == raw);   // 不修改块/复制原文；仅渲染显示简化
+        // 无m_lines的旧/流式fallback同样轻量降噪。
+        CLFViewBlock fb = b; fb.m_lines.clear();
+        const std::string ftxt = joinLines(CLFViewRenderer::render(std::vector<CLFViewBlock>{fb}, CLFViewRenderOptions{120,false,false,false}));
+        expect(ftxt.find("**重点**") == std::string::npos);
+        expect(ftxt.find("int **pp = nullptr;") != std::string::npos);
+    };
+
     "思考行可见性策略：legacy保持；rich默认compact隐藏噪声，Ctrl+T显式或Ctrl+O详细/verbose展开"_test = [] {
         // legacy/non-rich：原行为，不因新策略消失。
         expect(shouldRenderThinkingRows(false, false, false));

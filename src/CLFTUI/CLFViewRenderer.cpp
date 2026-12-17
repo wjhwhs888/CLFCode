@@ -98,6 +98,63 @@ void appendStyled(std::vector<CLFViewRenderedLine>& out, const std::string& rawC
     }
 }
 
+bool isMarkdownFenceLine(const std::string& line) {
+    std::size_t p = 0;
+    while (p < line.size() && p < 3u && line[p] == ' ') ++p;
+    return line.compare(p, 3, "```") == 0;
+}
+
+// 轻量Markdown显示降噪（只影响富视图绘制，copyText原样保留）：ATX标题去掉前导
+// '## '；成对 **强调** 去掉星号；反引号内联代码与```围栏代码块内容绝不改。
+std::string simplifyMarkdownInline(const std::string& raw) {
+    int strongMarks = 0;
+    bool inlineCode = false;
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        if (raw[i] == '`') { inlineCode = !inlineCode; continue; }
+        if (!inlineCode && raw[i] == '*' && i + 1 < raw.size() && raw[i + 1] == '*') {
+            ++strongMarks; ++i;
+        }
+    }
+    if (strongMarks < 2 || (strongMarks % 2) != 0) return raw;   // 未闭合保持原样
+    std::string out;
+    out.reserve(raw.size());
+    inlineCode = false;
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        if (raw[i] == '`') { inlineCode = !inlineCode; out.push_back(raw[i]); continue; }
+        if (!inlineCode && raw[i] == '*' && i + 1 < raw.size() && raw[i + 1] == '*') {
+            ++i;   // 跳过成对强强调标记，文字保留
+            continue;
+        }
+        out.push_back(raw[i]);
+    }
+    return out;
+}
+
+std::string simplifyMarkdownLine(const std::string& raw) {
+    std::size_t lead = 0;
+    while (lead < raw.size() && lead < 4u && raw[lead] == ' ') ++lead;
+    if (lead <= 3u) {
+        std::size_t h = lead;
+        while (h < raw.size() && raw[h] == '#' && h - lead < 6u) ++h;
+        const std::size_t hashes = h - lead;
+        if (hashes >= 1u && h < raw.size() && (raw[h] == ' ' || raw[h] == '\t')) {
+            std::size_t start = h;
+            while (start < raw.size() && (raw[start] == ' ' || raw[start] == '\t')) ++start;
+            std::string content = raw.substr(start);
+            while (!content.empty() && (content.back() == ' ' || content.back() == '\t')) content.pop_back();
+            // 可选闭合#仅当其前有空白；保留正文中的C#等。
+            std::size_t end = content.size();
+            while (end > 0 && content[end - 1] == '#') --end;
+            if (end < content.size() && (end == 0 || content[end - 1] == ' ' || content[end - 1] == '\t')) {
+                while (end > 0 && (content[end - 1] == ' ' || content[end - 1] == '\t')) --end;
+                content.resize(end);
+            }
+            return simplifyMarkdownInline(content);
+        }
+    }
+    return simplifyMarkdownInline(raw);
+}
+
 // 把一段已经是纯文本的安全内容按行追加（用户/助手正文用）。
 void appendBodyLines(std::vector<CLFViewRenderedLine>& out,
                      const std::vector<CLFViewLine>& lines,
@@ -130,8 +187,27 @@ std::vector<CLFViewRenderedLine> CLFViewRenderer::render(
                 break;
             }
             case CLFViewBlockKind::Assistant: {
-                appendBodyLines(out, block.m_lines, block.m_copyText, "",
-                                CLFViewTone::Normal, options);
+                // 助手Markdown降噪：显示层简化标题/成对强强调；围栏代码内一行不改；
+                // copyText保持模型原文用于复制/落库，不改答案语义。
+                bool inFence = false;
+                if (!block.m_lines.empty()) {
+                    std::vector<CLFViewLine> display;
+                    display.reserve(block.m_lines.size());
+                    for (const auto& line : block.m_lines) {
+                        std::string text = line.m_text;
+                        if (isMarkdownFenceLine(text)) inFence = !inFence;
+                        else if (!inFence) text = simplifyMarkdownLine(text);
+                        display.push_back(CLFViewLine{std::move(text), line.m_tone});
+                    }
+                    appendBodyLines(out, display, std::string(), "", CLFViewTone::Normal, options);
+                } else {
+                    for (const auto& raw : splitRawLines(block.m_copyText)) {
+                        std::string text = raw;
+                        if (isMarkdownFenceLine(text)) inFence = !inFence;
+                        else if (!inFence) text = simplifyMarkdownLine(text);
+                        appendStyled(out, text, "", CLFViewTone::Normal, options);
+                    }
+                }
                 break;
             }
             case CLFViewBlockKind::CommandOutput: {

@@ -2,6 +2,7 @@
 
 - **基线**：v0.13.1；`37d649c`（已与 origin/master 同步，工作区干净）
 - **目的**：把设计 v1.2/测试 v1.0 的已落实现、真机/自动证据与未完成项放在一处，防止把部分实现误报为整体 PASS。
+- **延长后连续第八批（助手正文Markdown轻量降噪）**：显示层去ATX标题#及成对**保留文字；围栏/内联代码/未闭合/__不改；copyText原文保留；非完整Markdown渲染器。Renderer18/341、全量84/84 11.86s；真机smoke47实际`结论/重点/小节`无原始标记且内联代码星号保留。见 `报告-UI界面信息显示优化-助手Markdown轻量降噪.md`。
 - **延长后连续第七批（只读详情明文降噪+范围审计）**：safeInput扩search/read/list/echo/web(method+url，headers/body仅隐藏占位)；search/list OutcomeMeta保存已解析明文→Ctrl+O按真实行Muted显示、默认仍标题摘要；真机smoke45先发现raw JSON噪声，修复后smoke46 Ctrl+O见输入范围三行+18行真实命中无转义JSON。ToolExecutor20/309、Renderer17/318、全量84/84 34.73s；非阶段PASS；见 `报告-UI界面信息显示优化-只读工具详情降噪与输入范围.md`。
 - **延长后连续第六批（详细输入丰富度）**：execute_command非CUA完整command→InvocationMeta safeInput≤2KiB→块m_inputText；Renderer仅Ctrl+O/verbose显示Muted输入全文/多行对齐，默认compact仍短摘要不加噪。ToolExecutor19/295、Renderer16/295、全量84/84 18.22s；真机smoke44默认`退出0·937ms·2行`+两行stdout，Ctrl+O见完整命令尾部折行。非阶段PASS；见 `报告-UI界面信息显示优化-命令完整输入按需审计.md`。
 - **延长后连续第五批（主显示性能信息）**：execute_command默认标题追加后端实测紧凑耗时（ms/一位s/分钟），退出后行数前，未知-1不造；真机Sleep1200ms默认标题`退出0·1.4s·1行`+TIMING_OK；Renderer15/281、全量84/84 16.21s；其它工具耗时未改。非阶段PASS；见 `报告-UI界面信息显示优化-命令耗时与标题信息.md`。
