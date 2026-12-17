@@ -957,6 +957,8 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                 expect(m.m_listEntryCount == 3);
                 expect(m.m_listCountsComplete);
                 expect(!m.m_listTruncated);
+                expect(m.m_listContentKnown);
+                expect(m.m_listContent == std::string("[DIR]  sub\n[FILE] a.cpp\n[FILE] 中文名.txt\n"));
             }
             expect(c.results.size() == 1_ul && c.results[0].m_content == json);   // handler JSON原样不改模型可见
         }
@@ -966,6 +968,8 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
             if (c.finished[0].m_toolOutcome) {
                 expect(c.finished[0].m_toolOutcome->m_listEntryCount == 0);   // 真空目录合法0项
                 expect(c.finished[0].m_toolOutcome->m_listCountsComplete);
+                expect(c.finished[0].m_toolOutcome->m_listContentKnown);
+                expect(c.finished[0].m_toolOutcome->m_listContent.empty());
             }
         }
         {
@@ -1023,6 +1027,8 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                 expect(m.m_searchMatchedLineCount == 3);
                 expect(m.m_searchMatchedFileCount == 2);
                 expect(m.m_searchCountsComplete);
+                expect(m.m_searchContentKnown);
+                expect(m.m_searchContent == std::string("a:1: needle\nb:1: needle\nb:2: needle"));
             }
             expect(c.results.size() == 1_ul && c.results[0].m_content == json);
         }
@@ -1195,6 +1201,44 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                 expect(c.finished[0].m_toolOutcome->m_todoItems.empty());
             }
         }
+    };
+
+    "UI-DETAIL安全输入扩展：search范围/read范围/list路径/echo与web方法URL可审计；headers/body/prompt/unknown不泄"_test = [] {
+        using CLF::CLFTypes::CLFAgentEvent;
+        struct Captured { std::vector<CLFAgentEvent> started; };
+        auto invoke = [](const std::string& name, const std::string& argsJson) -> Captured {
+            std::vector<CLFTool> tools; CLFTool t;
+            t.m_name = name; t.m_risk = CLF::CLFCore::CLFToolRisk::Read; t.m_isRead = true;
+            t.m_handler = [](const std::string&) { return std::string(R"({"success":true,"content":"ok"})"); };
+            tools.push_back(t);
+            MockOutput out; std::atomic<int> thinkingSec{5}; CLF::CLFCore::ToolStats stats;
+            auto h = makeExecutor(tools, out, thinkingSec, stats);
+            Captured cap;
+            auto sub = h.bus.subscribe([&](const CLFAgentEvent& ev) {
+                if (ev.m_type == CLF::CLFTypes::CLFEventType::ToolStarted) cap.started.push_back(ev);
+            }, CLF::CLFTypes::ChannelPolicy::Lossless);
+            CLF::CLFCore::CLFToolCall call;
+            call.m_id = "call-input-ext"; call.m_name = name; call.m_arguments = argsJson;
+            std::vector<CLF::CLFCore::CLFToolCall> calls{call};
+            (void)h.execute(calls); sub.unsubscribe(); return cap;
+        };
+        auto inputOf = [](const Captured& c) -> std::string {
+            return (!c.started.empty() && c.started[0].m_toolInvocation)
+                ? c.started[0].m_toolInvocation->m_safeInput : std::string();
+        };
+        expect(inputOf(invoke("search_content", R"({"pattern":"needle","directory":"src/CLFView","fileTypes":".cpp"})"))
+               == std::string("pattern: needle\ndirectory: src/CLFView\nfileTypes: .cpp"));
+        expect(inputOf(invoke("read_file", R"({"path":"a.txt","offset":12,"limit":3})"))
+               == std::string("a.txt\noffset: 12\nlimit: 3"));
+        expect(inputOf(invoke("list_directory", R"({"path":"src"})")) == std::string("path: src"));
+        expect(inputOf(invoke("echo", R"({"message":"hello\ntail"})")) == std::string("message: hello\ntail"));
+        {
+            const std::string got = inputOf(invoke("web_fetch", R"({"method":"post","url":"https://example.test/x","headers":{"Authorization":"Bearer SECRET_TOKEN"},"body":"SECRET_BODY"})"));
+            expect(got == std::string("POST https://example.test/x\n（headers/body 不在详情中显示）"));
+            expect(got.find("SECRET") == std::string::npos);
+        }
+        expect(inputOf(invoke("mystery_plugin", R"({"payload":"SECRET_PAYLOAD"})")).empty());
+        expect(inputOf(invoke("todo_write", R"({"todos":[{"content":"SECRET_TODO"}]})")).empty());
     };
 };
 

@@ -116,6 +116,8 @@ struct CLFToolOutcomeMeta {
     int m_searchMatchedLineCount = -1;        // 有效命中行累计（含head/tail折叠中间行）；-1未知
     int m_searchMatchedFileCount = -1;        // 去重命中文件数；-1未知
     bool m_searchCountsComplete = false;      // true=无500截断/中断/跳过大文件的精确全集
+    bool m_searchContentKnown = false;        // 已解析handler.content原文（供Ctrl+O明文详情，非raw JSON）
+    std::string m_searchContent;              // handler已返回的命中文本/提示（未再解析；显示时净化/预算）
 
     // —— todo_write 专属（成功规范化结果；详情人类可读清单用）——
     bool m_todoKnown = false;                 // 成功解析到todos数组（含空清单）
@@ -126,6 +128,8 @@ struct CLFToolOutcomeMeta {
     int m_listEntryCount = -1;                // 后端实际返回条目数（文件+目录按返回行）；-1未知
     bool m_listTruncated = false;             // handler 声明结果不完整（若未来提供 truncated）
     bool m_listCountsComplete = false;        // 已成功解析后端返回的完整条目清单
+    bool m_listContentKnown = false;          // 已解析handler.content原文（Ctrl+O按行明文展示）
+    std::string m_listContent;                // handler已返回目录文本（显示时净化/预算）
 
     // —— 写操作 diff 事实（write_file/edit_file；成功且有预览时填充；否则 -1/空/false）——
     // 仅复制后端已生成的安全预览行（已脱敏/截断）；不在此解析原始文件内容。

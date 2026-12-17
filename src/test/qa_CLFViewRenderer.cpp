@@ -687,6 +687,68 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
                || out.find("✗ execute_command false · 退出 2 · 1.5s") != std::string::npos);
     };
 
+    "Ctrl+O search/list详情用后端明文content：按真实换行显示命中/目录，不再铺转义raw JSON；默认compact仍只摘要"_test = [] {
+        using CLF::CLFTypes::CLFToolOutcomeMeta;
+        CLFViewRenderOptions compact; compact.m_width = 120;
+        CLFViewRenderOptions detailed; detailed.m_width = 120; detailed.m_detailed = true;
+        {
+            CLFViewStore s; CLFUiProjector p;
+            projectInto(s, p, toolStarted("tsr", "csr", "search_content", "needle"));
+            CLFAgentEvent ev;
+            ev.m_type = CLFEventType::ToolFinished; ev.m_turnId = "tsr"; ev.m_callId = "csr";
+            ev.m_name = "search_content"; ev.m_ok = true;
+            ev.m_summary = R"({"success":true,"content":"RAWJSON_MUST_NOT_SHOW\\nSECOND_ESCAPED","matchedLineCount":3})";
+            CLFToolOutcomeMeta m; m.m_outcome = CLF::CLFTypes::CLFToolOutcome::Success;
+            m.m_searchMatchedLineCount = 2; m.m_searchMatchedFileCount = 1; m.m_searchCountsComplete = true;
+            m.m_searchContentKnown = true;
+            m.m_searchContent = "a.cpp:1: needle one\nb.cpp:2: needle \x1B[31mred";
+            ev.m_toolOutcome = m;
+            projectInto(s, p, ev);
+            expect(s.blockCount() == 1_ul);
+            if (s.blockCount() == 1_ul) {
+                const std::string c = joinLines(CLFViewRenderer::render(s, compact));
+                expect(c.find("needle one") == std::string::npos);
+                expect(c.find("RAWJSON_MUST_NOT_SHOW") == std::string::npos);
+                expect(c.find("✓ search_content needle · 2 处命中 · 1 个文件") != std::string::npos);
+                const auto dl = CLFViewRenderer::render(s, detailed);
+                const std::string d = joinLines(dl);
+                expect(d.find("a.cpp:1: needle one") != std::string::npos);
+                expect(d.find("b.cpp:2: needle \\x1B[31mred") != std::string::npos);
+                expect(d.find("RAWJSON_MUST_NOT_SHOW") == std::string::npos);
+                expect(d.find("SECOND_ESCAPED") == std::string::npos);
+                expect(d.find("\\n") == std::string::npos);   // 已还原真实换行，不是JSON转义串
+                expect(d.find('\x1B') == std::string::npos);
+                for (const auto& l : dl)
+                    if (l.m_text.find("needle one") != std::string::npos) expect(l.m_tone == CLFViewTone::Muted);
+            }
+        }
+        {
+            CLFViewStore s; CLFUiProjector p;
+            projectInto(s, p, toolStarted("tls", "cls", "list_directory", "src"));
+            CLFAgentEvent ev;
+            ev.m_type = CLFEventType::ToolFinished; ev.m_turnId = "tls"; ev.m_callId = "cls";
+            ev.m_name = "list_directory"; ev.m_ok = true;
+            ev.m_summary = R"({"success":true,"content":"RAW_LIST_JSON_MUST_NOT_SHOW\\n","todos":[]})";
+            CLFToolOutcomeMeta m; m.m_outcome = CLF::CLFTypes::CLFToolOutcome::Success;
+            m.m_listEntryCount = 2; m.m_listCountsComplete = true; m.m_listContentKnown = true;
+            m.m_listContent = "[DIR]  sub\n[FILE] 中文名.cpp\n";
+            ev.m_toolOutcome = m;
+            projectInto(s, p, ev);
+            expect(s.blockCount() == 1_ul);
+            if (s.blockCount() == 1_ul) {
+                const std::string c = joinLines(CLFViewRenderer::render(s, compact));
+                expect(c.find("[FILE] 中文名.cpp") == std::string::npos);
+                expect(c.find("RAW_LIST_JSON_MUST_NOT_SHOW") == std::string::npos);
+                expect(c.find("✓ list_directory src · 2 项") != std::string::npos);
+                const std::string d = joinLines(CLFViewRenderer::render(s, detailed));
+                expect(d.find("[DIR]  sub") != std::string::npos);
+                expect(d.find("[FILE] 中文名.cpp") != std::string::npos);
+                expect(d.find("RAW_LIST_JSON_MUST_NOT_SHOW") == std::string::npos);
+                expect(d.find("\\n") == std::string::npos);
+            }
+        }
+    };
+
     "execute_command安全输入按需丰富：默认compact不显示完整命令；Ctrl+O/verbose显示Muted“输入:”及对齐多行，控制符净化不执行"_test = [] {
         CLFViewStore s; CLFUiProjector p;
         CLFAgentEvent st = toolStarted("ti", "ci", "execute_command", "powershell -File script.ps1");

@@ -588,6 +588,19 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
             b.m_lines.insert(b.m_lines.end(), warnLines.begin(), warnLines.end());
         }
 
+        // 只读search/list的Ctrl+O详情用后端已解析的明文content，不再把handler
+        // JSON整串（含转义\n/转义控制）铺进详细视图；默认compact仍只用标题摘要。
+        if ((name == "search_content" || name == "list_directory")
+            && meta.m_outcome == CLFToolOutcome::Success) {
+            const bool contentKnown = name == "search_content"
+                ? meta.m_searchContentKnown : meta.m_listContentKnown;
+            if (contentKnown) {
+                b.m_copyText = CLFViewText::sanitizeUntrusted(
+                    name == "search_content" ? meta.m_searchContent : meta.m_listContent);
+                detailFromFacts = true;
+            }
+        }
+
         // todo_write成功簿记默认隐藏，但Ctrl+O/verbose的详情不该只是一坨handler
         // JSON：用后端已规范化的todos事实生成可读清单（仍是数据行，净化+预算）。
         if (name == "todo_write" && meta.m_outcome == CLFToolOutcome::Success

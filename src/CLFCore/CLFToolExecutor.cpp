@@ -1108,29 +1108,79 @@ std::string makeInvocationSafeTarget(const CLFToolCall& call, const std::string&
     return keyParam;
 }
 
+// 详细/verbose安全输入（仅明示审计层显示）：先覆盖execute_command完整命令，
+// 再补几个只读工具的关键选择范围；不含write/edit正文、subagent prompt、web_fetch
+// headers/body、CUA原文。总长限2KiB UTF8安全，超限有明示标记；非法参数返回空。
+std::string buildSafeInvocationInput(const CLFToolCall& call) {
+    try {
+        const auto args = nlohmann::json::parse(call.m_arguments);
+        if (!args.is_object()) return std::string();
+        std::string text;
+        if (call.m_name == "execute_command") {
+            if (args.contains("command") && args["command"].is_string())
+                text = args["command"].get<std::string>();
+        } else if (call.m_name == "search_content") {
+            auto add = [&text](const std::string& label, const std::string& value) {
+                if (value.empty()) return;
+                if (!text.empty()) text += '\n';
+                text += label + value;
+            };
+            if (args.contains("pattern") && args["pattern"].is_string())
+                add("pattern: ", args["pattern"].get<std::string>());
+            if (args.contains("directory") && args["directory"].is_string())
+                add("directory: ", args["directory"].get<std::string>());
+            if (args.contains("fileTypes") && args["fileTypes"].is_string())
+                add("fileTypes: ", args["fileTypes"].get<std::string>());
+        } else if (call.m_name == "read_file") {
+            if (args.contains("path") && args["path"].is_string()) {
+                text = args["path"].get<std::string>();
+                if (args.contains("offset") && args["offset"].is_number_integer())
+                    text += "\noffset: " + std::to_string(args["offset"].get<long long>());
+                if (args.contains("limit") && args["limit"].is_number_integer())
+                    text += "\nlimit: " + std::to_string(args["limit"].get<long long>());
+            }
+        } else if (call.m_name == "list_directory") {
+            if (args.contains("path") && args["path"].is_string())
+                text = "path: " + args["path"].get<std::string>();
+        } else if (call.m_name == "web_fetch") {
+            if (args.contains("url") && args["url"].is_string()) {
+                const std::string url = args["url"].get<std::string>();
+                if (!url.empty()) {
+                    std::string method = args.value("method", std::string("GET"));
+                    std::transform(method.begin(), method.end(), method.begin(),
+                                   [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+                    if (method.empty()) method = "GET";
+                    text = method + " " + url;
+                    // headers/body不显示（可能含凭据/敏感载荷）；显式提示有隐藏字段，
+                    // 不把该行冒充完整请求内容。
+                    const bool hasHeaders = args.contains("headers") && args["headers"].is_object()
+                        && !args["headers"].empty();
+                    const bool hasBody = args.contains("body") && args["body"].is_string()
+                        && !args["body"].get<std::string>().empty();
+                    if (hasHeaders || hasBody)
+                        text += "\n（headers/body 不在详情中显示）";
+                }
+            }
+        } else if (call.m_name == "echo") {
+            if (args.contains("message") && args["message"].is_string())
+                text = "message: " + args["message"].get<std::string>();
+        }
+        if (text.empty()) return std::string();
+        return text.size() <= 2048u
+            ? text : CLFTextUtil::utf8SafeHead(text, 2048u, "\n…（输入过长已截断）");
+    } catch (...) {
+        return std::string();   // 非法参数不构造“安全输入”
+    }
+}
+
 CLF::CLFTypes::CLFToolInvocationMeta makeInvocationMeta(
     const CLFToolCall& call, const std::string& keyParam, bool isCua) {
     CLF::CLFTypes::CLFToolInvocationMeta m;
     m.m_safeName = call.m_name;
     m.m_safeTarget = makeInvocationSafeTarget(call, keyParam, isCua);
     m.m_redacted = isCua;          // CUA 原始参数/type_text/窗口消息绝不进新视图
-    m.m_detailAllowed = !isCua;    // 普通工具详情权限后续携带安全输入
-    // §3.2/13.5：详细/verbose按需看完整命令输入（默认标题仍只短摘要）。仅
-    // execute_command；限2KiB UTF8安全，超限有明确标记；CUA/其他输入不填充。
-    if (!isCua && call.m_name == "execute_command") {
-        try {
-            const auto args = nlohmann::json::parse(call.m_arguments);
-            if (args.is_object() && args.contains("command") && args["command"].is_string()) {
-                const std::string cmd = args["command"].get<std::string>();
-                if (!cmd.empty()) {
-                    m.m_safeInput = cmd.size() <= 2048u
-                        ? cmd : CLFTextUtil::utf8SafeHead(cmd, 2048u, "\n…（输入过长已截断）");
-                }
-            }
-        } catch (...) {
-            // 非法参数不构造“安全输入”，详细视图保持只有标题/其他可得事实。
-        }
-    }
+    m.m_detailAllowed = !isCua;    // 普通工具详情权限携带安全输入
+    if (!isCua) m.m_safeInput = buildSafeInvocationInput(call);
     return m;
 }
 
@@ -1400,6 +1450,10 @@ void enrichSearchContentFacts(CLF::CLFTypes::CLFToolOutcomeMeta& meta,
         meta.m_searchMatchedLineCount = lines;
         meta.m_searchMatchedFileCount = files;
         meta.m_searchCountsComplete = complete;
+        if (res.contains("content") && res["content"].is_string()) {
+            meta.m_searchContentKnown = true;
+            meta.m_searchContent = res["content"].get<std::string>();
+        }
     } catch (...) {
         // 非JSON/缺失字段保持未知，不改变模型结果/outcome。
     }
@@ -1434,6 +1488,8 @@ void enrichListDirectoryFacts(CLF::CLFTypes::CLFToolOutcomeMeta& meta,
         meta.m_listTruncated = truncated;
         // 已完整解析实际返回的条目清单：计数本身精确；若 truncated 只作 ≥N 下界。
         meta.m_listCountsComplete = true;
+        meta.m_listContentKnown = true;
+        meta.m_listContent = content;   // 已返回目录明文；Ctrl+O不再显示转义raw JSON
     } catch (...) {
     }
 }
