@@ -46,6 +46,7 @@ bool sameBlock(const CLFViewBlock& a, const CLFViewBlock& b) {
         || a.m_title != b.m_title || a.m_subtitle != b.m_subtitle
         || a.m_collapsible != b.m_collapsible
         || a.m_defaultExpanded != b.m_defaultExpanded
+        || a.m_compactHidden != b.m_compactHidden
         || a.m_previewLines != b.m_previewLines
         || a.m_copyText != b.m_copyText
         || a.m_trusted != b.m_trusted

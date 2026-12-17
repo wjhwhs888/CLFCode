@@ -110,6 +110,12 @@ std::string formatByteSize(long long bytes) {
     return std::string(buf);
 }
 
+// 成功簿记默认不占主显示区的内部工具（§3.2）：仅成功隐藏，异常仍落错误卡；
+// 详细/verbose视图保留全部块供审计。名字与后端注册名一致，不从参数猜。
+bool isQuietBookkeepingTool(const std::string& name) {
+    return name == "todo_write" || name == "compress_context";
+}
+
 std::string makeToolTitle(const char* prefix, const std::string& nameRaw,
                           const std::string& targetSafe) {
     std::string title(prefix);
@@ -296,6 +302,7 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolStarted(const CLFAgentEvent& ev)
     b.m_kind = CLFViewBlockKind::ToolInvocation;
     b.m_status = CLFViewBlockStatus::Running;
     b.m_title = makeToolTitle("⋯ ", name, targetSafe);
+    b.m_compactHidden = isQuietBookkeepingTool(name);
     b.m_trusted = true;
     b.m_sanitizeAsData = false;
     return {emit(CLFViewEventKind::BlockOpened, b)};
@@ -337,6 +344,8 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
     b.m_kind = CLFViewBlockKind::ToolInvocation;
     b.m_status = status;
     b.m_title = makeToolTitle(prefix.c_str(), name, targetSafe);
+    // 仅成功的内部簿记降噪；失败/取消/部分/不确定/旧失败事件继续显示。
+    b.m_compactHidden = isQuietBookkeepingTool(name) && status == CLFViewBlockStatus::Ok;
     b.m_trusted = true;
     b.m_sanitizeAsData = false;
 

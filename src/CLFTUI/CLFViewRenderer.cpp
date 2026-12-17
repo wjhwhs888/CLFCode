@@ -143,6 +143,10 @@ std::vector<CLFViewRenderedLine> CLFViewRenderer::render(
                 break;
             }
             default: {
+                // 默认/紧凑主显示区的内容降噪：低信号成功簿记不占记录区；详细
+                // transcript(Ctrl+O)/verbose 调试仍完整可审计。失败/取消/不确定
+                // 由projector设false，首行/诊断永远可见。
+                if (block.m_compactHidden && !options.m_detailed && !options.m_verbose) break;
                 const CLFViewTone mainTone = toneForStatus(block.m_status);
                 if (!block.m_title.empty()) {
                     std::string title = block.m_title;

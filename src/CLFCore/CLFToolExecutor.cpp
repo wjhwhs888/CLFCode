@@ -1042,11 +1042,77 @@ CLFToolExecutor::RunOutcome CLFToolExecutor::run(
 // ============================================================================
 namespace {
 
+// UI安全目标摘要：把模型给的短标量压为单行并限长；不把原始JSON/多行正文带进
+// 主显示区标题。描述等字段仍是模型输入（不可信数据），View层还会再净化。
+std::string compactInvocationScalar(const std::string& raw, std::size_t maxBytes = 55) {
+    std::string out;
+    bool pendingSpace = false;
+    for (unsigned char ch : raw) {
+        if (ch <= 0x20 || ch == 0x7f) {
+            if (!out.empty()) pendingSpace = true;
+            continue;
+        }
+        if (pendingSpace && out.size() < maxBytes) out.push_back(' ');
+        pendingSpace = false;
+        out.push_back(static_cast<char>(ch));
+    }
+    if (out.size() > maxBytes) out = CLFTextUtil::utf8SafeHead(out, maxBytes, "...");
+    return out;
+}
+
+std::string makeInvocationSafeTarget(const CLFToolCall& call, const std::string& keyParam,
+                                     bool isCua) {
+    if (isCua) return keyParam;   // 已有CUA专用安全摘要
+    if (call.m_name == "todo_write" || call.m_name == "compress_context") return std::string();
+    try {
+        const auto args = nlohmann::json::parse(call.m_arguments);
+        if (!args.is_object()) return std::string();
+        if (call.m_name == "subagent") {
+            // 子代理只显示模型给的短标签(description)，绝不把prompt正文带入标题。
+            const auto it = args.find("description");
+            if (it == args.end() || !it->is_string()) return std::string();
+            return compactInvocationScalar(it->get<std::string>());
+        }
+        // 通用回退若只是整段JSON，不把'{'/'['原样搬到主显示区；仅挑安全语义的
+        // 单标量，无合适标量就只显示工具名。
+        const auto first = keyParam.find_first_not_of(" \t\r\n");
+        // 只有keyParam本身来自整段args回退时才是raw JSON；命令正文碰巧以'{'
+        // 开头（脚本块）时call.m_arguments不是以该keyParam开头，仍保留命令摘要。
+        bool keyFromRawArgs = call.m_arguments == keyParam;
+        if (!keyFromRawArgs && keyParam.size() > 3
+            && keyParam.compare(keyParam.size() - 3, 3, "...") == 0) {
+            // 超长回退是 utf8SafeHead(原args,57,"...")，可能截在UTF-8中间；核对
+            // 去掉省略号后的原文前缀，而不是要求含"..."的整串仍是args前缀。
+            keyFromRawArgs = call.m_arguments.rfind(keyParam.substr(0, keyParam.size() - 3), 0) == 0;
+        }
+        const bool looksRawJson = first != std::string::npos
+            && (keyParam[first] == '{' || keyParam[first] == '[')
+            && keyFromRawArgs;
+        if (looksRawJson) {
+            static const char* const kSafeKeys[] = {
+                "description", "title", "question", "file_path", "query", "target", "name"
+            };
+            for (const char* key : kSafeKeys) {
+                const auto it = args.find(key);
+                if (it != args.end() && it->is_string()) {
+                    const std::string value = compactInvocationScalar(it->get<std::string>());
+                    if (!value.empty()) return value;
+                }
+            }
+            return std::string();
+        }
+    } catch (...) {
+        // 参数不是JSON：沿用已有keyParam（旧路径/兼容）；subagent等显式工具不冒险。
+        if (call.m_name == "subagent") return std::string();
+    }
+    return keyParam;
+}
+
 CLF::CLFTypes::CLFToolInvocationMeta makeInvocationMeta(
     const CLFToolCall& call, const std::string& keyParam, bool isCua) {
     CLF::CLFTypes::CLFToolInvocationMeta m;
     m.m_safeName = call.m_name;
-    m.m_safeTarget = keyParam;
+    m.m_safeTarget = makeInvocationSafeTarget(call, keyParam, isCua);
     m.m_redacted = isCua;          // CUA 原始参数/type_text/窗口消息绝不进新视图
     m.m_detailAllowed = !isCua;    // 普通工具详情权限后续携带安全输入
     return m;

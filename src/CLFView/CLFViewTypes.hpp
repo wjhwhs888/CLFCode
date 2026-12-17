@@ -112,6 +112,9 @@ struct CLFViewBlock {
     std::vector<CLFViewLine> m_detailLines;
     bool m_collapsible = false;
     bool m_defaultExpanded = true;
+    // 默认紧凑主显示区隐藏低信号成功簿记（todo_write/compress_context成功）；
+    // Ctrl+O详细视图/ui.verbose仍可审计；失败/取消/不确定永不隐藏。普通对话默认false。
+    bool m_compactHidden = false;
     int m_previewLines = 0;
     std::string m_copyText;       // 已净化纯文本；不含宿主装饰
     bool m_trusted = false;       // 宿主生成的标题/状态为 true；工具原文为 false

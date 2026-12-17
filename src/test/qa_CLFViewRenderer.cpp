@@ -492,6 +492,44 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
             expect(joinLines(rendered).find("RAWJSON") == std::string::npos);
         }
     };
+
+    "主显示区降噪：todo_write/compress_context成功簿记compact隐藏、Ctrl+O详细/verbose保留；失败仍必须显示"_test = [] {
+        CLFViewStore store;
+        CLFUiProjector p;
+        using CLF::CLFTypes::CLFToolOutcome;
+        // 运行中也不占主显示区；详细/调试可实时看到。
+        projectInto(store, p, toolStarted("tq", "c-todo", "todo_write", R"({"todos":["SECRET_RAW"]})"));
+        expect(store.blocks().size() == 1_ul && store.blocks()[0].m_compactHidden);
+        CLFViewRenderOptions compact; compact.m_width = 80;
+        expect(CLFViewRenderer::render(store, compact).empty());
+        CLFViewRenderOptions detailed; detailed.m_width = 80; detailed.m_detailed = true;
+        expect(joinLines(CLFViewRenderer::render(store, detailed)).find("todo_write") != std::string::npos);
+        CLFViewRenderOptions verbose; verbose.m_width = 80; verbose.m_verbose = true;
+        expect(joinLines(CLFViewRenderer::render(store, verbose)).find("todo_write") != std::string::npos);
+
+        // 成功终态仍安静；块和详情保留供Ctrl+O审计。
+        projectInto(store, p, toolFinished("tq", "c-todo", "todo_write", CLFToolOutcome::Success));
+        expect(store.blocks()[0].m_status == CLFViewBlockStatus::Ok && store.blocks()[0].m_compactHidden);
+        expect(CLFViewRenderer::render(store, compact).empty());
+        const std::string audit = joinLines(CLFViewRenderer::render(store, detailed));
+        expect(audit.find("✓ todo_write") != std::string::npos);
+        expect(audit.find("SECRET_RAW") != std::string::npos);   // 旧事件回退摘要仅详细/verbose，不混compact
+
+        // 同类失败例外：首行/诊断永不隐藏。
+        projectInto(store, p, toolStarted("tq", "c-compress", "compress_context", "keep"));
+        expect(CLFViewRenderer::render(store, compact).empty());
+        projectInto(store, p, toolFinished("tq", "c-compress", "compress_context", CLFToolOutcome::Failure, "boom-diagnostic"));
+        const std::string failLines = joinLines(CLFViewRenderer::render(store, compact));
+        expect(failLines.find("✗ compress_context") != std::string::npos);
+        expect(failLines.find("boom-diagnostic") != std::string::npos);
+        expect(!store.blocks()[1].m_compactHidden);
+
+        // 普通工具成功永不被隐藏（只限两个低信号内部簿记名）。
+        projectInto(store, p, toolStarted("tq", "c-read", "read_file", "note.txt"));
+        projectInto(store, p, toolFinished("tq", "c-read", "read_file", CLFToolOutcome::Success));
+        expect(joinLines(CLFViewRenderer::render(store, compact)).find("read_file") != std::string::npos);
+        expect(store.blocks()[2].m_compactHidden == false);
+    };
 };
 
 int main() {}

@@ -118,7 +118,8 @@ CLFCode 自身的运行行为参数，**不传给 API**。
 | `verbose` | bool | `false` | rich 调试模式：非用户/助手块实时内联已净化的 `copyText` 安全明细（不改变用户/助手紧凑投影，与 Ctrl+O 同开不重复）。启动期布尔，非运行时热切换；当前明细：read_file 成功为 `content (N 行):`+净化正文，execute_command 为 `stdout/stderr (N 行):` 文本分区，web_fetch 成功为 `http N`/`body (大小):`+实际接收文本（二进制省略、截断/空标注、不展示 headers），写操作成功为后端预览文本，detailed/verbose 中 Added 行绿、Removed 行红、摘要/context 灰（真实 color on 已见；仍是预览文本样式透传，非完整 DiffCard 阈值/折叠/交互），其余/失败仍原始安全 summary fallback；成功 execute_command 1–2 行短 stdout 已 compact 内联后不再重复（stderr非空时详情只补 stderr），失败 execute_command 的 compact 诊断行与 stdout/stderr 详情完全相同文本只显示一次（告警保留；近似/非完全相同不删）；尚无最终完整详情/专用复制/锚定；legacy/plain 忽略 |
 
 - 缺 `ui` 节/字段保留默认（等价上表）。UI 配置只影响显示，不写会话/模型上下文。
-- `Ctrl+O`（rich）：同一 ViewStore compact/detailed 投影切换；`F2`（rich）：Active 任务面板；`/tasks`：只读同投影命令。三者不自造状态/终态，活动源目前为真实 SubagentManager + BackgroundShellManager；无 progress observer/类型化通知 tap。
+- `Ctrl+O`（rich）：同一 ViewStore compact/detailed 投影切换；`F2`（rich）：Active 任务面板；`/tasks`：只读同投影命令。三者不自造状态/终态，活动源为真实 SubagentManager + BackgroundShellManager；真实 subagent 只读 progress observer 与类型化终态通知 tap 已接入（详见上表/最新报告，运行中tokens未知等边界仍在）。
+- **默认主显示区降噪（rich compact）**：成功的低信号内部簿记 `todo_write`/`compress_context` 不追加独立工具卡（运行中/成功安静；失败/取消等异常必显），业务待办条仍显示；按 `Ctrl+O` 详细视图或 `ui.verbose=true` 仍可审计这些调用。`subagent` 标题只显示 `description` 短标签，不把 `prompt`/原始 JSON 搬进主显示区；未知工具原始对象无安全标量时只显示工具名。详细视图的原始审计文本未做二次美化。
 
 ---
 

@@ -1046,6 +1046,75 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
             }
         }
     };
+
+    "UI-DISPLAY safeTarget：subagent只露description标签不泄prompt/多行；通用raw JSON仅取安全标量或省略"_test = [] {
+        using CLF::CLFTypes::CLFAgentEvent;
+        struct Captured { std::vector<CLFAgentEvent> started; std::vector<CLFAgentEvent> finished; };
+        auto invoke = [](const std::string& name, const std::string& argsJson) -> Captured {
+            std::vector<CLFTool> tools;
+            CLFTool t;
+            t.m_name = name;
+            t.m_risk = CLF::CLFCore::CLFToolRisk::Read;
+            t.m_isRead = true;
+            t.m_handler = [](const std::string&) { return std::string(R"({"success":true,"content":"ok"})"); };
+            tools.push_back(t);
+            MockOutput out; std::atomic<int> thinkingSec{5}; CLF::CLFCore::ToolStats stats;
+            auto h = makeExecutor(tools, out, thinkingSec, stats);
+            Captured cap;
+            auto sub = h.bus.subscribe([&](const CLFAgentEvent& ev) {
+                if (ev.m_type == CLF::CLFTypes::CLFEventType::ToolStarted) cap.started.push_back(ev);
+                if (ev.m_type == CLF::CLFTypes::CLFEventType::ToolFinished) cap.finished.push_back(ev);
+            }, CLF::CLFTypes::ChannelPolicy::Lossless);
+            CLF::CLFCore::CLFToolCall call;
+            call.m_id = "call-safe-target"; call.m_name = name; call.m_arguments = argsJson;
+            std::vector<CLF::CLFCore::CLFToolCall> calls{call};
+            (void)h.execute(calls);
+            sub.unsubscribe();
+            return cap;
+        };
+        {
+            auto c = invoke("subagent", R"({"description":"检查 日志\n第二行","prompt":"TOP_SECRET_PROMPT_DO_NOT_SHOW"})");
+            expect(c.started.size() == 1_ul && c.finished.size() == 1_ul);
+            if (!c.started.empty()) {
+                expect(c.started[0].m_toolInvocation.has_value());
+                if (c.started[0].m_toolInvocation) {
+                    expect(c.started[0].m_toolInvocation->m_safeTarget == std::string("检查 日志 第二行"));
+                    expect(c.started[0].m_toolInvocation->m_safeTarget.find("SECRET") == std::string::npos);
+                }
+            }
+            if (!c.finished.empty()) {
+                expect(c.finished[0].m_toolInvocation.has_value());
+                if (c.finished[0].m_toolInvocation)
+                    expect(c.finished[0].m_toolInvocation->m_safeTarget == std::string("检查 日志 第二行"));
+            }
+        }
+        {
+            auto c = invoke("subagent", R"({"prompt":"ONLY_A_LONG_SECRET_PROMPT_WITHOUT_DESCRIPTION"})");
+            expect(c.started.size() == 1_ul && c.started[0].m_toolInvocation.has_value());
+            if (!c.started.empty() && c.started[0].m_toolInvocation)
+                expect(c.started[0].m_toolInvocation->m_safeTarget.empty());   // 无标签只显示工具名
+        }
+        {
+            auto c = invoke("ask_user_question", R"({"question":"要继续吗？","options":[{"label":"是"},{"label":"否"}]})");
+            if (!c.started.empty() && c.started[0].m_toolInvocation)
+                expect(c.started[0].m_toolInvocation->m_safeTarget == std::string("要继续吗？"));
+        }
+        {
+            auto c = invoke("mystery_plugin", R"({"payload":"SECRET_PAYLOAD","options":[1,2,3]})");
+            if (!c.started.empty() && c.started[0].m_toolInvocation)
+                expect(c.started[0].m_toolInvocation->m_safeTarget.empty());   // 不把整段JSON/非标量搬到标题
+        }
+        {
+            auto c = invoke("execute_command", R"({"command":"{\nWrite-Output hi\n}"})");
+            if (!c.started.empty() && c.started[0].m_toolInvocation)
+                expect(c.started[0].m_toolInvocation->m_safeTarget.find("Write-Output hi") != std::string::npos);
+        }
+        for (const char* quiet : {"todo_write", "compress_context"}) {
+            auto c = invoke(quiet, R"({"todos":[{"content":"SECRET_BODY"}]})");
+            if (!c.started.empty() && c.started[0].m_toolInvocation)
+                expect(c.started[0].m_toolInvocation->m_safeTarget.empty());
+        }
+    };
 };
 
 int main() {}
