@@ -931,6 +931,52 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         }
     };
 
+    "diff显示贴参考图：后端行号预览→整行绿色`+ 新`/红色`- 旧`/灰色上下文；hunk保留；compact/detailed同样去行号噪声"_test = [] {
+        CLFViewBlock b;
+        b.m_blockId = "tool:cdiff"; b.m_turnId = "tdiff"; b.m_callId = "cdiff";
+        b.m_kind = CLFViewBlockKind::ToolInvocation;
+        b.m_status = CLFViewBlockStatus::Ok;
+        b.m_actionText = "⚙ edit_file src/a.cpp";
+        b.m_title = "✓ edit_file src/a.cpp · +1 -1 · 1 hunk";
+        b.m_compactDetailVisible = true;
+        b.m_detailLines = {
+            {"  ⎿ +1 -1 in 1 hunk", CLFViewTone::Muted},
+            {"  @@ -1 +1 @@", CLFViewTone::Muted},
+            {"    1   alpha", CLFViewTone::Muted},
+            {"    2 + BETA", CLFViewTone::Added},
+            {"    2 - beta", CLFViewTone::Removed}};
+        for (const auto& l : b.m_detailLines) {
+            if (!b.m_copyText.empty()) b.m_copyText += '\n';
+            b.m_copyText += l.m_text;
+        }
+        for (int mode = 0; mode < 2; ++mode) {
+            CLFViewRenderOptions o; o.m_width = 120;
+            if (mode == 0) o.m_detailed = true; else o.m_verbose = true;
+            auto lines = CLFViewRenderer::render(std::vector<CLFViewBlock>{b}, o);
+            const std::string txt = joinLines(lines);
+            expect(txt.find("  + BETA") != std::string::npos);
+            expect(txt.find("  - beta") != std::string::npos);
+            expect(txt.find("    alpha") != std::string::npos);
+            expect(txt.find("2 + BETA") == std::string::npos);
+            expect(txt.find("2 - beta") == std::string::npos);
+            expect(txt.find("@@ -1 +1 @@") != std::string::npos);
+            CLFViewTone tone = CLFViewTone::Normal;
+            for (const auto& l : lines) if (l.m_text.find("+ BETA") != std::string::npos) tone = l.m_tone;
+            expect(tone == CLFViewTone::Added);
+            for (const auto& l : lines) if (l.m_text.find("- beta") != std::string::npos) tone = l.m_tone;
+            expect(tone == CLFViewTone::Removed);
+        }
+        auto compact = CLFViewRenderer::render(std::vector<CLFViewBlock>{b}, CLFViewRenderOptions{120, false, false, false});
+        const std::string c = joinLines(compact);
+        expect(c.find("⚙ edit_file src/a.cpp") != std::string::npos);
+        expect(c.find("✓ edit_file src/a.cpp · +1 -1 · 1 hunk") != std::string::npos);
+        expect(c.find("  + BETA") != std::string::npos && c.find("  - beta") != std::string::npos);
+        expect(c.find("2 + BETA") == std::string::npos);
+        expect(c.find("+1 -1 in 1 hunk") == std::string::npos);   // 默认不与标题重复灰摘要
+        // copyText仍原始带行号后端明文，不改原文/复制载荷。
+        expect(b.m_copyText.find("    2 + BETA") != std::string::npos);
+    };
+
     "思考行可见性策略：legacy保持；rich默认compact隐藏噪声，Ctrl+T显式或Ctrl+O详细/verbose展开"_test = [] {
         // legacy/non-rich：原行为，不因新策略消失。
         expect(shouldRenderThinkingRows(false, false, false));

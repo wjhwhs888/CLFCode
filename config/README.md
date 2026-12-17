@@ -125,7 +125,7 @@ CLFCode 自身的运行行为参数，**不传给 API**。
 - **安全输入范围按需审计**：默认compact只保留短摘要/统计，不显示完整输入；按Ctrl+O详细或`ui.verbose=true`时在同卡以Muted `输入:`显示：execute_command完整command；search_content的pattern/directory/fileTypes；read_file的path/offset/limit；list_directory的path；echo的message；web_fetch仅METHOD url并显式提示headers/body不显示（不泄凭据/载荷）。总限2KiB、超限明示截断、多行对齐自动换行；subagent prompt/CUA/未知工具不填。`Ctrl+O`的search_content/list_directory详情用后端已解析明文content按真实行显示（不再铺转义raw JSON），默认compact仍只标题统计。
 - **工具卡三层呈现（用户2026-12-17确认样式）**：rich终态工具卡①上方明亮中性主命令/动作行`⚙ <tool> <target>`；②其下绿色✓/红色✗等结果状态行（保留退出码/耗时/行数/命中/增删等摘要）；③再下方Muted灰浅色摘要预览（如execute_command成功stdout前8行；diff按语义色）。超出每块摘要预算显示Muted `… +N 行 · Ctrl+O 展开`，详细/verbose展开完整内容不重复；运行中只显示动作行；ASCII无色为`[tool]`。旧事件/旧块无动作字段保持原单行兼容。
 - **execute_command 紧凑耗时**：默认 rich 工具标题在后端实测耗时已知（≥0ms）时追加 `· 1.4s`/`· 42ms` 等短字段，成功按退出码→耗时→行数/无输出排列；失败/取消实际耗时已知也显示；未知/fallback不造、不加行。其它工具未显示耗时。
-- **默认rich小diff高信号**：成功写操作且后端完整计数/着色样式对齐、总改动≤24、预览已含全部+/-改动时，默认compact直接显示diff hunk/上下文/+/−语义行（跳过与标题重复的灰色统计摘要）；大diff>24、截断、样式缺失或预览漏改动仅显示标题统计。仍非完整DiffCard（>24折叠/hunk导航/60行预算/锚定未做）。
+- **默认rich小diff高信号**：成功写操作且后端完整计数/着色样式对齐、总改动≤24、预览已含全部+/-改动时，默认compact直接显示diff摘要（跳过与标题重复的灰色统计）；显示层把后端带行号预览转为整行语义色统一diff：绿色`+ 新内容`、红色`- 旧内容`、灰色上下文/hunk定位，不再显示行号数字噪声；detailed/verbose一致。后端原文/copyText/复制载荷仍保留行号。大diff>24、截断、样式缺失或预览漏改动仅显示标题统计。仍非完整DiffCard（>24折叠/hunk导航/60行预算/锚定未做）。
 - **rich 思考行按需显示**：默认 compact 不绘制 `Thought for…` 摘要/推理片段以减少主显示噪声；按 `Ctrl+O` 详细视图或 `ui.verbose=true` 时显示并自动展开已有思考快照，显式 `Ctrl+T` 在 compact 也强制可见；legacy 非 rich 保持旧行为。仅门控绘制，不改模型推理、快照、落库或脱敏内容；模型写在最终答复正文里的推理属于答案正文，不会被裁剪。
 
 ---

@@ -2,6 +2,7 @@
 
 - **基线**：v0.13.1；`37d649c`（已与 origin/master 同步，工作区干净）
 - **目的**：把设计 v1.2/测试 v1.0 的已落实现、真机/自动证据与未完成项放在一处，防止把部分实现误报为整体 PASS。
+- **用户确认参考样式阶段2（2026-12-17）**：Renderer统一diff显示：带行号后端预览→整行绿`+ 新`/红`- 旧`/Muted灰上下文，去行号噪声；compact/detailed一致，todo/原copyText不改，非完整DiffCard。Renderer21/416、全量84/84 11.84s；真机color-on smoke50小edit实际动作亮灰+绿结果+灰hunk/alpha+绿+BETA/红-beta。非阶段PASS；见 `报告-UI界面信息显示优化-统一diff红绿整行样式.md`。
 - **用户确认参考样式阶段1（2026-12-17）**：工具卡三层=明亮中性主命令⚙→绿色✓结果摘要→Muted浅色预览；execute_command成功stdout默认前8非空行、超出`… +N行·Ctrl+O展开`；detailed/verbose全显不重复；旧块兼容。Renderer20/394、UiProjector17/497、Adapter8/101、全量84/84 15.49s；真机color-on smoke49像素证实中性亮灰/绿/灰三层及折叠。其他工具浅摘要/更多参考图细节仍后续；非阶段PASS。见 `报告-UI界面信息显示优化-三层层级工具卡与摘要预算.md`、设计补充已批准。
 - **用户“修复”运行实测截图（2026-12-17）**：rich助手正文默认compact由单行截断改为完整自动wrap不丢尾；Markdown内联反引号外壳去除、简单管道表去外框/分隔以`列 │ 列`显示；围栏/未闭合/下划线/原文不改。Renderer19/375、TerminalAdapter8/100、全量84/84 11.75s；真机smoke48长中文说明尾`ANSWER_TAIL_MUST_SURVIVE`完整可见、表去raw标记。非完整Markdown引擎/非阶段PASS；见 `报告-UI界面信息显示优化-正文自动换行与Markdown表格.md`。
 - **延长后连续第八批（助手正文Markdown轻量降噪）**：显示层去ATX标题#及成对**保留文字；围栏/内联代码/未闭合/__不改；copyText原文保留；非完整Markdown渲染器。Renderer18/341、全量84/84 11.86s；真机smoke47实际`结论/重点/小节`无原始标记且内联代码星号保留。见 `报告-UI界面信息显示优化-助手Markdown轻量降噪.md`。

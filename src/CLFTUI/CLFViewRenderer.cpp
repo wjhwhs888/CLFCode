@@ -246,6 +246,37 @@ std::vector<CLFViewLine> simplifyAssistantMarkdown(const std::vector<CLFViewLine
     return out;
 }
 
+// 用户参考样式的统一diff显示：后端预览行原带行号（如`    2 + BETA`）；
+// 显示层对变更行改为常规`+ BETA`/`- beta`整行语义tone、上下文为`  alpha`灰，
+// 去掉行号数字噪声；hunk头`@@`/摘要/省略标记原样。已有无行号合成文本保持原样。
+std::string diffDisplayLine(const std::string& raw, CLFViewTone tone) {
+    if (tone != CLFViewTone::Added && tone != CLFViewTone::Removed
+        && tone != CLFViewTone::Context && tone != CLFViewTone::Muted) return raw;
+    std::size_t p = 0;
+    while (p < raw.size() && raw[p] == ' ') ++p;
+    const std::size_t digitsBegin = p;
+    while (p < raw.size() && raw[p] >= '0' && raw[p] <= '9') ++p;
+    if (p == digitsBegin) return raw;   // 已无行号/非标准行，保持原样
+    while (p < raw.size() && raw[p] == ' ') ++p;
+    if (p >= raw.size()) return raw;
+    if (tone == CLFViewTone::Added || tone == CLFViewTone::Removed) {
+        const char expected = tone == CLFViewTone::Added ? '+' : '-';
+        if (raw[p] != expected) return raw;
+        ++p;
+        while (p < raw.size() && raw[p] == ' ') ++p;
+        return std::string(1, expected) + " " + raw.substr(p);
+    }
+    // 上下文行：后端 ` %4d   text`（数字后三个空格）。保留两格缩进与文字，不显示行号。
+    return "  " + raw.substr(p);
+}
+
+bool hasDiffLineTones(const std::vector<CLFViewLine>& lines) {
+    for (const auto& l : lines) {
+        if (l.m_tone == CLFViewTone::Added || l.m_tone == CLFViewTone::Removed) return true;
+    }
+    return false;
+}
+
 // 把一段已经是纯文本的安全内容按行追加（用户/助手正文用）。
 void appendBodyLines(std::vector<CLFViewRenderedLine>& out,
                      const std::vector<CLFViewLine>& lines,
@@ -357,7 +388,8 @@ std::vector<CLFViewRenderedLine> CLFViewRenderer::render(
                                 continue;   // 标题已有+N -N/耗时统计，默认不重复灰摘要
                             }
                         }
-                        appendStyled(out, dl.m_text, "  ", dl.m_tone, options);
+                        appendStyled(out, diffDisplayLine(dl.m_text, dl.m_tone), "  ",
+                                     dl.m_tone, options);
                     }
                 }
                 // Ctrl+O/verbose安全输入（如execute_command完整命令）：默认compact不
@@ -382,9 +414,13 @@ std::vector<CLFViewRenderedLine> CLFViewRenderer::render(
                     CLFViewRenderOptions copyOptions = options;
                     copyOptions.m_detailed = true;
                     if (!block.m_detailLines.empty()) {
-                        // 结构化着色详情（目前为写操作 diff：Added/Removed/Context）。
+                        // 结构化着色详情（目前为写操作 diff或todo人话清单）。仅当
+                        // 含Added/Removed语义行时套用统一diff +/-去行号样式；todo不动。
+                        const bool diffTones = hasDiffLineTones(block.m_detailLines);
                         for (const auto& dl : block.m_detailLines) {
-                            appendStyled(out, dl.m_text, "  ", dl.m_tone, copyOptions);
+                            const std::string text = diffTones
+                                ? diffDisplayLine(dl.m_text, dl.m_tone) : dl.m_text;
+                            appendStyled(out, text, "  ", dl.m_tone, copyOptions);
                         }
                     } else {
                         for (const auto& raw : splitRawLines(block.m_copyText)) {
