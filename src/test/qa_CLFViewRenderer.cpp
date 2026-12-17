@@ -177,7 +177,7 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         expect(uv.size() == 1_ul && uv[0].m_text == std::string("❯ hi"));
     };
 
-    "紧凑单行宽度 20/40/80：用户/助手/工具/失败行 displayWidth≤宽、截断不劈 UTF-8"_test = [] {
+    "默认宽度20/40/80：助手正文自动换行不丢尾，用户/工具/失败行仍单行≤宽不劈 UTF-8"_test = [] {
         CLFViewStore store;
         CLFUiProjector p;
         projectInto(store, p, turnStarted("tw", "abcdefghijklmnopqrstuvwxyz0123456789 中文中文中文"));
@@ -190,10 +190,16 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
             CLFViewRenderOptions opt; opt.m_width = w; opt.m_detailed = false;
             auto lines = CLFViewRenderer::render(store, opt);
             expect(!lines.empty());
+            std::string assistantJoined;
             for (const auto& line : lines) {
                 expect(CLFViewText::displayWidth(line.m_text) <= w);
+                if (line.m_tone == CLFViewTone::Normal
+                    && line.m_text.rfind("❯ ", 0) != 0 && line.m_text.rfind("⋯ ", 0) != 0)
+                    assistantJoined += line.m_text;
             }
-            // 截断使用省略号（长内容）
+            // 助手正文（主体）默认compact也完整换行，即使窄到20列也不截尾。
+            expect(assistantJoined == std::string("中文很长的回答abcdefghijklmnopqrstuvwxyz0123456789"));
+            // 用户/工具/失败摘要保持单行省略（长内容）
             bool sawEllipsis = false;
             for (const auto& line : lines) {
                 if (line.m_text.find("…") != std::string::npos) sawEllipsis = true;
@@ -202,7 +208,7 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         }
     };
 
-    "详细模式：按宽度硬换行不丢内容、续行缩进对齐、每行≤宽；工具 copyText 仅详细展开"_test = [] {
+    "助手正文默认compact及detailed均按宽度完整换行不丢尾；用户详细续行对齐；工具copyText仅详细展开"_test = [] {
         const std::string longAnswer = "0123456789abcdefghij中文中文0123456789ABCDEFGHIJ";
         CLFViewStore store;
         CLFUiProjector p;
@@ -212,9 +218,15 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
 
         CLFViewRenderOptions compact; compact.m_width = 20; compact.m_detailed = false;
         const auto cv = CLFViewRenderer::render(store, compact);
-        const std::string compactAssistant = cv.size() > 1 ? cv[1].m_text : std::string();
-        expect(compactAssistant.size() < longAnswer.size());
-        expect(CLFViewText::displayWidth(compactAssistant) <= 20);
+        std::string compactAssistant;
+        for (const auto& line : cv) {
+            expect(CLFViewText::displayWidth(line.m_text) <= 20);
+            if (line.m_tone == CLFViewTone::Normal && line.m_text.rfind("❯", 0) != 0)
+                compactAssistant += line.m_text;
+        }
+        expect(cv.size() > 1_ul);   // 确实发生多行自动换行，而非一段超宽
+        expect(compactAssistant == longAnswer);   // 默认compact不再截断助手正文
+        expect(compactAssistant.find("ABCDEFGHIJ") != std::string::npos);
 
         CLFViewRenderOptions detailed; detailed.m_width = 20; detailed.m_detailed = true;
         const auto dv = CLFViewRenderer::render(store, detailed);
@@ -263,7 +275,7 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         expect(muted);
     };
 
-    "ui.verbose：工具 copyText 实时内联（硬换行完整）但助手仍紧凑；与 detailed 同开不重复"_test = [] {
+    "ui.verbose：工具 copyText仅verbose/detailed实时内联不丢尾；助手正文始终自动换行完整；同开不重复"_test = [] {
         CLFViewBlock assistant;
         assistant.m_blockId = "assistant:t"; assistant.m_turnId = "t";
         assistant.m_kind = CLFViewBlockKind::Assistant;
@@ -282,7 +294,7 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
 
         auto compact = CLFViewRenderer::render(blocks, CLFViewRenderOptions{40, false, false, false});
         const std::string cj = joinLines(compact);
-        expect(cj.find("ASSTAIL") == std::string::npos);   // 助手紧凑截断
+        expect(cj.find("ASSTAIL") != std::string::npos);   // 助手主体默认也完整换行，不再截尾
         expect(cj.find("RAWCOPY") == std::string::npos);   // 默认不展开工具 copyText
 
         CLFViewRenderOptions verboseOpt; verboseOpt.m_width = 40; verboseOpt.m_verbose = true;
@@ -290,7 +302,7 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         const std::string vj = joinLines(verbose);
         expect(vj.find("RAWCOPY") != std::string::npos);   // verbose 内联工具明细
         expect(vj.find("VVTAIL") != std::string::npos);    // 硬换行不丢尾
-        expect(vj.find("ASSTAIL") == std::string::npos);   // 助手仍是紧凑投影（非全局详细）
+        expect(vj.find("ASSTAIL") != std::string::npos);   // 助手正文换行无损；verbose不再使文本更少
         int rawCount = 0;
         for (const auto& line : verbose) {
             if (line.m_text.find("RAWCOPY") != std::string::npos
@@ -789,7 +801,7 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         }
     };
 
-    "助手Markdown强调/ATX标题轻量显示降噪：只去除明确成对**与标题#；内联代码/围栏代码/未闭合/下划线标识原样；copyText保留原文"_test = [] {
+    "助手Markdown显示降噪：去ATX标题#、成对**、内联反引号外壳；代码文字/围栏代码/未闭合/下划线原样；copyText保留原文"_test = [] {
         CLFViewBlock b;
         b.m_blockId = "assistant:md"; b.m_turnId = "md";
         b.m_kind = CLFViewBlockKind::Assistant; b.m_status = CLFViewBlockStatus::Ok;
@@ -814,7 +826,8 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
             expect(txt.find("## 结论") == std::string::npos);
             expect(txt.find("结论") != std::string::npos);
             expect(txt.find("**重点**") == std::string::npos);
-            expect(txt.find("这是 重点 与 `code **保留**` 文本") != std::string::npos);
+            expect(txt.find("这是 重点 与 code **保留** 文本") != std::string::npos);
+            expect(txt.find("`code") == std::string::npos);   // 内联反引号外壳去掉，代码文字与内部星号保留
             expect(txt.find("int **pp = nullptr;") != std::string::npos);
             expect(txt.find("### 小节 ###") == std::string::npos);
             expect(txt.find("小节") != std::string::npos);
@@ -827,7 +840,43 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         CLFViewBlock fb = b; fb.m_lines.clear();
         const std::string ftxt = joinLines(CLFViewRenderer::render(std::vector<CLFViewBlock>{fb}, CLFViewRenderOptions{120,false,false,false}));
         expect(ftxt.find("**重点**") == std::string::npos);
+        expect(ftxt.find("这是 重点 与 code **保留** 文本") != std::string::npos);
         expect(ftxt.find("int **pp = nullptr;") != std::string::npos);
+    };
+
+    "助手Markdown管道表轻量可读化：去外框/分隔行、列以│对齐布局；表头Muted；代码围栏内表原样；原文保留"_test = [] {
+        CLFViewBlock b;
+        b.m_blockId = "assistant:tbl"; b.m_turnId = "tbl";
+        b.m_kind = CLFViewBlockKind::Assistant; b.m_status = CLFViewBlockStatus::Ok;
+        const std::vector<std::string> rawLines = {
+            "| 项 | 内容 |", "|---|---|", "| 定位 | `CLFServer` 引擎 |", "| 分支 | master |",
+            "tail **ok**", "```text", "| code | untouched |", "|---|---|", "```"};
+        for (const auto& l : rawLines) {
+            b.m_lines.push_back(CLFViewLine{l, CLFViewTone::Normal});
+            if (!b.m_copyText.empty()) b.m_copyText += '\n';
+            b.m_copyText += l;
+        }
+        for (bool detailed : {false, true}) {
+            CLFViewRenderOptions o; o.m_width = 120; o.m_detailed = detailed;
+            auto lines = CLFViewRenderer::render(std::vector<CLFViewBlock>{b}, o);
+            const std::string txt = joinLines(lines);
+            expect(txt.find("项  │  内容") != std::string::npos);
+            expect(txt.find("定位  │  CLFServer 引擎") != std::string::npos);
+            expect(txt.find("分支  │  master") != std::string::npos);
+            expect(txt.find("tail ok") != std::string::npos);
+            expect(txt.find("| 项 | 内容 |") == std::string::npos);   // 非代码表去掉原外框
+            size_t sepCount = 0, pos = 0;
+            const std::string sep = "|---|---|";
+            while ((pos = txt.find(sep, pos)) != std::string::npos) { ++sepCount; pos += sep.size(); }
+            expect(sepCount == 1_ul);   // 唯一保留的是围栏代码内的原样表，不处理
+            expect(txt.find("| code | untouched |") != std::string::npos);
+            bool headerMuted = false;
+            for (const auto& l : lines)
+                if (l.m_text.find("项  │  内容") != std::string::npos && l.m_tone == CLFViewTone::Muted)
+                    headerMuted = true;
+            expect(headerMuted);
+        }
+        expect(b.m_copyText == std::string("| 项 | 内容 |\n|---|---|\n| 定位 | `CLFServer` 引擎 |\n| 分支 | master |\ntail **ok**\n```text\n| code | untouched |\n|---|---|\n```"));
     };
 
     "思考行可见性策略：legacy保持；rich默认compact隐藏噪声，Ctrl+T显式或Ctrl+O详细/verbose展开"_test = [] {

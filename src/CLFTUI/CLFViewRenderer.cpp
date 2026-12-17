@@ -115,13 +115,16 @@ std::string simplifyMarkdownInline(const std::string& raw) {
             ++strongMarks; ++i;
         }
     }
-    if (strongMarks < 2 || (strongMarks % 2) != 0) return raw;   // 未闭合保持原样
+    const bool removeStrong = strongMarks >= 2 && (strongMarks % 2) == 0;
     std::string out;
     out.reserve(raw.size());
     inlineCode = false;
     for (std::size_t i = 0; i < raw.size(); ++i) {
-        if (raw[i] == '`') { inlineCode = !inlineCode; out.push_back(raw[i]); continue; }
-        if (!inlineCode && raw[i] == '*' && i + 1 < raw.size() && raw[i + 1] == '*') {
+        if (raw[i] == '`') {
+            inlineCode = !inlineCode;   // 内联代码去掉反引号装饰，内容逐字保留
+            continue;
+        }
+        if (removeStrong && !inlineCode && raw[i] == '*' && i + 1 < raw.size() && raw[i + 1] == '*') {
             ++i;   // 跳过成对强强调标记，文字保留
             continue;
         }
@@ -153,6 +156,93 @@ std::string simplifyMarkdownLine(const std::string& raw) {
         }
     }
     return simplifyMarkdownInline(raw);
+}
+
+// Markdown管道表行：首尾|，内部单元格；转义\|按字面保留。
+bool splitMarkdownTableRow(const std::string& raw, std::vector<std::string>& cells) {
+    std::size_t b = 0, e = raw.size();
+    while (b < e && (raw[b] == ' ' || raw[b] == '\t')) ++b;
+    while (e > b && (raw[e - 1] == ' ' || raw[e - 1] == '\t')) --e;
+    if (e - b < 2u || raw[b] != '|' || raw[e - 1] != '|') return false;
+    cells.clear();
+    std::string cur;
+    for (std::size_t i = b + 1; i + 1 < e; ++i) {
+        if (raw[i] == '\\' && i + 2 < e && raw[i + 1] == '|') {
+            cur.push_back('|'); ++i; continue;
+        }
+        if (raw[i] == '|') {
+            while (!cur.empty() && (cur.front() == ' ' || cur.front() == '\t')) cur.erase(cur.begin());
+            while (!cur.empty() && (cur.back() == ' ' || cur.back() == '\t')) cur.pop_back();
+            cells.push_back(std::move(cur)); cur.clear();
+        } else cur.push_back(raw[i]);
+    }
+    while (!cur.empty() && (cur.front() == ' ' || cur.front() == '\t')) cur.erase(cur.begin());
+    while (!cur.empty() && (cur.back() == ' ' || cur.back() == '\t')) cur.pop_back();
+    cells.push_back(std::move(cur));
+    return !cells.empty();
+}
+
+bool isMarkdownTableSeparator(const std::vector<std::string>& cells) {
+    if (cells.empty()) return false;
+    for (const auto& cell : cells) {
+        if (cell.empty()) return false;
+        std::size_t i = 0; bool dash = false;
+        if (cell[i] == ':') ++i;
+        while (i < cell.size() && cell[i] == '-') { ++i; dash = true; }
+        if (i < cell.size() && cell[i] == ':') ++i;
+        if (i != cell.size() || !dash) return false;
+    }
+    return true;
+}
+
+std::string formatMarkdownTableRow(const std::vector<std::string>& cells) {
+    std::string out;
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        if (i) out += "  │  ";
+        out += simplifyMarkdownInline(cells[i]);
+    }
+    return out;
+}
+
+// 助手Markdown的保守显示清理（只返回绘制副本，不碰copyText原文）：
+// 围栏代码块原样；ATX标题/强强调/内联代码标记降噪；简单管道表去边框与
+// ---|---分隔行、保留“列  │  列”布局和表头Muted。未识别结构原样保留。
+std::vector<CLFViewLine> simplifyAssistantMarkdown(const std::vector<CLFViewLine>& rawLines) {
+    std::vector<CLFViewLine> out;
+    out.reserve(rawLines.size());
+    bool inFence = false;
+    for (std::size_t i = 0; i < rawLines.size(); ++i) {
+        const CLFViewLine& raw = rawLines[i];
+        if (isMarkdownFenceLine(raw.m_text)) {
+            inFence = !inFence;
+            out.push_back(raw);
+            continue;
+        }
+        if (!inFence) {
+            std::vector<std::string> head;
+            if (splitMarkdownTableRow(raw.m_text, head) && i + 1 < rawLines.size()) {
+                std::vector<std::string> sep;
+                if (splitMarkdownTableRow(rawLines[i + 1].m_text, sep)
+                    && sep.size() == head.size() && isMarkdownTableSeparator(sep)) {
+                    out.push_back(CLFViewLine{formatMarkdownTableRow(head), CLFViewTone::Muted});
+                    i += 2;
+                    for (; i < rawLines.size(); ++i) {
+                        std::vector<std::string> row;
+                        if (isMarkdownFenceLine(rawLines[i].m_text)
+                            || !splitMarkdownTableRow(rawLines[i].m_text, row)) {
+                            --i;   // 当前行不是表体，交还外层循环正常处理
+                            break;
+                        }
+                        out.push_back(CLFViewLine{formatMarkdownTableRow(row), rawLines[i].m_tone});
+                    }
+                    continue;
+                }
+            }
+        }
+        const std::string text = inFence ? raw.m_text : simplifyMarkdownLine(raw.m_text);
+        out.push_back(CLFViewLine{text, raw.m_tone});
+    }
+    return out;
 }
 
 // 把一段已经是纯文本的安全内容按行追加（用户/助手正文用）。
@@ -187,27 +277,17 @@ std::vector<CLFViewRenderedLine> CLFViewRenderer::render(
                 break;
             }
             case CLFViewBlockKind::Assistant: {
-                // 助手Markdown降噪：显示层简化标题/成对强强调；围栏代码内一行不改；
-                // copyText保持模型原文用于复制/落库，不改答案语义。
-                bool inFence = false;
-                if (!block.m_lines.empty()) {
-                    std::vector<CLFViewLine> display;
-                    display.reserve(block.m_lines.size());
-                    for (const auto& line : block.m_lines) {
-                        std::string text = line.m_text;
-                        if (isMarkdownFenceLine(text)) inFence = !inFence;
-                        else if (!inFence) text = simplifyMarkdownLine(text);
-                        display.push_back(CLFViewLine{std::move(text), line.m_tone});
-                    }
-                    appendBodyLines(out, display, std::string(), "", CLFViewTone::Normal, options);
-                } else {
-                    for (const auto& raw : splitRawLines(block.m_copyText)) {
-                        std::string text = raw;
-                        if (isMarkdownFenceLine(text)) inFence = !inFence;
-                        else if (!inFence) text = simplifyMarkdownLine(text);
-                        appendStyled(out, text, "", CLFViewTone::Normal, options);
-                    }
+                // 助手正文是主体：即使默认compact也按终端宽度完整换行，不再单行
+                // 截断丢尾部（运行实测截图修复）。Markdown只改显示副本，原文保留。
+                CLFViewRenderOptions bodyOptions = options;
+                bodyOptions.m_detailed = true;
+                std::vector<CLFViewLine> rawLines = block.m_lines;
+                if (rawLines.empty()) {
+                    for (const auto& raw : splitRawLines(block.m_copyText))
+                        rawLines.push_back(CLFViewLine{raw, CLFViewTone::Normal});
                 }
+                const auto display = simplifyAssistantMarkdown(rawLines);
+                appendBodyLines(out, display, std::string(), "", CLFViewTone::Normal, bodyOptions);
                 break;
             }
             case CLFViewBlockKind::CommandOutput: {

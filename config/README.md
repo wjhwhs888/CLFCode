@@ -120,7 +120,8 @@ CLFCode 自身的运行行为参数，**不传给 API**。
 - 缺 `ui` 节/字段保留默认（等价上表）。UI 配置只影响显示，不写会话/模型上下文。
 - `Ctrl+O`（rich）：同一 ViewStore compact/detailed 投影切换；`F2`（rich）：Active 任务面板；`/tasks`：只读同投影命令。三者不自造状态/终态，活动源为真实 SubagentManager + BackgroundShellManager；真实 subagent 只读 progress observer 与类型化终态通知 tap 已接入（详见上表/最新报告，运行中tokens未知等边界仍在）。
 - **默认主显示区降噪（rich compact）**：成功的低信号内部簿记 `todo_write`/`compress_context` 不追加独立工具卡（运行中/成功安静；失败/取消等异常必显），业务待办条仍显示；按 `Ctrl+O` 详细视图或 `ui.verbose=true` 仍可审计这些调用。`subagent` 标题只显示 `description` 短标签，不把 `prompt`/原始 JSON 搬进主显示区；未知工具原始对象无安全标量时只显示工具名。`todo_write`成功在Ctrl+O/verbose的详情由后端规范化todos生成`已完成/进行中/待办 · 内容`人话状态行（最多50项，超出提示另有N项），默认仍隐藏该工具卡；其它原始审计文本未做二次美化。
-- **助手Markdown轻量显示降噪**：rich最终答复显示时去掉ATX标题前导`#`与成对`**`粗体星号（文字保留），围栏代码块/内联反引号代码/未闭合星号/`__`标识不改；仅显示副本，copyText/原文/模型输入/落库保留。并非完整Markdown富文本，无新增粗体/颜色/表格/链接渲染。
+- **助手正文默认完整换行**：rich助手最终答复即使默认compact也按终端显示宽度自动换行，不再单行`…`截断丢尾，Ctrl+O/verbose同样完整无损；用户回显、工具标题/摘要仍保持紧凑省略。只改显示，不改原文/copyText。
+- **助手Markdown轻量显示降噪**：rich最终答复显示时去ATX标题前导`#`、成对`**`粗体星号、成对内联反引号外壳（内容保留）；简单管道表去外围`|`/`---|---`分隔噪声并以`列  │  列`显示、表头Muted；围栏代码块/未闭合星号/`__`标识/转义`\|`/围栏内伪表不改。仅显示副本，copyText/原文/模型输入/落库保留。并非完整Markdown富文本，无新增粗体/颜色/链接/动态列宽渲染。
 - **安全输入范围按需审计**：默认compact只保留短摘要/统计，不显示完整输入；按Ctrl+O详细或`ui.verbose=true`时在同卡以Muted `输入:`显示：execute_command完整command；search_content的pattern/directory/fileTypes；read_file的path/offset/limit；list_directory的path；echo的message；web_fetch仅METHOD url并显式提示headers/body不显示（不泄凭据/载荷）。总限2KiB、超限明示截断、多行对齐自动换行；subagent prompt/CUA/未知工具不填。`Ctrl+O`的search_content/list_directory详情用后端已解析明文content按真实行显示（不再铺转义raw JSON），默认compact仍只标题统计。
 - **execute_command 紧凑耗时**：默认 rich 工具标题在后端实测耗时已知（≥0ms）时追加 `· 1.4s`/`· 42ms` 等短字段，成功按退出码→耗时→行数/无输出排列；失败/取消实际耗时已知也显示；未知/fallback不造、不加行。其它工具未显示耗时。
 - **默认rich小diff高信号**：成功写操作且后端完整计数/着色样式对齐、总改动≤24、预览已含全部+/-改动时，默认compact直接显示diff hunk/上下文/+/−语义行（跳过与标题重复的灰色统计摘要）；大diff>24、截断、样式缺失或预览漏改动仅显示标题统计。仍非完整DiffCard（>24折叠/hunk导航/60行预算/锚定未做）。

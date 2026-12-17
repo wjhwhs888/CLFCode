@@ -10,6 +10,7 @@
 #include "CLFTUI/CLFTerminal.hpp"
 #include "CLFTUI/CLFTerminalEventAdapter.hpp"
 #include "CLFTUI/CLFViewTerminalAdapter.hpp"
+#include "CLFView/CLFViewText.hpp"
 #include "CLFTypes/CLFEvents.hpp"
 
 using namespace boost::ut;
@@ -193,7 +194,7 @@ const boost::ut::suite<"CLFViewTerminalAdapter"> tests = [] {
                && legacySnap.lines[0] == std::string("● thought legacy summary"));
     };
 
-    "Ctrl+O detailed 投影：同一 store 重渲染（块数/revision 不变），长文完整可见；再次切回 compact"_test = [] {
+    "助手正文默认compact已完整换行；Ctrl+O detailed 同store/revision重渲，纯助手转录不丢尾且两投影一致；切回恢复"_test = [] {
         CLFEventBus bus{false};
         CLFTerminal terminal;
         CLFViewTerminalAdapter adapter(&bus, &terminal, false);
@@ -203,10 +204,13 @@ const boost::ut::suite<"CLFViewTerminalAdapter"> tests = [] {
         send(bus, started("td", "hi"));
         send(bus, finished("td", longAnswer));
         const std::vector<std::string> compactLines = terminal.contentSnapshot().lines;
-        expect(compactLines.size() == 2_ul);
+        // 运行实测截图修复：用户短行1行 + 助手长文默认自动换行多行，尾部无损。
+        expect(compactLines.size() > 2_ul);
         const std::string compactJoined = compactLines.empty() ? "" :
             [&] { std::string s; for (const auto& l : compactLines) s += l + "\n"; return s; }();
-        expect(compactJoined.find("ZZZTAIL") == std::string::npos);   // 紧凑截断隐藏长尾
+        expect(compactJoined.find("ZZZTAIL") != std::string::npos);   // 默认compact不截助手正文尾部
+        expect(compactJoined.find("AAAAA") != std::string::npos);
+        for (const auto& l : compactLines) expect(CLF::CLFView::CLFViewText::displayWidth(l) <= 80);
         const std::size_t blocksBefore = adapter.store().blockCount();
         const auto revBefore = adapter.store().revision();
         expect(blocksBefore == 2_ul);
@@ -214,7 +218,7 @@ const boost::ut::suite<"CLFViewTerminalAdapter"> tests = [] {
         expect(adapter.toggleDetailed());
         expect(adapter.isDetailed());
         auto detailed = terminal.contentSnapshot().lines;
-        expect(detailed.size() > compactLines.size());   // 硬换行展开多行
+        expect(detailed == compactLines);   // 助手两投影均已完整换行；Ctrl+O仍重渲同一store
         std::string detailedJoined;
         for (const auto& l : detailed) detailedJoined += l + "\n";
         expect(detailedJoined.find("ZZZTAIL") != std::string::npos);   // 不丢尾
