@@ -47,6 +47,7 @@ bool sameBlock(const CLFViewBlock& a, const CLFViewBlock& b) {
         || a.m_collapsible != b.m_collapsible
         || a.m_defaultExpanded != b.m_defaultExpanded
         || a.m_compactHidden != b.m_compactHidden
+        || a.m_compactDetailVisible != b.m_compactDetailVisible
         || a.m_previewLines != b.m_previewLines
         || a.m_copyText != b.m_copyText
         || a.m_trusted != b.m_trusted
@@ -111,6 +112,7 @@ void CLFViewStore::enforceDetailBudget() {
             b.m_detailTruncated = true;
             b.m_detailTruncateReason = "单块上限";
             b.m_detailLines.clear();   // 详情文本已被裁剪；结构化着色行不得越过预算
+            b.m_compactDetailVisible = false;
         }
         total += b.m_copyText.size();
     }
@@ -122,6 +124,7 @@ void CLFViewStore::enforceDetailBudget() {
         total -= b.m_copyText.size();
         b.m_copyText.clear();
         b.m_detailLines.clear();
+        b.m_compactDetailVisible = false;
         b.m_detailTruncated = true;
         b.m_detailTruncateReason = "显示上限";
     }

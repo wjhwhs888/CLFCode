@@ -519,15 +519,26 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
                 b.m_detailLines.clear();
                 b.m_detailLines.reserve(meta.m_diffLines.size());
                 const bool stylesAligned = meta.m_diffLineStyles.size() == meta.m_diffLines.size();
+                int previewAdded = 0, previewRemoved = 0;
                 for (std::size_t i = 0; i < meta.m_diffLines.size(); ++i) {
                     CLFViewTone tone = CLFViewTone::Muted;
                     if (stylesAligned) {
                         if (meta.m_diffLineStyles[i] == 1) tone = CLFViewTone::Added;
                         else if (meta.m_diffLineStyles[i] == 2) tone = CLFViewTone::Removed;
                     }
+                    if (tone == CLFViewTone::Added) ++previewAdded;
+                    else if (tone == CLFViewTone::Removed) ++previewRemoved;
                     b.m_detailLines.push_back(CLFViewLine{
                         CLFViewText::sanitizeUntrusted(meta.m_diffLines[i]), tone});
                 }
+                // §3.2/13小diff是高信号默认例外：仅在后端计数完整、样式对齐且
+                // 预览已包含全部+/-改动（≤24）时允许compact绘制；上下文可有界
+                // 省略，但不得漏掉任何改动行却冒充完整小diff。
+                const int totalChanged = meta.m_diffAdded + meta.m_diffRemoved;
+                b.m_compactDetailVisible = !meta.m_diffTruncated && stylesAligned
+                    && meta.m_diffAdded >= 0 && meta.m_diffRemoved >= 0
+                    && totalChanged > 0 && totalChanged <= CLFUiLimits::kDiffFullMaxChanged
+                    && previewAdded == meta.m_diffAdded && previewRemoved == meta.m_diffRemoved;
                 b.m_detailTruncated = meta.m_diffTruncated;
                 if (meta.m_diffTruncated) b.m_detailTruncateReason = "后端截断";
             }

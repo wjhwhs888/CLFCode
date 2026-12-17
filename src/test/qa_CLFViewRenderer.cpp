@@ -452,7 +452,7 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         }
     };
 
-    "写操作 diff 详情按后端样式着色：Added 绿tone、Removed 红tone、摘要/context Muted；仅 detailed/verbose 显示"_test = [] {
+    "写操作小diff高信号默认可见：compact显示全部已含改动的Added/Removed/context tone并省重复灰摘要；detailed/verbose保留摘要"_test = [] {
         CLFUiProjector p;
         CLFViewStore store;
         projectInto(store, p, toolStarted("t-diff", "c-diff", "write_file", "src/a.cpp"));
@@ -479,8 +479,13 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
             }
             return false;
         };
+        expect(store.blocks()[0].m_compactDetailVisible);   // 1+1≤24且全部改动在预览中
         auto compact = CLFViewRenderer::render(store, CLFViewRenderOptions{80, false, false, false});
-        expect(joinLines(compact).find("+added line") == std::string::npos);
+        CLFViewTone compactTone = CLFViewTone::Normal;
+        expect(toneOf(compact, "+added line", compactTone)); expect(compactTone == CLFViewTone::Added);
+        expect(toneOf(compact, "-removed line", compactTone)); expect(compactTone == CLFViewTone::Removed);
+        expect(toneOf(compact, "context line", compactTone)); expect(compactTone == CLFViewTone::Muted);
+        expect(joinLines(compact).find("in 1 hunk") == std::string::npos);   // 标题已有统计，不重复灰摘要
         expect(joinLines(compact).find("RAWJSON") == std::string::npos);
         for (int mode = 0; mode < 2; ++mode) {
             CLFViewRenderOptions o; o.m_width = 80;
@@ -531,6 +536,59 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         projectInto(store, p, toolFinished("tq", "c-read", "read_file", CLFToolOutcome::Success));
         expect(joinLines(CLFViewRenderer::render(store, compact)).find("read_file") != std::string::npos);
         expect(store.blocks()[2].m_compactHidden == false);
+    };
+
+    "小diff默认例外边界：>24改动/预览遗漏任一改动/截断/样式未对齐→不开启compact详情，只留摘要；Ctrl+O仍按原文着色审计"_test = [] {
+        using CLF::CLFTypes::CLFToolOutcomeMeta;
+        auto projectedBlock = [](const CLFToolOutcomeMeta& meta, CLFViewStore& store) {
+            CLFUiProjector p;
+            projectInto(store, p, toolStarted("t-diff-limit", "c-diff-limit", "write_file", "a.txt"));
+            CLFAgentEvent ev;
+            ev.m_type = CLFEventType::ToolFinished;
+            ev.m_turnId = "t-diff-limit"; ev.m_callId = "c-diff-limit";
+            ev.m_name = "write_file"; ev.m_ok = true; ev.m_toolOutcome = meta;
+            projectInto(store, p, ev);
+            expect(store.blockCount() == 1_ul);
+            return store.blockCount() == 1_ul ? store.blocks()[0] : CLFViewBlock{};
+        };
+        CLFViewRenderOptions compact; compact.m_width = 120;
+        CLFViewRenderOptions detailed; detailed.m_width = 120; detailed.m_detailed = true;
+        {
+            CLFToolOutcomeMeta m; m.m_outcome = CLF::CLFTypes::CLFToolOutcome::Success;
+            m.m_diffAdded = 25; m.m_diffRemoved = 0; m.m_diffHunks = 1;
+            for (int i = 0; i < 25; ++i) { m.m_diffLines.push_back("+added-" + std::to_string(i)); m.m_diffLineStyles.push_back(1); }
+            CLFViewStore s; const auto b = projectedBlock(m, s);
+            expect(!b.m_compactDetailVisible);   // 25>24：完整DiffCard阈值未做，默认不铺开
+            const std::string c = joinLines(CLFViewRenderer::render(s, compact));
+            expect(c.find("+added-0") == std::string::npos);
+            expect(c.find("+25 -0") != std::string::npos);   // 高信号统计仍在标题
+            expect(joinLines(CLFViewRenderer::render(s, detailed)).find("+added-24") != std::string::npos);
+        }
+        {
+            CLFToolOutcomeMeta m; m.m_outcome = CLF::CLFTypes::CLFToolOutcome::Success;
+            m.m_diffAdded = 5; m.m_diffRemoved = 0; m.m_diffHunks = 2;
+            m.m_diffLines = {"+only-first", " context"}; m.m_diffLineStyles = {1, 3};
+            CLFViewStore s; const auto b = projectedBlock(m, s);
+            expect(!b.m_compactDetailVisible);   // 后端说5新增但预览只含1：不冒充完整小diff
+            expect(joinLines(CLFViewRenderer::render(s, compact)).find("+only-first") == std::string::npos);
+        }
+        {
+            CLFToolOutcomeMeta m; m.m_outcome = CLF::CLFTypes::CLFToolOutcome::Success;
+            m.m_diffAdded = 1; m.m_diffRemoved = 1; m.m_diffTruncated = true;
+            m.m_diffLines = {"+p", "-q"}; m.m_diffLineStyles = {1, 2};
+            CLFViewStore s; const auto b = projectedBlock(m, s);
+            expect(!b.m_compactDetailVisible);
+            expect(joinLines(CLFViewRenderer::render(s, compact)).find("+p") == std::string::npos);
+            expect(joinLines(CLFViewRenderer::render(s, detailed)).find("+p") != std::string::npos);
+        }
+        {
+            CLFToolOutcomeMeta m; m.m_outcome = CLF::CLFTypes::CLFToolOutcome::Success;
+            m.m_diffAdded = 1; m.m_diffRemoved = 0;
+            m.m_diffLines = {"+style-missing"};   // 对齐样式缺失→不能认证全部改动，仅摘要
+            CLFViewStore s; const auto b = projectedBlock(m, s);
+            expect(!b.m_compactDetailVisible);
+            expect(joinLines(CLFViewRenderer::render(s, compact)).find("+style-missing") == std::string::npos);
+        }
     };
 
     "思考行可见性策略：legacy保持；rich默认compact隐藏噪声，Ctrl+T显式或Ctrl+O详细/verbose展开"_test = [] {

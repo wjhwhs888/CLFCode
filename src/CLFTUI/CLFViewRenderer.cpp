@@ -171,6 +171,22 @@ std::vector<CLFViewRenderedLine> CLFViewRenderer::render(
                         appendStyled(out, line.m_text, "  ", line.m_tone, options);
                     }
                 }
+                // 默认compact的小diff高信号例外：只绘制Projector认证的完整小diff
+                // （全部+/-改动已含，≤24）。省略与标题重复的灰色计数摘要行；
+                // hunk/上下文及+/-改动保留语义tone。大diff/截断仍仅标题摘要。
+                if (!options.m_detailed && !options.m_verbose
+                    && block.m_compactDetailVisible && block.m_kind == CLFViewBlockKind::ToolInvocation) {
+                    for (const auto& dl : block.m_detailLines) {
+                        if (dl.m_tone == CLFViewTone::Muted) {
+                            std::size_t p = dl.m_text.find_first_not_of(" \t");
+                            if (p != std::string::npos && dl.m_text.compare(p, 4, "⎿ ") == 0
+                                && dl.m_text.find('+', p) != std::string::npos) {
+                                continue;   // 标题已有+N -N/耗时统计，默认不重复灰摘要
+                            }
+                        }
+                        appendStyled(out, dl.m_text, "  ", dl.m_tone, options);
+                    }
+                }
                 if ((options.m_detailed || options.m_verbose) && !block.m_copyText.empty()
                     && block.m_kind != CLFViewBlockKind::Assistant
                     && block.m_kind != CLFViewBlockKind::User) {

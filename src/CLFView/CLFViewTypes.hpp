@@ -115,6 +115,10 @@ struct CLFViewBlock {
     // 默认紧凑主显示区隐藏低信号成功簿记（todo_write/compress_context成功）；
     // Ctrl+O详细视图/ui.verbose仍可审计；失败/取消/不确定永不隐藏。普通对话默认false。
     bool m_compactHidden = false;
+    // 高信号小diff：成功写操作且后端完整计数与着色预览对齐、总改动≤24时，
+    // 默认compact主显示直接显示m_detailLines改动/上下文；大/截断/不完整预览
+    // 保持仅标题摘要，Ctrl+O/verbose照旧可审计。
+    bool m_compactDetailVisible = false;
     int m_previewLines = 0;
     std::string m_copyText;       // 已净化纯文本；不含宿主装饰
     bool m_trusted = false;       // 宿主生成的标题/状态为 true；工具原文为 false
