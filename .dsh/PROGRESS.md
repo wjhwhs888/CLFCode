@@ -5,6 +5,7 @@
 
 ## 当前阶段
 
+- **UI 线（延长重点主显示丰富度/降噪）：Round112稳定性复验——两次全量各出现不同非UI间歇（AsyncTask AB-10 / CUAProcess:507），第三次全绿**：HEAD`68d2ff4` clean，生产`f54ea35`。首全量83/84 exit8 11.75s仅qa_CLFAsyncTaskManager AB-10 line391 activeInCallback==1失败(19/339,338pass1fail)；隔离5/5 PASS。第二全量83/84 exit8 11.68s仅qa_CLFCuaWin32Process:507失败(23/293,292pass1fail)；wait3s隔离PASS。第三全量 **84/84 PASS11.66s exit0**（CUAProcess6.81s pass）。三次UI targets均过；未改测试/代码，无CUA调用。不能只报最后全绿/不能称稳定；新增 `.dsh/plans/test/报告-UI界面信息显示优化-Round112稳定性复验与非UI间歇.md` 完整记录，列三类非UI间歇建议独立治理。整体未完成active。
 - **UI 线（延长重点主显示丰富度/降噪）：Round96稳定性复验——再次记录非UI间歇 qa_CLFCuaWin32Process:507**：HEAD`f54ea35` clean；首次全量 **83/84 exit8 11.98s** 仅qa_CLFCuaWin32Process失败，type_text/独立泵测试line507 cursorAfter != cursorBefore（23tests/293 asserts，292 pass1fail），非本轮UI改动；首次立即隔离也失败，等待2s后隔离3/3 PASS，再全量 **84/84 PASS11.78s exit0**（该target6.87s pass）。未调用CUA/未动鼠标，未改测试/未删断言；与历史Round44同类外部光标敏感，根因未进一步归因，不写已修复或首次全绿无瑕。新增 `.dsh/plans/test/报告-UI界面信息显示优化-Round96间歇观察-CuaWin32Process.md`；与Round91 BackgroundShell BP-06观察分别保留。仅核验/文档无代码；整体目标未完成active。
 - **UI 线（延长重点主显示丰富度/降噪）：连续第八批——助手最终答复Markdown标题/粗体语法轻量显示降噪**：Renderer Assistant分支仅显示层清理：ATX1–6`#`前导/可选闭合去标记；内联代码外成对偶数`**`去星保留文字；三反引号围栏内原样、未闭合/`__`/单星号保持；围栏边界行保留；m_lines及无m_lines fallback同规则；不改block.m_lines/m_copyText原文/用户原文/模型输入/落库。**自动：build exit0；qa_CLFViewRenderer18 tests/341 asserts PASS（17/318→+1/+23）；全量ctest84/84 PASS11.86s exit0（本轮BackgroundShell过）、v0.13.1。真实rich smoke47**默认NO_COLOR local flash要求不调工具只原样输出Markdown：用户回显仍raw；真实助手显示`结论`/`这是 重点 与 \`code **保留**\` 文本`/`小节`/`- 列表项`，无`##`/粗体星号噪声；内联代码星号保留；/exit正常窗口关/进程0。证据 `testCLFCode/ui_test/results/rich-assistant-markdown-smoke-20261216/`（README+1png：assistant-heading-strong-cleaned-code-preserved）；报告 `.dsh/plans/test/报告-UI界面信息显示优化-助手Markdown轻量降噪.md`。**边界：真机仅标题/粗体/内联代码/列表；围栏/未闭合/下划线/fallback/copyText不改仅自动；非完整Markdown渲染器，不加粗/着色/斜体表格链接；Round91背景Shell间歇观察仍保留；整体未完成active。** 继续重点或收口。
 - **UI 线（延长重点主显示丰富度/降噪）：Round91七批核验——首次全量1个非UI间歇失败——首次全量1个非UI间歇失败，隔离12连过+全量复跑84/84**：get_goal active rev10 roundsStarted91/max120 armed。HEAD`3c3bb4f` clean==origin、v0.13.1、进程0/temp0、rich-* **39目录/79PNG**。Round91首次ctest **83/84** exit8：`qa_CLFBackgroundShell` BP-06(assert line814 wakeSawFinish false) 1/355 fail；立即隔离PASS、连续12次隔离PASS、全量复跑 **84/84 passed，11.74s** exit0。如实保留首次失败，不改无关测试/不抹去；怀疑落盘可见性/wake/test读取竞态未根因定位，列后续独立调查，不能称首次全绿无瑕。新增 `.dsh/plans/test/报告-UI界面信息显示优化-Round91核验与间歇观察.md` 汇总七批索引/最新计数/首次异常/剩余边界。本轮仅核验/文档，无代码/测试修改；整体目标未完成active不标complete。
@@ -147,6 +148,8 @@
 | 升级配置缺失字段补齐 | 已批准并执行 | 已批准并执行 | `test/archive/归档-报告-升级配置缺失字段补齐验证.md` | 已完成并验证（2026-12-16） |
 
 ## 验证基线与记录
+
+- **UI Round112稳定性复验/非UI间歇#3**：HEAD68d2ff4 clean。首全量83/84 exit8仅qa_CLFAsyncTaskManager AB-10:391 activeInCallback fail；隔离5/5 PASS。第二全量83/84 exit8仅qa_CLFCuaWin32Process:507 fail；wait3s隔离PASS。第三全量84/84 PASS11.66s exit0。未改测试/无代码/无CUA调用；三类非UI间歇分别保留建议独立治理，不称稳定/首次全绿无瑕。报告 `.dsh/plans/test/报告-UI界面信息显示优化-Round112稳定性复验与非UI间歇.md`。整体未完成active。
 
 - **UI Round96间歇观察#2**：HEADf54ea35 clean；首次ctest83/84 exit8仅qa_CLFCuaWin32Process line507 system cursor restore fail；立即隔离也失败，wait2s后隔离3/3 PASS，全量复跑84/84 PASS11.78s exit0。无CUA调用/无代码改动，未改测试；与历史Round44/Round91同类非UI间歇，根因未定仅记录。报告 `.dsh/plans/test/报告-UI界面信息显示优化-Round96间歇观察-CuaWin32Process.md`。整体未完成active。
 
