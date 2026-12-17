@@ -2,6 +2,7 @@
 
 - **基线**：v0.13.1；`37d649c`（已与 origin/master 同步，工作区干净）
 - **目的**：把设计 v1.2/测试 v1.0 的已落实现、真机/自动证据与未完成项放在一处，防止把部分实现误报为整体 PASS。
+- **Round62 更新**：V1-B list_directory加入后端返回条目数事实：ToolExecutor解析handler content `[DIR]/[FILE]`逐条计数→meta；Projector标题`· N 项`（truncated ≥N；空目录0；失败/非约定/未知不造）。qa_CLFToolExecutor16/228、qa_CLFUiProjector16/477、全量84/84 12.57s；真机`[OK] list_directory src/CLFView · 16 项`对照PowerShell16条。仅普通目录真机，其余自动；search_content等stats仍缺；无阶段PASS。见 `报告-UI界面信息显示优化-list_directory条目事实.md`。
 - **Round61 更新**：用户续做→max80 active；新增scheduler started/finished→AgentLoop逐工具progress（currentStep仅实际运行工具名、多工具completed/total逐工具推进；并行通知串行非递减）。qa_CLFAgentLoop52/40299（+2/+69，真实并行峰值2）连续5次PASS、全量84/84 14.05s；真机hookcheck F2实见`运行中·12s·等待模型·第2轮·最近活动0s前`→typed完成/F2空。多工具逐步仅自动Mock；BackgroundShell/tokens/错误重试等仍余。见 `报告-UI界面信息显示优化-多工具逐步进度observer.md`。
 - **Round55 更新**：仅测试补真实AgentLoop observer两轮正常mock的6事件精确序列（Starting→WaitingModel1→ExecutingTool echo0/1→1/1→WaitingModel2→Finalizing2；tokens-1/lastActivity非递减；清空observer不再上报），qa_CLFAgentLoop50/40230 PASS，全量84/84 11.75s；不替代真机每阶段截图/错误重试取消路径。见 `报告-UI界面信息显示优化-AgentLoop观察者阶段序列测试.md`。
 - **Round53 更新**：temp max_active4/autoWake off真机3条真实并发Completed：ActivityBar子代理3；F2三行真实progress按start升序（tripleA/B/C各自运行中·耗时·执行工具execute_command·第1轮·0/1步·最近活动）；三条typed完成顺序C(17s8188tok)→A(46s8089tok)→B(32s8097tok)各自正文不串无重复无legacy，F2空/活动条消失/无父自动合成。仅3条/off/NO_COLOR；4条/真实8行溢出/混终态/resume/重试未证。见 `报告-UI界面信息显示优化-三并发活动与通知真机.md`。

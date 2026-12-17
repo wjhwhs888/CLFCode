@@ -1269,6 +1269,39 @@ int countGetlineLines(const std::string& text) {
 // §13.1 read_file 事实：从原始 args（offset/limit）+ 已返回的 content 推导实际范围，
 // 不修改 handler 返回文本/模型可见内容。仅完整读取（offset<=0 && limit<=0）能
 // 可靠得到 totalLineCount；局部读取 total 保持 -1（不猜）。图片结果不算行文本。
+// list_directory：handler 成功 JSON 的 content 是后端逐条生成的 "[DIR]/[FILE] name\n"。
+// ToolExecutor 属后端域，只数已返回的条目行（不从模型文本猜）；每行恰一个实际返回项。
+// handler 当前无截断上限；如未来 JSON 带 truncated=true，则只显示下界 ≥N 不冒充完整。
+void enrichListDirectoryFacts(CLF::CLFTypes::CLFToolOutcomeMeta& meta,
+                              const std::string& resultJson) {
+    using namespace CLF::CLFTypes;
+    if (meta.m_outcome != CLFToolOutcome::Success) return;
+    try {
+        const auto res = nlohmann::json::parse(resultJson);
+        if (!res.is_object() || !res.value("success", false)
+            || !res.contains("content") || !res["content"].is_string()) return;
+        const std::string content = res["content"].get<std::string>();
+        int count = 0;
+        std::size_t pos = 0;
+        while (pos < content.size()) {
+            const std::size_t nl = content.find('\n', pos);
+            const std::string_view line(content.data() + pos,
+                (nl == std::string::npos ? content.size() : nl) - pos);
+            if (line.rfind("[DIR]  ", 0) == 0 || line.rfind("[FILE] ", 0) == 0) ++count;
+            if (nl == std::string::npos) break;
+            pos = nl + 1;
+        }
+        // 非空但没有任何handler约定条目前缀→不冒充0项/完整解析，保留未知。
+        if (!content.empty() && count == 0) return;
+        const bool truncated = res.value("truncated", false);
+        meta.m_listEntryCount = count;
+        meta.m_listTruncated = truncated;
+        // 已完整解析实际返回的条目清单：计数本身精确；若 truncated 只作 ≥N 下界。
+        meta.m_listCountsComplete = true;
+    } catch (...) {
+    }
+}
+
 void enrichReadFileFacts(CLF::CLFTypes::CLFToolOutcomeMeta& meta,
                          const std::string& argsJson,
                          const std::string& resultContent,
@@ -1362,6 +1395,9 @@ CLFToolExecutor::FinalizeOutcome CLFToolExecutor::finalize(
                             !out.result.m_images.empty());
         if (call.m_name == "web_fetch") {
             enrichWebFetchFacts(outcomeMeta, out.result.m_content);
+        }
+        if (call.m_name == "list_directory" && toolOk) {
+            enrichListDirectoryFacts(outcomeMeta, out.result.m_content);
         }
         // 写操作 diff 事实：仅成功且 prepare 已产生预览时复制后端统计/安全文本行；
         // 截断的预览只保留已截断标记，不用于精确完整摘要。无预览时保持 -1/空。

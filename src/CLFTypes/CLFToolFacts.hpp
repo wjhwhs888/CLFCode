@@ -105,6 +105,11 @@ struct CLFToolOutcomeMeta {
     bool m_readContentKnown = false;          // 成功文本读取已解析到 m_readContent（空文件也 true）
     std::string m_readContent;                // 原始已返回正文（未再解析；详情展示时净化/受预算）
 
+    // —— list_directory 专属（§13.1；成功解析到 handler 返回内容时填充；否则 -1/false）——
+    int m_listEntryCount = -1;                // 后端实际返回条目数（文件+目录按返回行）；-1未知
+    bool m_listTruncated = false;             // handler 声明结果不完整（若未来提供 truncated）
+    bool m_listCountsComplete = false;        // 已成功解析后端返回的完整条目清单
+
     // —— 写操作 diff 事实（write_file/edit_file；成功且有预览时填充；否则 -1/空/false）——
     // 仅复制后端已生成的安全预览行（已脱敏/截断）；不在此解析原始文件内容。
     int m_diffAdded = -1;                     // 新增行数；-1=未知/不适用

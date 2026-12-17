@@ -383,6 +383,15 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
             }
         }
 
+        // list_directory 正式摘要（§13.1）：仅后端成功解析出的实际返回条目数；
+        // 后端声明 truncated 时只用 ≥N 下界，不当完整总数；未知/失败省略不造。
+        if (name == "list_directory" && meta.m_outcome == CLFToolOutcome::Success
+            && meta.m_listEntryCount >= 0 && meta.m_listCountsComplete) {
+            b.m_title += meta.m_listTruncated
+                ? " · ≥" + std::to_string(meta.m_listEntryCount) + " 项"
+                : " · " + std::to_string(meta.m_listEntryCount) + " 项";
+        }
+
         // web_fetch 正式摘要：HTTP 状态/实际接收 body 大小/库标记的截断/二进制。
         // target 为请求 URL 的截断安全摘要（不是重定向后的最终 URL，不冒充）。
         if (name == "web_fetch" && meta.m_outcome == CLFToolOutcome::Success) {

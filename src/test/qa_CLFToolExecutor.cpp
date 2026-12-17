@@ -922,6 +922,71 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
             }
         }
     };
+
+    "UI-FACTS list_directory：仅成功解析后端[DIR]/[FILE]条目；空目录0、混合计数、截断标记、失败/非约定内容不造"_test = [] {
+        using CLF::CLFTypes::CLFAgentEvent;
+        using CLF::CLFTypes::CLFToolOutcome;
+        struct Captured { std::vector<CLFAgentEvent> finished; std::vector<CLF::CLFCore::CLFToolResult> results; };
+        auto runList = [](const std::string& resultJson) -> Captured {
+            std::vector<CLFTool> tools;
+            CLFTool t;
+            t.m_name = "list_directory";
+            t.m_risk = CLF::CLFCore::CLFToolRisk::Read;
+            t.m_isRead = true;
+            t.m_handler = [resultJson](const std::string&) { return resultJson; };
+            tools.push_back(t);
+            MockOutput out; std::atomic<int> thinkingSec{5}; CLF::CLFCore::ToolStats stats;
+            auto h = makeExecutor(tools, out, thinkingSec, stats);
+            Captured cap;
+            auto sub = h.bus.subscribe([&](const CLFAgentEvent& ev) {
+                if (ev.m_type == CLF::CLFTypes::CLFEventType::ToolFinished) cap.finished.push_back(ev);
+            }, CLF::CLFTypes::ChannelPolicy::Lossless);
+            CLF::CLFCore::CLFToolCall call;
+            call.m_id = "call-list"; call.m_name = "list_directory"; call.m_arguments = R"({"path":"src"})";
+            cap.results = h.execute({call});
+            sub.unsubscribe();
+            return cap;
+        };
+        {
+            std::string json = R"({"success":true,"content":"[DIR]  sub\n[FILE] a.cpp\n[FILE] 中文名.txt\n"})";
+            auto c = runList(json);
+            expect(c.finished.size() == 1_ul && c.finished[0].m_toolOutcome.has_value());
+            if (!c.finished.empty() && c.finished[0].m_toolOutcome) {
+                const auto& m = *c.finished[0].m_toolOutcome;
+                expect(m.m_outcome == CLFToolOutcome::Success);
+                expect(m.m_listEntryCount == 3);
+                expect(m.m_listCountsComplete);
+                expect(!m.m_listTruncated);
+            }
+            expect(c.results.size() == 1_ul && c.results[0].m_content == json);   // handler JSON原样不改模型可见
+        }
+        {
+            auto c = runList(R"({"success":true,"content":""})");
+            expect(c.finished[0].m_toolOutcome.has_value());
+            if (c.finished[0].m_toolOutcome) {
+                expect(c.finished[0].m_toolOutcome->m_listEntryCount == 0);   // 真空目录合法0项
+                expect(c.finished[0].m_toolOutcome->m_listCountsComplete);
+            }
+        }
+        {
+            auto c = runList(R"({"success":true,"content":"[DIR]  a\n[FILE] b\n","truncated":true})");
+            if (c.finished[0].m_toolOutcome) {
+                expect(c.finished[0].m_toolOutcome->m_listEntryCount == 2);
+                expect(c.finished[0].m_toolOutcome->m_listTruncated);
+                expect(c.finished[0].m_toolOutcome->m_listCountsComplete);   // 返回清单已解析，仅作≥N下界
+            }
+        }
+        for (const std::string& json : {std::string(R"({"success":false,"error":"Not a directory"})"),
+                                         std::string(R"({"success":true,"content":"garbage-not-list-format"})")}) {
+            auto c = runList(json);
+            expect(c.finished[0].m_toolOutcome.has_value());
+            if (c.finished[0].m_toolOutcome) {
+                expect(c.finished[0].m_toolOutcome->m_listEntryCount == -1);
+                expect(!c.finished[0].m_toolOutcome->m_listCountsComplete);
+                expect(!c.finished[0].m_toolOutcome->m_listTruncated);
+            }
+        }
+    };
 };
 
 int main() {}

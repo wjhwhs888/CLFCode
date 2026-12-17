@@ -982,6 +982,31 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
         b = produce(-1, -1, false, false);   // 缺失字段全部省略，不造 0/200
         expect(b.m_title == std::string("✓ web_fetch https://example.com/docs"));
     };
+
+    "list_directory 正式摘要：后端解析的实际返回条目数；truncated→≥N下界；未知/失败省略不造"_test = [] {
+        auto produce = [](int count, bool truncated, bool complete) -> CLFViewBlock {
+            CLFUiProjector p;
+            p.project(toolStarted("t-list", "c-list", "list_directory", "src"));
+            CLFAgentEvent ev = toolFinished("t-list", "c-list", "list_directory", true);
+            CLF::CLFTypes::CLFToolOutcomeMeta m;
+            m.m_outcome = CLF::CLFTypes::CLFToolOutcome::Success;
+            m.m_listEntryCount = count;
+            m.m_listTruncated = truncated;
+            m.m_listCountsComplete = complete;
+            ev.m_toolOutcome = m;
+            ev.m_summary = R"({"success":true,"content":"RAWJSON-MUST-NOT-SHOW"})";
+            auto out = p.project(ev);
+            expect(out.size() == 1_ul);
+            return out.empty() ? CLFViewBlock{} : out[0].m_block;
+        };
+        expect(produce(3, false, true).m_title == std::string("✓ list_directory src · 3 项"));
+        expect(produce(2, true, true).m_title == std::string("✓ list_directory src · ≥2 项"));
+        expect(produce(0, false, true).m_title == std::string("✓ list_directory src · 0 项"));   // 真空目录合法0
+        expect(produce(-1, false, false).m_title == std::string("✓ list_directory src"));
+        expect(produce(9, false, false).m_title == std::string("✓ list_directory src"));   // 计数未知/未完成不造
+        for (const auto& b : {produce(3, false, true), produce(-1, false, false)})
+            expect(b.m_lines.empty());   // compact不内联目录原文/表单仍摘要
+    };
 };
 
 int main() {}
