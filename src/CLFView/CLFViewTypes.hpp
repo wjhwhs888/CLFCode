@@ -153,7 +153,7 @@ struct CLFViewEvent {
 // 设计 §3.3/§13.2/§13.5 的固定阈值/上限（CLFUiLimits v1）。
 struct CLFUiLimits {
     static constexpr int kCompactCommandInlineLines = 2;   // v1旧阈值保留兼容；新呈现用下行预算
-    static constexpr int kCompactCommandPreviewLines = 8;  // 用户确认样式：主命令/绿色结果/浅色摘要默认预览上限
+    static constexpr int kCompactCommandPreviewLines = 4;  // 用户2026-12-17修订：浅色摘要默认最多4行，8行过长
     static constexpr int kFailurePreviewLines = 3;
     static constexpr int kDiffFullMaxChanged = 24;   // C≤24 全显
     static constexpr int kDiffHeadChanged = 12;      // C>24 前 12

@@ -15,6 +15,7 @@
 #include "CLFTUI/CLFClipboard.hpp"
 #include "CLFTUI/CLFCommandDispatcher.hpp"
 #include "CLFTUI/CLFInputHandler.hpp"
+#include "CLFTUI/CLFInputWrap.hpp"
 #include "CLFTUI/CLFPasteCoalescer.hpp"
 #include "CLFTUI/CLFReplView.hpp"
 #include "CLFTUI/CLFSelectionModel.hpp"
@@ -351,12 +352,44 @@ int CLFRepl::run() {
         int cursorPosValue = 0;
         ftxui::Ref<int> cursorPos(&cursorPosValue);
         inputOpt.cursor_position = cursorPos;  // ↑/↓ 历史导航需要光标位置
-        // 自定义渲染：去除聚焦时的背景色
-        inputOpt.transform = [](ftxui::InputState state) {
-            return state.element;
-        };
-
         std::string inputText;
+        // 自定义渲染：去除聚焦时的背景色；同时为超过终端宽度的单行做显示层软换行。
+        // 输入模型仍是原始inputText/cursorPosValue：不插入实际换行、不提交额外字符。
+        // 未超宽（含普通显式Ctrl+N多行）继续用FTXUI原state.element，保持其选区等细节。
+        inputOpt.transform = [&inputText, &cursorPosValue](ftxui::InputState state) -> ftxui::Element {
+            if (inputText.empty()) return state.element;
+            const int termW = CLFTerminal::getTerminalWidth();
+            if (termW <= 1) return state.element;   // 宽度未知时保留原生横向滚动
+            const CLFInputDisplayLayout layout =
+                layoutInputDisplay(inputText, cursorPosValue, std::max(1, termW - 1));
+            if (!layout.m_softWrapped) return state.element;
+            ftxui::Elements rows;
+            rows.reserve(layout.m_rows.size());
+            for (std::size_t r = 0; r < layout.m_rows.size(); ++r) {
+                const auto& row = layout.m_rows[r];
+                if (static_cast<int>(r) != layout.m_cursorRow) {
+                    rows.push_back(ftxui::text(row.m_text));
+                    continue;
+                }
+                if (layout.m_cursorBegin == layout.m_cursorEnd) {
+                    ftxui::Element tail = ftxui::text(" ");
+                    if (state.focused) tail = tail | ftxui::focusCursorBar;
+                    rows.push_back(ftxui::hbox({ftxui::text(row.m_text), std::move(tail)}) | ftxui::xflex);
+                    continue;
+                }
+                ftxui::Elements segments;
+                if (layout.m_cursorBegin > 0)
+                    segments.push_back(ftxui::text(row.m_text.substr(0, layout.m_cursorBegin)));
+                ftxui::Element glyph = ftxui::text(
+                    row.m_text.substr(layout.m_cursorBegin, layout.m_cursorEnd - layout.m_cursorBegin));
+                if (state.focused) glyph = glyph | ftxui::focusCursorBar;
+                segments.push_back(std::move(glyph));
+                if (layout.m_cursorEnd < static_cast<int>(row.m_text.size()))
+                    segments.push_back(ftxui::text(row.m_text.substr(layout.m_cursorEnd)));
+                rows.push_back(ftxui::hbox(std::move(segments)) | ftxui::xflex);
+            }
+            return ftxui::vbox(std::move(rows)) | ftxui::frame;
+        };
         // 拖选复制（2026-09-23 输入框 copy-on-select）：与显示区同机制同
         // 手感——左键拖选 → 反色高亮 → 松手自动复制，消除"一个界面两套
         // 复制逻辑"；键盘 Ctrl+C 继续作"busy 中断"用，互不冲突

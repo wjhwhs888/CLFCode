@@ -608,8 +608,8 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
             return out.empty() ? CLFViewBlock{} : out[0].m_block;
         };
 
-        // 成功 exit0，stdout 3 个非空行：按用户确认的参考样式，默认浅色摘要
-        // 预览最多8行（旧≤2阈值已被新呈现预算替代），状态行仍显示退出码/行数。
+        // 成功 exit0，stdout 3 个非空行：用户修订后默认浅色摘要最多4行，
+        // 3行全部显示；状态行仍显示退出码/行数。
         CLFViewBlock b = produce(CLFToolOutcome::Success, CLFToolFailureKind::None,
                                  std::optional<int>(0), "line1\nline2\nline3\n", 3, "", 0);
         expect(b.m_status == CLFViewBlockStatus::Ok);
@@ -620,11 +620,11 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
         expect(b.m_lines.size() == 3_ul && b.m_summaryHiddenLines == 0);
         expect(b.m_actionText == std::string("⚙ execute_command echo hi"));
 
-        // 9行输出：默认摘要只显示前8行，明确余1行由Ctrl+O展开（数据仍全保留在详情）。
+        // 9行输出：用户修订默认摘要只显示前4行，明确余5行由Ctrl+O展开（数据仍全保留）。
         b = produce(CLFToolOutcome::Success, CLFToolFailureKind::None,
                     std::optional<int>(0), "1\n2\n3\n4\n5\n6\n7\n8\n9\n", 9, "", 0);
-        expect(b.m_lines.size() == 8_ul && b.m_lines[7].m_text == std::string("8"));
-        expect(b.m_summaryHiddenLines == 1);
+        expect(b.m_lines.size() == 4_ul && b.m_lines[3].m_text == std::string("4"));
+        expect(b.m_summaryHiddenLines == 5);
         expect(b.m_lines[0].m_tone == CLFViewTone::Muted);   // 浅色摘要
         expect(contains(b.m_copyText, "9\n"));
 

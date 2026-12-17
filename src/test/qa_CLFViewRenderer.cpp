@@ -884,7 +884,7 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         expect(b.m_copyText == std::string("| 项 | 内容 |\n|---|---|\n| 定位 | `CLFServer` 引擎 |\n| 分支 | master |\ntail **ok**\n```text\n| code | untouched |\n|---|---|\n```"));
     };
 
-    "用户确认三层工具卡：明亮主命令→绿色结果行→Muted浅色摘要预览8行，余行折叠提示仅compact；Ctrl+O完整展开不重复"_test = [] {
+    "用户修订三层工具卡：明亮主命令→绿色结果行→Muted浅色摘要仅前4行，余6行折叠提示仅compact；Ctrl+O完整展开不重复"_test = [] {
         using CLF::CLFTypes::CLFToolOutcomeMeta;
         CLFViewStore s; CLFUiProjector p;
         projectInto(s, p, toolStarted("t3l", "c3l", "execute_command", "echo loop"));
@@ -899,7 +899,7 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         projectInto(s, p, ev);
         expect(s.blockCount() == 1_ul);
         if (s.blockCount() != 1_ul) return;
-        expect(s.blocks()[0].m_lines.size() == 8_ul && s.blocks()[0].m_summaryHiddenLines == 2);
+        expect(s.blocks()[0].m_lines.size() == 4_ul && s.blocks()[0].m_summaryHiddenLines == 6);
         auto compact = CLFViewRenderer::render(s, CLFViewRenderOptions{120, false, false, false});
         const std::string cj = joinLines(compact);
         auto findTone = [&](const std::vector<CLFViewRenderedLine>& ls, const std::string& needle) {
@@ -909,10 +909,10 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         expect(findTone(compact, "⚙ execute_command echo loop") == CLFViewTone::Normal);
         expect(findTone(compact, "✓ execute_command echo loop · 退出 0 · 10 行") == CLFViewTone::Success);
         expect(findTone(compact, "  out-1") == CLFViewTone::Muted);
-        expect(findTone(compact, "  out-8") == CLFViewTone::Muted);
-        expect(cj.find("out-9") == std::string::npos);       // 默认摘要预算外
-        expect(findTone(compact, "… +2 行 · Ctrl+O 展开") == CLFViewTone::Muted);
-        // detailed/verbose：主命令/绿色结果仍各一份；完整stdout全部可见且不重复前8行或折叠提示。
+        expect(findTone(compact, "  out-4") == CLFViewTone::Muted);
+        expect(cj.find("out-5") == std::string::npos);       // 默认摘要预算外（用户：4行）
+        expect(findTone(compact, "… +6 行 · Ctrl+O 展开") == CLFViewTone::Muted);
+        // detailed/verbose：主命令/绿色结果仍各一份；完整stdout全部可见且不重复前4行或折叠提示。
         for (int mode = 0; mode < 2; ++mode) {
             CLFViewRenderOptions o; o.m_width = 120;
             if (mode == 0) o.m_detailed = true; else o.m_verbose = true;
@@ -926,12 +926,13 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
                     && l.m_text.find("out-10") == std::string::npos) ++out1Count;
             }
             expect(actionCount == 1 && titleCount == 1 && out1Count == 1);
-            expect(fj.find("out-8") != std::string::npos && fj.find("out-9") != std::string::npos && fj.find("out-10") != std::string::npos);
+            expect(fj.find("out-4") != std::string::npos && fj.find("out-5") != std::string::npos
+                   && fj.find("out-9") != std::string::npos && fj.find("out-10") != std::string::npos);
             expect(fj.find("Ctrl+O 展开") == std::string::npos);   // 已完整显示，无假折叠提示
         }
     };
 
-    "diff显示贴参考图：后端行号预览→整行绿色`+ 新`/红色`- 旧`/灰色上下文；hunk保留；compact/detailed同样去行号噪声"_test = [] {
+    "用户回退diff样式：恢复后端原行号预览`2 + BETA`/`2 - beta`与上下文数字，红绿tone保留；compact仍不重复灰摘要"_test = [] {
         CLFViewBlock b;
         b.m_blockId = "tool:cdiff"; b.m_turnId = "tdiff"; b.m_callId = "cdiff";
         b.m_kind = CLFViewBlockKind::ToolInvocation;
@@ -954,11 +955,10 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
             if (mode == 0) o.m_detailed = true; else o.m_verbose = true;
             auto lines = CLFViewRenderer::render(std::vector<CLFViewBlock>{b}, o);
             const std::string txt = joinLines(lines);
-            expect(txt.find("  + BETA") != std::string::npos);
-            expect(txt.find("  - beta") != std::string::npos);
-            expect(txt.find("    alpha") != std::string::npos);
-            expect(txt.find("2 + BETA") == std::string::npos);
-            expect(txt.find("2 - beta") == std::string::npos);
+            // 用户明确要求：按原先显示行数，行号不要去掉；恢复后端原预览。
+            expect(txt.find("    2 + BETA") != std::string::npos);
+            expect(txt.find("    2 - beta") != std::string::npos);
+            expect(txt.find("    1   alpha") != std::string::npos);
             expect(txt.find("@@ -1 +1 @@") != std::string::npos);
             CLFViewTone tone = CLFViewTone::Normal;
             for (const auto& l : lines) if (l.m_text.find("+ BETA") != std::string::npos) tone = l.m_tone;
@@ -970,8 +970,8 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         const std::string c = joinLines(compact);
         expect(c.find("⚙ edit_file src/a.cpp") != std::string::npos);
         expect(c.find("✓ edit_file src/a.cpp · +1 -1 · 1 hunk") != std::string::npos);
-        expect(c.find("  + BETA") != std::string::npos && c.find("  - beta") != std::string::npos);
-        expect(c.find("2 + BETA") == std::string::npos);
+        expect(c.find("    2 + BETA") != std::string::npos && c.find("    2 - beta") != std::string::npos);
+        expect(c.find("    1   alpha") != std::string::npos);
         expect(c.find("+1 -1 in 1 hunk") == std::string::npos);   // 默认不与标题重复灰摘要
         // copyText仍原始带行号后端明文，不改原文/复制载荷。
         expect(b.m_copyText.find("    2 + BETA") != std::string::npos);

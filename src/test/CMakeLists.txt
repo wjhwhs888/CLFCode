@@ -138,6 +138,7 @@ clf_add_test(qa_CLFPasteCoalescer   clf_core clf_tui)
 clf_add_test(qa_CLFSelectionModel   clf_core clf_tui)
 clf_add_test(qa_CLFScrollView       clf_core clf_tui)
 clf_add_test(qa_CLFInputRender      clf_core clf_tui)
+clf_add_test(qa_CLFInputWrap        clf_core clf_tui)
 clf_add_test(qa_CLFTipsBar          clf_core clf_tui)
 
 # —— clf_core + clf_capabilities ——

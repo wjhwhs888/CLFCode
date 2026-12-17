@@ -212,6 +212,7 @@ add_library(clf_tui STATIC
     CLFTUI/CLFCommands.cpp
     CLFTUI/CLFConfirmBar.cpp
     CLFTUI/CLFInputHandler.cpp
+    CLFTUI/CLFInputWrap.cpp
     CLFTUI/CLFPasteCoalescer.cpp
     CLFTUI/CLFRepl.cpp
     CLFTUI/CLFReplView.cpp
