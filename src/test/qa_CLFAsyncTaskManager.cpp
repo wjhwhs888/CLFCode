@@ -278,6 +278,9 @@ const boost::ut::suite<"CLFAsyncTaskManager"> tests = [] {
         expect(mgr.launch(simpleSpec([&](CLFAsyncTaskContext& ctx) {
             runningFinishReturned = ctx.finish(CLFAsyncTaskStatus::Running, "invalid", nullptr);
         }), id, err));
+        // launcher 的无效 finish 返回后，runTask 的 "never finished" 兜底才会把任务
+        // 置为终态；不能仅以 waitForIdle 证明 lambda 末尾的写回已经发生。
+        expect(waitUntil([&] { return !runningFinishReturned.load(); }));
         mgr.waitForIdle();
         expect(!runningFinishReturned.load());
         batch = mgr.takeCompletions();
@@ -290,11 +293,17 @@ const boost::ut::suite<"CLFAsyncTaskManager"> tests = [] {
     "AB-07 显式 Failed 与重复 finish 只生效一次"_test = [] {
         CLFAsyncTaskManager mgr(4);
         std::atomic<bool> first{false}, second{false};
+        std::atomic<bool> workReturned{false};
         std::string id, err;
         expect(mgr.launch(simpleSpec([&](CLFAsyncTaskContext& ctx) {
             first = ctx.finish(CLFAsyncTaskStatus::Failed, "explicit-fail", nullptr);
             second = ctx.finish(CLFAsyncTaskStatus::Completed, "late-success", nullptr);
+            workReturned = true;
         }), id, err));
+        // ctx.finish() 在 worker 执行 finishTask 内就把 phase 置 Terminal 并通知
+        // waitForIdle；但 finish 返回后人才赋值 first/second。须等 work 本体完成，
+        // 否则高负载下 waitForIdle 可以先返回，first 仍为初始值 false。
+        expect(waitUntil([&] { return workReturned.load(); }));
         mgr.waitForIdle();
         expect(first.load());
         expect(!second.load());
@@ -316,7 +325,7 @@ const boost::ut::suite<"CLFAsyncTaskManager"> tests = [] {
         CLFAsyncTaskInfo terminalInfo;
         int terminalCalls = 0;
         std::atomic<bool> started{false};
-        std::atomic<bool> finishReturned{true};
+        std::atomic<bool> finishReturned{false};
         auto res = std::make_shared<TestResult>("should-not-deliver");
         CLFAsyncTaskSpec spec = simpleSpec([&](CLFAsyncTaskContext& ctx) {
             started = true;
@@ -333,6 +342,9 @@ const boost::ut::suite<"CLFAsyncTaskManager"> tests = [] {
         expect(mgr.launch(spec, id, err));
         expect(waitUntil([&] { return started.load(); }));
         expect(mgr.cancel(id, "kill"));
+        // 同 AB-07：finishReturned 是 ctx.finish() 返回后 worker 的写回，
+        // waitForIdle 只等 phase==Terminal，不等该写回。等待它被写为 true。
+        expect(waitUntil([&] { return finishReturned.load(); }));
         mgr.waitForIdle();
         expect(finishReturned.load());
         expect(mgr.takeCompletions().empty());
@@ -375,6 +387,7 @@ const boost::ut::suite<"CLFAsyncTaskManager"> tests = [] {
         std::atomic<int> handlerCalls{0};
         std::atomic<int> activeInCallback{-1};
         std::atomic<bool> started{false};
+        std::atomic<bool> allowFinish{false};
         std::string id, err;
         expect(mgr.launch(simpleSpec([&](CLFAsyncTaskContext& ctx) {
             ctx.setCancelHandler([&] {
@@ -383,6 +396,10 @@ const boost::ut::suite<"CLFAsyncTaskManager"> tests = [] {
             });
             started = true;
             while (!ctx.cancelRequested()) std::this_thread::sleep_for(1ms);
+            // 取消处理器在 cancel() 返回前已同步锁外调用；在断言其 activeCount
+            // 重入结果前，worker 不得抢先 finish 把状态切到终态（否则是测试竞态，
+            // 并非回调内重入失败）。
+            while (!allowFinish.load()) std::this_thread::sleep_for(1ms);
             ctx.finish(CLFAsyncTaskStatus::Cancelled, "self", nullptr);
         }), id, err));
         expect(waitUntil([&] { return started.load(); }));
@@ -391,6 +408,7 @@ const boost::ut::suite<"CLFAsyncTaskManager"> tests = [] {
         expect(activeInCallback.load() == 1);   // 回调锁外可重入查询
         expect(!mgr.cancel(id, "kill"));
         expect(handlerCalls.load() == 1);
+        allowFinish = true;
         mgr.waitForIdle();
         expect(mgr.takeCompletions().empty());
 
@@ -654,7 +672,9 @@ const boost::ut::suite<"CLFAsyncTaskManager"> tests = [] {
         mgr.discardCompletions();
         expect(!mgr.hasCompletions());
         expect(!mgr.hasPendingWork());
-        expect(wakeCount.load() == 1);   // discard 不唤醒
+        // waitForIdle 只保证 activeCount==0；wake 是解锁后独立调用，须等待其完成。
+        expect(waitUntil([&] { return wakeCount.load() == 1; }));   // 仅完成任务一次
+        expect(wakeCount.load() == 1);
     };
 
     "AB-16 析构：取消运行中任务并 join，不挂起；再次显式调用幂等"_test = [] {

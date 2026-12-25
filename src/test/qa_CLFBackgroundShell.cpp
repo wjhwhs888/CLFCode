@@ -393,7 +393,7 @@ const boost::ut::suite<"CLFBackgroundShell"> tests = [] {
             CLFBackgroundShellOptions o = baseOpts();
             std::atomic<bool> started{false};
             std::atomic<bool> sawCancel{false};
-            int wakeCount = 0;
+            std::atomic<int> wakeCount{0};
             CLFBackgroundShellManager mgr(o, [&](const CLFExecSpec&, const std::function<bool()>& cancel) {
                 started = true;
                 while (!cancel()) std::this_thread::sleep_for(1ms);
@@ -423,7 +423,7 @@ const boost::ut::suite<"CLFBackgroundShell"> tests = [] {
                 while (!release.load()) std::this_thread::sleep_for(1ms);
                 return makeResult(0, "looks-success");
             });
-            int wakeCount = 0;
+            std::atomic<int> wakeCount{0};
             mgr.setWakeCallback([&] { ++wakeCount; });
             std::string id, err;
             expect(mgr.launch("echo ignore-cancel", "", id, err));
@@ -503,7 +503,7 @@ const boost::ut::suite<"CLFBackgroundShell"> tests = [] {
     };
 
     "BS-09 fake runner 抛异常→Failed detail exception，无 result，入队/wake 仍工作"_test = [] {
-        int wakeCount = 0;
+        std::atomic<int> wakeCount{0};
         CLFBackgroundShellManager mgr(baseOpts(), [](const CLFExecSpec&, const std::function<bool()>&)
                                            -> CLFExecResult {
             throw std::runtime_error("runner-boom");
@@ -566,7 +566,7 @@ const boost::ut::suite<"CLFBackgroundShell"> tests = [] {
         CLFTest::CLFTestTempDir dir{"clf_bg_cancel_"};
         const std::string sentinel = dir.string() + "\\sentinel.txt";
         CLFBackgroundShellManager mgr(baseOpts());
-        int wakeCount = 0;
+        std::atomic<int> wakeCount{0};
         mgr.setWakeCallback([&] { ++wakeCount; });
         const std::string cmd = "ping -n 15 127.0.0.1 >nul & echo DONE> " + sentinel;
         std::string id, err;
@@ -756,7 +756,7 @@ const boost::ut::suite<"CLFBackgroundShell"> tests = [] {
         writeLine(path, CLFMessageCodec::serializeBackgroundJobLaunchLine("job-55555555", "bad-status", "x", "", "t0"));
         writeLine(path, CLFMessageCodec::serializeBackgroundJobFinishLine("job-55555555", "weird", -1, 1, "", "t1"));
 
-        int wakeCount = 0;
+        std::atomic<int> wakeCount{0};
         CLFBackgroundShellManager mgr(baseOpts());
         mgr.setWakeCallback([&] { ++wakeCount; });
         const auto got = mgr.reconcileSession(path);
@@ -795,7 +795,7 @@ const boost::ut::suite<"CLFBackgroundShell"> tests = [] {
         const std::string path = dir.string() + "\\parent.jsonl";
         std::atomic<bool> launchSeenBeforeWork{false};
         std::atomic<bool> wakeSawFinish{false};
-        int wakeCount = 0;
+        std::atomic<int> wakeCount{0};
         CLFBackgroundShellManager mgr(baseOpts(), [&](const CLFExecSpec&, const std::function<bool()>&) {
             const auto lines = readLines(path);
             launchSeenBeforeWork = !lines.empty() && lines.back().value("type", "") == "background_job_launch";
@@ -803,13 +803,13 @@ const boost::ut::suite<"CLFBackgroundShell"> tests = [] {
         });
         mgr.setSessionFileGetter([&] { return path; });
         mgr.setWakeCallback([&] {
-            ++wakeCount;
             const auto lines = readLines(path);
             wakeSawFinish = !lines.empty() && lines.back().value("type", "") == "background_job_finish";
+            ++wakeCount;   // 发布标志之后再通知等待者（wakeCount acquire/release）
         });
         std::string id, err;
         expect(mgr.launch("echo persist", "", id, err));
-        expect(waitUntil([&] { return wakeCount == 1; }));
+        expect(waitUntil([&] { return wakeCount.load() == 1; }));
         expect(launchSeenBeforeWork.load());
         expect(wakeSawFinish.load());
         const auto lines = readLines(path);
@@ -831,7 +831,7 @@ const boost::ut::suite<"CLFBackgroundShell"> tests = [] {
 
     "BP-07 落盘失败仅 warn 不影响完成/入队/wake；无会话文件跳过"_test = [] {
         CLFTest::CLFTestTempDir dir{"clf_bg_persistfail_"};
-        int wakeCount = 0;
+        std::atomic<int> wakeCount{0};
         CLFBackgroundShellManager mgr(baseOpts(), [](const CLFExecSpec&, const std::function<bool()>&) {
             return makeResult(0, "ok");
         });

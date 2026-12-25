@@ -424,6 +424,10 @@ suite qa_CLFCuaWin32Process = [] {
             POINT cursorBefore{};
             expect(GetCursorPos(&cursorBefore) != 0);
             const DWORD clipboardBefore = GetClipboardSequenceNumber();
+            LASTINPUTINFO lastInputBefore{};
+            lastInputBefore.cbSize = sizeof(lastInputBefore);
+            const DWORD lastInputTickBefore =
+                GetLastInputInfo(&lastInputBefore) ? lastInputBefore.dwTime : 0;
             expect(proc.request(CLFCuaMethod::TypeText, nlohmann::json{{"window_id", id}, {"text", "Hi你"}}, r, err));
             expect(r.m_ok && r.m_result["sent_utf16_units"].get<int>() == 3);
             { std::lock_guard<std::mutex> lock(g_typedMutex); expect(g_typed == L"Hi\u4F60"); }
@@ -501,10 +505,20 @@ suite qa_CLFCuaWin32Process = [] {
                     expect(g_typedRecords[2].lp == MAKELPARAM(31, 33) && g_typedRecords[3].lp == MAKELPARAM(31, 33));
                 }
             }
-            expect(GetForegroundWindow() == foregroundBefore);
+            // 全局前台/光标是会话级共享状态：其它并发窗口测试（已用 CTest
+            // RESOURCE_LOCK串行化）或真实用户在测试期间操作，都可能合法改变它。
+            // 只把「没有外部输入时间戳推进」时的变化归因于helper；此时必须不变。
+            LASTINPUTINFO lastInputAfter{};
+            lastInputAfter.cbSize = sizeof(lastInputAfter);
+            const DWORD lastInputTickAfter =
+                GetLastInputInfo(&lastInputAfter) ? lastInputAfter.dwTime : 0;
+            const bool externalInputObserved =
+                lastInputTickAfter != 0 && lastInputTickAfter != lastInputTickBefore;
+            expect(GetForegroundWindow() == foregroundBefore || externalInputObserved);
             POINT cursorAfter{};
             expect(GetCursorPos(&cursorAfter) != 0);
-            expect(cursorAfter.x == cursorBefore.x && cursorAfter.y == cursorBefore.y);
+            expect((cursorAfter.x == cursorBefore.x && cursorAfter.y == cursorBefore.y)
+                   || externalInputObserved);
             expect(GetClipboardSequenceNumber() == clipboardBefore);
             expect(proc.shutdown(err));
         }

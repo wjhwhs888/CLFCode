@@ -163,11 +163,12 @@ suite qa_CLFCuaWin32Windows = [] {
                                        40, 40, 260, 140, nullptr, nullptr, inst, nullptr);
         HWND hidden = CreateWindowExW(0, cls.c_str(), L"CLFCuaHiddenWindow", WS_OVERLAPPEDWINDOW,
                                       40, 40, 180, 100, nullptr, nullptr, inst, nullptr);
-        HWND zero = CreateWindowExW(0, cls.c_str(), L"CLFCuaZeroClientWindow", WS_POPUP | WS_VISIBLE,
+        HWND zero = CreateWindowExW(WS_EX_NOACTIVATE, cls.c_str(), L"CLFCuaZeroClientWindow", WS_POPUP,
                                     30, 30, 0, 0, nullptr, nullptr, inst, nullptr);
         expect(visible != nullptr && hidden != nullptr && zero != nullptr);
         if (visible && hidden && zero) {
             ShowWindow(visible, SW_SHOWNOACTIVATE);
+            ShowWindow(zero, SW_SHOWNOACTIVATE);
             UpdateWindow(visible);
             RECT zeroRect{};
             GetClientRect(zero, &zeroRect);
@@ -228,10 +229,14 @@ suite qa_CLFCuaWin32Windows = [] {
         created.reserve(105);
         for (int i = 0; i < 105; ++i) {
             const std::wstring title = L"CLFCuaCapWindow_" + std::to_wstring(i);
-            HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, cls.c_str(), title.c_str(),
-                                     WS_POPUP | WS_VISIBLE, (i % 15) * 12, (i / 15) * 10, 70, 32,
+            HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                                     cls.c_str(), title.c_str(),
+                                     WS_POPUP, (i % 15) * 12, (i / 15) * 10, 70, 32,
                                      nullptr, nullptr, inst, nullptr);
-            if (h) created.push_back(h);
+            if (h) {
+                ShowWindow(h, SW_SHOWNOACTIVATE);   // 可见枚举对象，但不抢前台
+                created.push_back(h);
+            }
         }
         expect(created.size() == 105u);
         Sleep(80);

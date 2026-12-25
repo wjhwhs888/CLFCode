@@ -45,6 +45,11 @@ const boost::ut::suite<"CLFPasteCoalescer"> tests = [] {
         expect(waitConfirmed(c, 100));
         expect(c.consumePendingConfirmation() == true);
         expect(c.pendingConfirmed() == false);  // 消费后清标志
+        // confirmed 标志先于锁外 wakeCb 设置（定时线程解锁后才回调）；等待其到达，
+        // 否则高负载下主线程可能在回调前读到 wakes==0（测试竞态，不是实现丢唤醒）。
+        const auto wakeDeadline = Clock::now() + std::chrono::milliseconds(100);
+        while (wakes.load() < 1 && Clock::now() < wakeDeadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
         expect(wakes.load() >= 1);              // 定时线程经 wakeCb 唤醒主循环
     };
 

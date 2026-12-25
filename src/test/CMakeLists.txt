@@ -228,3 +228,20 @@ target_compile_definitions(qa_CLFPluginDomains PRIVATE
     CLF_PROD_PLUGIN_DIR="${CMAKE_SOURCE_DIR}/bin/$<CONFIG>/plugins")
 add_dependencies(qa_CLFPluginDomains
     clf_plugin_command clf_plugin_search clf_plugin_web)
+
+# 真实 Win32 CUA/helper 窗口测试共享桌面级状态（前台窗口、光标、窗口枚举）。
+# 这些测试内部会断言 helper 不改变全局前台/光标；彼此并行时另一测试的可见窗口
+# 可能成为前台，造成假失败（已复现：CLFCuaCapWindow_* 抢前台、光标被并发改动）。
+# 用同一 RESOURCE_LOCK 串行化这些桌面敏感测试；不改变断言内容，也不影响其它纯单测并行。
+if(WIN32)
+    set_tests_properties(
+        qa_CLFCuaClient
+        qa_CLFCuaWin32Input
+        qa_CLFCuaWin32Capture
+        qa_CLFCuaWin32Windows
+        qa_CLFCuaHelperProcess
+        qa_CLFCuaWin32Process
+        qa_CLFComputerUseManager
+        PROPERTIES RESOURCE_LOCK clf_cua_desktop
+    )
+endif()

@@ -451,8 +451,10 @@ struct RealPumpWindow {
         std::promise<HWND> ready;
         m_thread = std::thread([this, &ready] {
             m_threadId = GetCurrentThreadId();
-            HWND h = CreateWindowExW(0, m_class.c_str(), L"CLFCuaClient real target",
-                                     WS_OVERLAPPEDWINDOW | WS_VISIBLE, 80, 80, 320, 200,
+            // 不加 WS_VISIBLE 在 CreateWindowExW 上直接显示（避免激活/抢前台影响并行
+            // 的 foreground 断言）；创建后仍用 SW_SHOWNOACTIVATE 成为可见窗口。
+            HWND h = CreateWindowExW(WS_EX_NOACTIVATE, m_class.c_str(), L"CLFCuaClient real target",
+                                     WS_OVERLAPPEDWINDOW, 80, 80, 320, 200,
                                      nullptr, nullptr, m_instance, nullptr);
             if (h) {
                 ShowWindow(h, SW_SHOWNOACTIVATE);
