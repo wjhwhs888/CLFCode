@@ -308,6 +308,76 @@ const boost::ut::suite<"CLFCapabilities"> tests = [] {
         expect(col.lines.empty());
     };
 
+    "S6b diff 截断边界：恰好500KB/3000行不截断、超1字节即截断；200已渲染行后仅剩余不渲染行不误标截断"_test = [] {
+        using CLF::CLFTools::CLFDiffStats;
+        using CLF::CLFTools::computeDiff;
+        {
+            const std::string exactly = std::string(500 * 1024, 'x');
+            CLFDiffStats st;
+            (void)computeDiff(exactly, exactly, st);
+            expect(!st.truncated);   // 500KB 恰好在允许边界内
+            const std::string over = exactly + "y";
+            CLFDiffStats st2;
+            auto lines = computeDiff(exactly, over, st2);
+            expect(st2.truncated);
+            expect(st2.truncReason.find("500KB") != std::string::npos);
+            expect(lines.empty());
+        }
+        {
+            std::string same3000;
+            for (int i = 0; i < 3000; ++i) same3000 += "same-line\n";
+            CLFDiffStats st;
+            (void)computeDiff(same3000, same3000, st);
+            expect(!st.truncated);   // 3000 源行恰好在允许边界内
+            const std::string over3000 = same3000 + "one-more-line\n";
+            CLFDiffStats st2;
+            auto lines = computeDiff(same3000, over3000, st2);
+            expect(st2.truncated);
+            expect(st2.truncReason.find("3000") != std::string::npos);
+            expect(lines.empty());
+        }
+        {
+            // 中段改95行 → raw 变更 190 行 + 前后各5 raw Keep = 恰好200个可渲染行；
+            // 后面还有大量不改的行（raw Keep 但 keepFlag=false，不会渲染）。
+            std::vector<std::string> oldLines;
+            std::vector<std::string> newLines;
+            for (int i = 0; i < 1000; ++i) {
+                oldLines.push_back("line-" + std::to_string(i));
+                newLines.push_back(i >= 100 && i < 195
+                    ? "CHANGED-" + std::to_string(i) : oldLines.back());
+            }
+            auto join = [](const std::vector<std::string>& v) {
+                std::string s;
+                for (const auto& line : v) s += line + "\n";
+                return s;
+            };
+            CLFDiffStats st;
+            const auto lines = computeDiff(join(oldLines), join(newLines), st);
+            expect(st.added == 95);
+            expect(st.removed == 95);
+            expect(st.hunks == 1);
+            expect(!st.truncated);   // 恰好200行全部已渲染，无省略内容，不能误报截断
+            bool zeroOmitted = false;
+            for (const auto& l : lines) {
+                if (l.text.find("0 lines omitted") != std::string::npos) zeroOmitted = true;
+            }
+            expect(!zeroOmitted);
+
+            // 相同中段改96行→可渲染202行，超过200上限2行：必须标截断并明示剩余。
+            std::vector<std::string> newLines2 = oldLines;
+            for (int i = 100; i < 196; ++i) newLines2[i] = "CHANGED-" + std::to_string(i);
+            CLFDiffStats st2;
+            const auto lines2 = computeDiff(join(oldLines), join(newLines2), st2);
+            expect(st2.added == 96 && st2.removed == 96 && st2.hunks == 1);
+            expect(st2.truncated);
+            bool hasOmittedMarker = false;
+            for (const auto& l : lines2) {
+                if (l.text.find("2 lines omitted") != std::string::npos) hasOmittedMarker = true;
+            }
+            expect(hasOmittedMarker);
+        }
+    };
+
     // ========== S7/S8: getFileInfo 与空回调防御 ==========
 
     "S7 getFileInfo：存在/不存在"_test = [] {

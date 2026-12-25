@@ -240,12 +240,15 @@ std::vector<CLFDiffLine> computeDiff(const std::string& oldText,
             ++stats.added;
         }
 
-        // 渲染行数超限 → 截断
+        // 渲染行数超限 → 截断。只有后面确实还有要渲染的行才标截断；若恰好
+        // 200 行已完整覆盖全部 keepFlag 行（剩余只是不展示的未变更 raw 行），
+        // 不得生成 "... (0 lines omitted)" 并误称截断。
         if (renderedLines >= maxRenderedLines && k + 1 < totalRaw) {
             // 计算剩余行数
             for (int r = k + 1; r < totalRaw; ++r) {
                 if (keepFlag[r]) ++skippedLines;
             }
+            if (skippedLines == 0) continue;
             CLFDiffLine trunc;
             trunc.op = CLFDiffOp::Keep;
             trunc.text = "... (" + std::to_string(skippedLines) + " lines omitted)";
