@@ -1128,6 +1128,16 @@ std::string buildSafeInvocationInput(const CLFToolCall& call) {
         if (call.m_name == "execute_command") {
             if (args.contains("command") && args["command"].is_string())
                 text = args["command"].get<std::string>();
+        } else if (call.m_name == "run_command_background") {
+            // 后台命令与execute_command同类：Ctrl+O/verbose按需显示完整安全command，
+            // 可选cwd；仍受总2KiB UTF8安全截断，不改后台运行/通知语义。
+            if (args.contains("command") && args["command"].is_string())
+                text = args["command"].get<std::string>();
+            if (args.contains("cwd") && args["cwd"].is_string()
+                && !args["cwd"].get<std::string>().empty()) {
+                if (!text.empty()) text += '\n';
+                text += "cwd: " + args["cwd"].get<std::string>();
+            }
         } else if (call.m_name == "search_content") {
             auto add = [&text](const std::string& label, const std::string& value) {
                 if (value.empty()) return;

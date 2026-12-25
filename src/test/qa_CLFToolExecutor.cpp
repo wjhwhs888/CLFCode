@@ -1257,6 +1257,17 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                == std::string("a.txt\noffset: 12\nlimit: 3"));
         expect(inputOf(invoke("list_directory", R"({"path":"src"})")) == std::string("path: src"));
         expect(inputOf(invoke("echo", R"({"message":"hello\ntail"})")) == std::string("message: hello\ntail"));
+        // 后台命令的安全输入审计：完整command（可多行）+可选cwd，仍总≤2KiB。
+        expect(inputOf(invoke("run_command_background", R"({"command":"npm run dev\n--watch","cwd":"web"})"))
+               == std::string("npm run dev\n--watch\ncwd: web"));
+        expect(inputOf(invoke("run_command_background", R"({"command":"long-build --watch"})"))
+               == std::string("long-build --watch"));
+        {
+            const std::string bgLong = inputOf(invoke("run_command_background",
+                "{\"command\":\"" + std::string(6000, 'b') + "\"}"));
+            expect(bgLong.find("输入过长已截断") != std::string::npos);
+            expect(bgLong.size() < 6000u);
+        }
         {
             const std::string got = inputOf(invoke("web_fetch", R"({"method":"post","url":"https://example.test/x","headers":{"Authorization":"Bearer SECRET_TOKEN"},"body":"SECRET_BODY"})"));
             expect(got == std::string("POST https://example.test/x\n（headers/body 不在详情中显示）"));
