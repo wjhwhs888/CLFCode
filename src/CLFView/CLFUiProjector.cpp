@@ -764,6 +764,12 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
         if (meta.m_cuaStatus == "captured") {
             b.m_lines.push_back(CLFViewLine{"已捕获（不代表动作成功）", CLFViewTone::Muted});
         }
+        // 非命令工具的实际 handler 耗时（后端单调毫秒）：execute_command 已在
+        // 退出码后/行数前显示；其它工具统一在摘要末尾补真实耗时，-1 未知不造。
+        // 错误/取消同样保留可得耗时，便于定位慢工具。
+        if (name != "execute_command" && meta.m_durationMs >= 0) {
+            b.m_title += " · " + formatToolDuration(meta.m_durationMs);
+        }
     } else {
         if (!ev.m_warningText.empty()) {
             const std::string safeWarn = CLFViewText::sanitizeUntrusted(ev.m_warningText);

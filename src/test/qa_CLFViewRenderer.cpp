@@ -117,7 +117,7 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         expect(tv.size() == 2_ul);
         expect(tv[0].m_text == std::string("⚙ read_file a.txt"));
         expect(tv[0].m_tone == CLFViewTone::Normal);
-        expect(tv[1].m_text == std::string("✓ read_file a.txt:1-2 · 2 行 · 10 B"));
+        expect(tv[1].m_text == std::string("✓ read_file a.txt:1-2 · 2 行 · 10 B · 5ms"));
         expect(tv[1].m_tone == CLFViewTone::Success);
 
         CLFViewStore s3;
@@ -130,7 +130,7 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         auto fv = CLFViewRenderer::render(s3, CLFViewRenderOptions{80, false, false});
         expect(fv.size() == 4_ul);
         expect(fv[0].m_text == std::string("⚙ some_tool target") && fv[0].m_tone == CLFViewTone::Normal);
-        expect(fv[1].m_text == std::string("✗ some_tool target") && fv[1].m_tone == CLFViewTone::Error);
+        expect(fv[1].m_text == std::string("✗ some_tool target · 5ms") && fv[1].m_tone == CLFViewTone::Error);
         expect(fv[2].m_text == std::string("  boom"));
         expect(fv[3].m_text == std::string("  second"));
         expect(fv[2].m_tone == CLFViewTone::Error && fv[3].m_tone == CLFViewTone::Error);

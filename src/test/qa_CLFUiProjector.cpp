@@ -733,34 +733,34 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
         // 完整读取 20 行/1200B：路径范围、返回行数、1.2 KB；正文绝不进 compact lines
         CLFViewBlock b = produce("src/a.cpp", 1, 20, 20, 100, 1200, false);
         expect(b.m_status == CLFViewBlockStatus::Ok);
-        expect(b.m_title == std::string("✓ read_file src/a.cpp:1-20 · 20 行 · 1.2 KB"));
+        expect(b.m_title == std::string("✓ read_file src/a.cpp:1-20 · 20 行 · 1.2 KB · 12ms"));
         expect(b.m_lines.empty());   // compact 不包含正文数据行
 
         // 局部实际范围（请求上限不冒充实测）：5-8 行，大小 <1024 → B
         b = produce("src/b.cpp", 5, 8, 4, -1, 512, true);
-        expect(b.m_title == std::string("✓ read_file src/b.cpp:5-8 · 4 行 · 512 B · 已截断"));
+        expect(b.m_title == std::string("✓ read_file src/b.cpp:5-8 · 4 行 · 512 B · 已截断 · 12ms"));
         // 已知总数大于返回数：明确「共 N 行」+「已截断」，不冒充读完。
         b = produce("src/partial.cpp", 2, 5, 4, 5, 512, true);
-        expect(b.m_title == std::string("✓ read_file src/partial.cpp:2-5 · 4 行 · 512 B · 共 5 行 · 已截断"));
+        expect(b.m_title == std::string("✓ read_file src/partial.cpp:2-5 · 4 行 · 512 B · 共 5 行 · 已截断 · 12ms"));
 
         // 0 行返回：不显示 0-0 范围，但显示 0 行 + 真实大小
         b = produce("src/empty.cpp", 0, 0, 0, 0, 0, false);
-        expect(b.m_title == std::string("✓ read_file src/empty.cpp · 0 行 · 0 B"));
+        expect(b.m_title == std::string("✓ read_file src/empty.cpp · 0 行 · 0 B · 12ms"));
 
         // size 未知：省略大小；total 未知/已知不影响返回行数与范围
         b = produce("src/unknown.cpp", 1, 3, 3, -1, -1, false);
-        expect(b.m_title == std::string("✓ read_file src/unknown.cpp:1-3 · 3 行"));
+        expect(b.m_title == std::string("✓ read_file src/unknown.cpp:1-3 · 3 行 · 12ms"));
 
         // returnedLineCount 未知(-1)：不造行数/范围/大小，只保留基础安全标题
         b = produce("src/old.cpp", 0, 0, -1, -1, -1, false);
-        expect(b.m_title == std::string("✓ read_file src/old.cpp"));
+        expect(b.m_title == std::string("✓ read_file src/old.cpp · 12ms"));
         expect(b.m_lines.empty());
 
         // 1024 进制边界：1023 B → "1023 B"；1024 B → "1.0 KB"
         b = produce("src/b1.cpp", 1, 1, 1, 1, 1023, false);
-        expect(b.m_title == std::string("✓ read_file src/b1.cpp:1-1 · 1 行 · 1023 B"));
+        expect(b.m_title == std::string("✓ read_file src/b1.cpp:1-1 · 1 行 · 1023 B · 12ms"));
         b = produce("src/b2.cpp", 1, 1, 1, 1, 1024, false);
-        expect(b.m_title == std::string("✓ read_file src/b2.cpp:1-1 · 1 行 · 1.0 KB"));
+        expect(b.m_title == std::string("✓ read_file src/b2.cpp:1-1 · 1 行 · 1.0 KB · 12ms"));
     };
 
     "V1-C 详情分区第二阶段：read_file content 用已结构化正文替代 raw JSON；execute_command stdout/stderr 分区并净化控制符"_test = [] {
@@ -927,7 +927,7 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
 
         CLFViewBlock b = produce(false);
         expect(b.m_status == CLFViewBlockStatus::Ok);
-        expect(b.m_title == std::string("✓ write_file src/a.cpp · +2 -1 · 1 hunk"));
+        expect(b.m_title == std::string("✓ write_file src/a.cpp · +2 -1 · 1 hunk · 8ms"));
         expect(b.m_lines.empty());   // 第一阶段 compact 不展开 diff 全文
         expect(contains(b.m_copyText, "⎿  +2 -1 in 1 hunk"));
         expect(contains(b.m_copyText, "+新行"));
@@ -1113,14 +1113,14 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
             return out.empty() ? CLFViewBlock{} : out[0].m_block;
         };
         CLFViewBlock b = produce(200, 1200, false, false);
-        expect(b.m_title == std::string("✓ web_fetch https://example.com/docs · HTTP 200 · 1.2 KB"));
+        expect(b.m_title == std::string("✓ web_fetch https://example.com/docs · HTTP 200 · 1.2 KB · 42ms"));
         expect(b.m_lines.empty());   // compact 不内联 body
         expect(!b.m_detailTruncated);
 
         b = produce(206, 512, true, true);
-        expect(b.m_title == std::string("✓ web_fetch https://example.com/docs · HTTP 206 · 512 B · 二进制 · 已截断"));
+        expect(b.m_title == std::string("✓ web_fetch https://example.com/docs · HTTP 206 · 512 B · 二进制 · 已截断 · 42ms"));
         b = produce(-1, -1, false, false);   // 缺失字段全部省略，不造 0/200
-        expect(b.m_title == std::string("✓ web_fetch https://example.com/docs"));
+        expect(b.m_title == std::string("✓ web_fetch https://example.com/docs · 42ms"));
     };
 
     "search_content 正式摘要：仅后端权威matched lines/files；完整精确、零命中0；不完整≥下界+部分结果；未知省略"_test = [] {
