@@ -113,43 +113,33 @@
 - **此前完成：安装/升级脚本 GitHub 兜底（2026-12-16）**，提交 `b3c037e`，验证记录 `52282a6`。Gitee 主、GitHub 匿名 API/Release 回退；同时修复 PS5.1 官方包解压兼容。PS7/PS5.1 各 **31/31、269 asserts**，真实网络隔离四组合通过。报告 `.dsh/plans/test/archive/归档-报告-安装升级脚本GitHub兜底验证.md`。
 - 工作区：`master` 含 S0（`1363114` 合并 `c083c4c`）、B1/B2 `34c9c00`、S1 `fb9470f`、S2 `dded910`、S3 `ebaa2b2`（本轮报告/进度随附 docs 提交）；无运行中后台任务/子代理。`feat/cua-low`、`feat/multimodal`、`feat/subagent-s0` 为已合入分支，不再作为工作分支。**用户测试约定（2026-12-16）：需要界面核验的，使用 CUA 进行实际测试；模型与 Key 用 local 配置（不泄密）。**
 
-## 新会话接手清单（先做）
+## 新会话接手清单（先做，2026-12-17 同步）
 
-1. 读本文件、`.dsh/plans/README.md`，再 `git status --short` / `git log -1 --oneline`；若出现别人改动先核对，不 `reset/clean`。
-2. **S0 已完成自动化验收（2026-12-16，`1363114`）**：读 `.dsh/plans/test/报告-subagent-S0验证.md` 与 git 提交 `c083c4c`；仍待真实 API 实机对话回归/用户签认，若获反馈按缺陷根因修复。
-3. **当前状态：S3 通知格式/摘要标题跳过已完成自动化（`ebaa2b2`）**。下一批 **S4 唤醒与 UI**（Repl pending/deferred/inflight、pollWake、InputHandler Event::Custom/setOnIdle/50ms兜底、通知渲染、autoWake/busy/confirm、合成回合 UX；需界面核验用 **CUA 实际测试** local 配置）；随后 S4b 无头 `--record` drain、S5 持久化对账、S6 命令/级联、S7 配置/提示词、S8/S9。S4 未开工。
-4. M/CUA 已完成并签收，不再实现；长期 UI 线分析/设计/测试均已批准。2026-12-16 用户“进入UI设计部分”后已开工：V0 基础（合同类型/ui 配置/纯策略/测试）已落，**无渲染切换**；下一步 V1 投影/Store/Renderer 与后端事实字段（见首条和 V0 报告）。
-5. 保持本文件和 `.dsh/plans/README.md` 同步；新计划只写 `.dsh/plans/`，`.claude/plans/` 与 archive 不改。
+1. 读本文件顶部「当前阶段」最新条目、`.dsh/plans/README.md`，再 `git status --short` / `git log -1 --oneline`；若出现别人改动先核对，不 `reset/clean`。
+2. **当前主线只有 UI 信息显示优化（长期，进行中，未阶段验收）**：最新代码 `1901832`（用户三项修订：默认摘要 4 行、恢复带行号红绿 diff、输入框长文本显示层软换行）；最新干净全量 ctest **85/85 passed**、`--version` v0.13.1。最新报告 `.dsh/plans/test/报告-UI界面信息显示优化-用户三项修订与输入框软换行.md`。
+3. 下一步：按已批准设计 v1.2 / 测试 v1.0 的剩余缺口继续；候选见 `test/报告-UI界面信息显示优化-阶段状态对照.md` §三（完整 DiffCard 阈值折叠、plain 新 renderer、详情分区/复制/锚定、typed warnings/safeInput 等）。开发者 CUA 冒烟不是正式 UI-M 或阶段 PASS；历史非 UI 间歇观察保留。
+4. 已完成并归档（不再实现）：M 多模态、C-low/C-high CUA、S0–S9 subagent（已获用户签收）、B 共享异步任务底座/后台 shell、统一确认与会话内授权（v0.13.0）、安装/升级脚本兜底与配置补缺。归档文件只读，不移动/不改内容。
+5. 保持本文件和 `.dsh/plans/README.md` 同步；新计划只写 `.dsh/plans/`，`.claude/plans/` 与 archive 不改。界面核验按用户约定用 CUA 实际测试，模型/Key 用 local 配置。
 
 ## 实施排期
 
-| 顺序 | 批次 | 前置/状态 |
+| 顺序 | 批次 | 状态 |
 |---|---|---|
 | G0 | 批准与基线冻结 | 已完成（2026-12-15） |
-| M | 多模态图片输入 | **已完成并经用户签认（2026-12-15）**；自动化 48/48，V1–V7 实机 PASS；随 v0.11.0 发布 |
-| C-low | CUA 独立底层 | **自动化门禁通过，已合入并随 v0.11.0 发布（2026-12-15）** |
-| C-high | CUA Manager/gate/工具/TUI/LIVE | **已完成并获用户签收 PASS，随 v0.11.0 发布（2026-12-15）** |
-| S0 | subagent 回合终态与结构化结果 | **已实现并通过自动化验收（2026-12-16，`c083c4c`/合并 `1363114`）**；真实 API 实机回归与用户签认未做，不宣称签收 |
-| B | 共享异步任务底座 + 后台 shell | **B1/B2 已实现、自动化验证通过（`34c9c00`）；用户已“B授权，开工”授权通过**；真实 FTXUI/API 人工 smoke 仍未执行 |
-| S1 | subagent Manager 骨架（fake child） | **已完成自动化验证（`fb9470f`，14 tests/169 asserts，H1–H14）** |
-| S2 | subagent 真子 agent 装配 | **已完成自动化+真实 API 只读派单（`dded910`，11 tests/126 asserts；real 152 asserts）** |
-| S3 | subagent 通知格式化与摘要/标题跳过 | **代码/自动化通过（`ebaa2b2`，6 tests/51 asserts）**；Repl 消费/无头 L2 验收待 S4/S4b |
-| S4 | subagent Repl 唤醒与通知注入 | **核心自动唤醒/注入已实现并单测通过（`d795cea`，8 tests/126 asserts）**；CUA/真实 TUI、`/subagent` 命令、S4b 无头 drain 未做 |
-| S5–S9 | subagent 持久化/命令/配置/验收 | 未开工；测试 v1.2 的 A01-A08/M01-M11 未执行，仅 L0 预演有历史结果 |
-| UI-L | 长期 UI 信息显示优化 | **进行中**：V0/V1-A/V1-B 已落；V1-C rich 可见/混排修/Ctrl+O/ui.verbose/颜色/详情预算；V2a Activity 合同+Hub+ActivityText+ActivityPanel 纯函数 + 真实 Subagent Manager ActivitySource + CLFRepl Hub 注册/ActivityBar/F2/只读 `/tasks` 已落并真实 CUA 生效；**rich 命令响应已改捕获→有序 CommandOutput 块修复顺序混排并真机复测**（**Subagent + BackgroundShell 两个真实 ActivitySource 均接入 Hub**；真实 CUA 分别验证 `子代理1`/`后台任务1` + **混合同时 active 真机 `子代理1 · 后台任务1`、F2两行按start升序、子代理先完成→后台1→全空**；仅1+1两行，未多active/跨状态/溢出/取消UI；无progress observer；activity_bar=false 单源已证、plain 未接）；V1-C 写 diff 计数/安全预览 copyText 第一阶段已落（非完整 DiffCard）+ 真实 write_file CUA 冒烟可见 + 尾换行幽灵计数根因修复真机复测 +2 -0；web_fetch 状态/实际body字节/截断/二进制事实+rich标题已落，并经真实 example.com CUA 冒烟 `HTTP 200 · 577 B`（curl 旁证一致）。**详情未分区/无专用复制/锚定；plain、完整 DiffCard阈值折叠着色、ActivityBar/F2//tasks/真实 source/Progress UI/通知 tap、其余工具 stats、typed warnings/safeInput 仍未做**；无正式 UI-M/golden/阶段 PASS。观察项：旧 AB-10 偶发；上批 CUA Win32 首跑偶发一次，后续复跑通过 |
-| 安装脚本次线 | GitHub 兜底 + 配置补缺 | 已完成并验证（2026-12-16）；不影响 C++ 主线排期 |
+| M | 多模态图片输入 | **已完成、用户签认**，v0.11.0；已归档 |
+| C-low / C-high | CUA 独立底层 / 产品功能 | **已完成、用户签收 PASS**，v0.11.0；已归档 |
+| S0–S9 | subagent 主线 | **已完成、用户签收**（L2 A01–A08 8/8），v0.12.0；已归档 |
+| B | 共享异步任务底座 + 后台 shell | 已实现并验证，v0.12.0；已归档 |
+| — | 统一确认与会话内授权 | 已完成、用户签认，v0.13.0；已归档 |
+| — | 安装/升级脚本兜底、升级配置补缺 | 已完成并验证；已归档 |
+| UI-L | 长期 UI 信息显示优化 | **进行中，当前唯一活跃主线**：V0/V1-A/V1-B/V1-C 基础 + rich 接线/Ctrl+O/verbose/详情预算/写操作 diff 安全预览 + V2a Activity/Hub/真实 Subagent+BackgroundShell source/ActivityBar/F2//tasks + 真实 progress observer/typed 通知 tap + 多批主显示丰富度/降噪/参考图三层工具卡；最新 `1901832` 用户三项修订已做。完整 DiffCard、plain 新 renderer、详情分区/复制/锚定、typed warnings/safeInput 等仍未完成，无正式 UI-M/golden/90 项 PASS |
 
-## 文档状态（当前事实）
+## 文档状态（当前事实，2026-12-17 同步）
 
-| 主题 | 分析 | 设计 | 测试/证据 | 状态 |
-|---|---|---|---|---|
-| subagent | `.dsh/plans/analysis/分析-subagent机制与实现要点.md`（已批准） | `.dsh/plans/design/设计-subagent机制与实现.md`（**已批准 v3**，S0-S9） | `.dsh/plans/test/测试-subagent-触发场景.md`（**已批准 v1.2**）；证据 `报告-subagent-S0/1/2/3验证.md` | **S0、S1、S2、S3 已实现、自动化通过**（S3 `ebaa2b2`）；S4 下一步未开工；A/M 未执行，UI 尚未接入 |
-| 共享异步任务底座 + 后台 shell | `.dsh/plans/analysis/分析-共享异步任务底座与后台shell.md`（**已批准，2026-12-16**） | `.dsh/plans/design/设计-共享异步任务底座与后台shell.md`（**已批准，2026-12-16**，`e930a59`+自审`f3520c6`） | `.dsh/plans/test/测试-共享异步任务底座与后台shell.md`（**已批准，2026-12-16 用户“批准”**）；验证报告 `test/报告-共享异步任务底座与后台shell验证.md` | **B1/B2 已实现、自动化验证通过（`34c9c00`）**；真实 FTXUI/API 人工 smoke 未执行，待用户签认；S1 可开工 |
-| 多模态图片输入 | 已批准 | `.dsh/plans/design/archive/归档-设计-多模态图片输入.md`（已批准 v2.4） | V1–V7 实机签认 PASS | **已完成，随 v0.11.0 发布，已签收** |
-| CUA 电脑自动操作 | `analysis/archive/归档-分析-CUA电脑自动操作.md`（已归档） | `design/archive/归档-设计-CUA电脑自动操作.md`（已归档） | `test/archive/归档-测试-CUA电脑自动操作.md`；三份签收报告同为 `test/archive/归档-CUA-*.md`；截图 `test/screen/` | **已完成并签收 PASS，随 v0.11.0 发布**；93 项以三份汇总报告签收，未逐项回填 |
-| UI 界面信息显示优化（长期） | 已批准 | `.dsh/plans/design/设计-UI界面信息显示优化.md`（已批准 v1.2） | `.dsh/plans/test/测试-UI界面信息显示优化.md`（已批准 v1.0；90 项未整体执行）；V0 基础报告 `.dsh/plans/test/报告-UI界面信息显示优化-V0基础验证.md` | **进行中（2026-12-16）**：V0/V1-A/V1-B/V1-C（含写diff摘要第一阶段）+ V2a Activity 合同/Hub/ActivityText/ActivityPanel 纯函数已落；plain/详情美化与锚定/完整DiffCard/真实 source+活动 UI/其余工具 facts 未完成；无正式 PASS 回填。观察项 CUA Win32 枚举偶发一次已复跑通过 |
-| 安装升级脚本 GitHub 兜底 | 已批准并执行 | 已批准并执行 | `test/archive/归档-报告-安装升级脚本GitHub兜底验证.md` | 已完成并验证（2026-12-16） |
-| 升级配置缺失字段补齐 | 已批准并执行 | 已批准并执行 | `test/archive/归档-报告-升级配置缺失字段补齐验证.md` | 已完成并验证（2026-12-16） |
+| 主题 | 位置 | 状态 |
+|---|---|---|
+| UI 界面信息显示优化（长期，唯一活跃） | 分析 `analysis/分析-UI界面信息显示优化.md`（已批准）；设计 `design/设计-UI界面信息显示优化.md`（已批准 v1.2）；设计补充 `design/设计-主显示三层层级与摘要预算补充.md`、`design/设计-subagent只读进度与通知tap补充.md`（已批准）；测试 `test/测试-UI界面信息显示优化.md`（已批准 v1.0，90 项未整体执行） | **进行中**：v0.13.1，最新干净全量 85/85；最新报告 `test/报告-UI界面信息显示优化-用户三项修订与输入框软换行.md`，状态盘点 `test/报告-UI界面信息显示优化-阶段状态对照.md`（§二–§五为 Round36 快照，顶部为最新）。无正式 PASS 回填 |
+| subagent / B / CUA / 多模态 / 统一确认 / 安装升级脚本 | `.dsh/plans/{analysis,design,test}/archive/归档-*`（只读） | 全部已完成、签收并归档 |
 
 ## 验证基线与记录
 
@@ -332,7 +322,7 @@
 
 ## 共享文件与并行纪律（必须遵守）
 
-- **禁止并行写同一批共享文件**；当前 S0/subagent 是唯一实现线。完成后一次只推进一个批次，合并/提交前先 `git status`。
+- **禁止并行写同一批共享文件**；当前唯一活跃实现线是 UI 信息显示优化（UI-L）。一次只推进一个批次，合并/提交前先 `git status`。
 - 重点共享写入区：`src/CLFTypes/CLFTypes.hpp`、`CLFTypes/CLFEvents.hpp`、`src/CLFCore/CLFMessageCodec.*`、`CLFContext.*`、`CLFProtocolAdapter.*`、`CLFAgentLoop.*`、`CLFToolExecutor.*`、`CLFContextWindow.*`、`CLFSessionWriter.*`、`CLFSessionReplayer.*`、`CLFConfigLoader.*`、`src/CLFTools/CLFBuiltinTools.*`、`src/CLFTUI/CLFRepl.*`、`CLFInputHandler.*`、`CLFCommands.*`、`CLFReplView.*`、`CLFTerminalEventAdapter.*`、`src/CMakeLists.txt`/测试注册、`config/agent_settings.json`、系统提示词模板/README/CHANGELOG。具体以设计列出的为准。
 - `CLFMessage`/Codec/Events/工具结果按已批准约束**末尾字段追加**，不重排/删发布枚举；禁止改 `src/CLFPluginApi/` 跨 DLL ABI；`CLFEvents.hpp` 已有枚举值只能追加。
 - 每个可独立回退的步骤后：`cmake --build build --config Debug -j6` → `ctest --test-dir build -C Debug --output-on-failure -j6` → `.\bin\Debug\CLFCode.exe --version`；失败不要进入依赖它的下一步。真实 API 仅用于获批的 A01-A08/LIVE 等节点，控制次数。
