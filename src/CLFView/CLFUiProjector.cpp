@@ -478,6 +478,12 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
             if (meta.m_webBinary) b.m_title += " · 二进制";
             if (meta.m_webTruncated) b.m_title += " · 已截断";
         }
+        // run_command_background 启动成功：结果行补真实 taskId，方便后续
+        // /background 查看/取消；旧事件无 typed 启动事实时保持原标题不造。
+        if (name == "run_command_background" && meta.m_outcome == CLFToolOutcome::Success
+            && meta.m_bgLaunchKnown && !meta.m_bgTaskId.empty()) {
+            b.m_title += " · 已启动 " + CLFViewText::sanitizeUntrusted(meta.m_bgTaskId);
+        }
 
         // V1-C 详情可用性（第二阶段）：常见工具用已结构化域事实生成可读分区行，
         // 替代 Ctrl+O/verbose 中原始 JSON summary；仍通过 copyText/净化/256KiB 预算。
@@ -536,6 +542,20 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
                 detail += "\n" + CLFViewText::sanitizeUntrusted(meta.m_readContent);
                 while (!detail.empty() && detail.back() == '\n') detail.pop_back();
             }
+            b.m_copyText = std::move(detail);
+        } else if (name == "run_command_background" && meta.m_outcome == CLFToolOutcome::Success
+                   && meta.m_bgLaunchKnown) {
+            // 后台启动成功的详情用已解析的可读事实，不再把 handler summary JSON
+            // 原样铺到 Ctrl+O；缺内容的旧/异常结构回退到纯 taskId 行。
+            detailFromFacts = true;
+            std::string detail = "已启动后台任务";
+            if (!meta.m_bgTaskId.empty()) {
+                detail += " " + CLFViewText::sanitizeUntrusted(meta.m_bgTaskId);
+            }
+            if (!meta.m_bgContent.empty()) {
+                detail += "\n" + CLFViewText::sanitizeUntrusted(meta.m_bgContent);
+            }
+            while (!detail.empty() && detail.back() == '\n') detail.pop_back();
             b.m_copyText = std::move(detail);
         }
 

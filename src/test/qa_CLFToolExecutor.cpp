@@ -1513,6 +1513,56 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
         }
         sub.unsubscribe();
     };
+
+    "UI-FACTS run_command_background：成功启动JSON→m_bgLaunchKnown/taskId/content，不清空/不改模型result；失败不造"_test = [] {
+        const std::string okJson =
+            R"json({"content":"started background command job-test-1 (cmd /c echo ok)","success":true,"taskId":"job-test-1"})json";
+        std::vector<CLFTool> tools;
+        CLFTool bg;
+        bg.m_name = "run_command_background";
+        bg.m_risk = CLF::CLFCore::CLFToolRisk::Command;
+        bg.m_handler = [okJson](const std::string& args) {
+            return args.find("fail-case") != std::string::npos
+                ? std::string(R"({"success":false,"error":"boom"})") : okJson;
+        };
+        tools.push_back(bg);
+        MockOutput out; std::atomic<int> thinkingSec{5}; CLF::CLFCore::ToolStats stats;
+        auto h = makeExecutor(tools, out, thinkingSec, stats);
+        std::vector<CLF::CLFTypes::CLFAgentEvent> finished;
+        auto sub = h.bus.subscribe([&](const CLF::CLFTypes::CLFAgentEvent& ev) {
+            if (ev.m_type == CLF::CLFTypes::CLFEventType::ToolFinished) finished.push_back(ev);
+        }, CLF::CLFTypes::ChannelPolicy::Lossless);
+        {
+            CLF::CLFCore::CLFToolCall call;
+            call.m_id = "call-bg-ok"; call.m_name = "run_command_background";
+            call.m_arguments = R"({"command":"cmd /c echo ok","cwd":"src"})";
+            const auto results = h.execute({call});
+            expect(results.size() == 1_ul && results[0].m_content == okJson);
+            expect(finished.size() == 1_ul && finished[0].m_toolOutcome.has_value());
+            if (!finished.empty() && finished[0].m_toolOutcome) {
+                const auto& m = *finished[0].m_toolOutcome;
+                expect(m.m_outcome == CLF::CLFTypes::CLFToolOutcome::Success);
+                expect(m.m_bgLaunchKnown);
+                expect(m.m_bgTaskId == std::string("job-test-1"));
+                expect(m.m_bgContent.find("started background command job-test-1") != std::string::npos);
+            }
+        }
+        {
+            finished.clear();
+            CLF::CLFCore::CLFToolCall call;
+            call.m_id = "call-bg-fail"; call.m_name = "run_command_background";
+            call.m_arguments = R"({"command":"fail-case"})";
+            (void)h.execute({call});
+            expect(finished.size() == 1_ul && finished[0].m_toolOutcome.has_value());
+            if (!finished.empty() && finished[0].m_toolOutcome) {
+                const auto& m = *finished[0].m_toolOutcome;
+                expect(!m.m_bgLaunchKnown);
+                expect(m.m_bgTaskId.empty());
+                expect(m.m_bgContent.empty());
+            }
+        }
+        sub.unsubscribe();
+    };
 };
 
 int main() {}

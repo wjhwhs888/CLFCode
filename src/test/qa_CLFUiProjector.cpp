@@ -1172,6 +1172,34 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
         for (const auto& b : {produce(3, false, true), produce(-1, false, false)})
             expect(b.m_lines.empty());   // compact不内联目录原文/表单仍摘要
     };
+
+    "run_command_background 启动事实：成功→标题已启动taskId、Ctrl+O详情可读非raw JSON；缺事实不造"_test = [] {
+        auto produce = [](bool known) -> CLFViewBlock {
+            CLFUiProjector p;
+            p.project(toolStarted("t-bg", "c-bg", "run_command_background", "cmd /c echo ok"));
+            CLFAgentEvent ev = toolFinished("t-bg", "c-bg", "run_command_background", true);
+            CLF::CLFTypes::CLFToolOutcomeMeta m;
+            m.m_outcome = CLF::CLFTypes::CLFToolOutcome::Success;
+            if (known) {
+                m.m_bgLaunchKnown = true;
+                m.m_bgTaskId = "job-test-1";
+                m.m_bgContent = "started background command job-test-1 (cmd /c echo ok)";
+            }
+            ev.m_toolOutcome = m;
+            ev.m_summary = R"json({"content":"started background command job-test-1 (cmd /c echo ok)","success":true,"taskId":"job-test-1"})json";
+            auto out = p.project(ev);
+            expect(out.size() == 1_ul);
+            return out.empty() ? CLFViewBlock{} : out[0].m_block;
+        };
+        const CLFViewBlock ok = produce(true);
+        expect(ok.m_title == std::string("✓ run_command_background cmd /c echo ok · 已启动 job-test-1"));
+        expect(ok.m_copyText.find("已启动后台任务 job-test-1") == 0u);
+        expect(ok.m_copyText.find("started background command job-test-1") != std::string::npos);
+        expect(ok.m_copyText.find("\"success\":true") == std::string::npos);   // 不再铺raw JSON
+        const CLFViewBlock legacy = produce(false);
+        expect(legacy.m_title == std::string("✓ run_command_background cmd /c echo ok"));
+        expect(legacy.m_copyText.find("\"success\":true") != std::string::npos);   // 旧回退保持
+    };
 };
 
 int main() {}

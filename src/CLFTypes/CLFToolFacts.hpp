@@ -154,6 +154,11 @@ struct CLFToolOutcomeMeta {
     // 供 Projector 认证并用于大 diff 折叠/更完整详情；缺失/不齐一律回退旧预览，不猜。
     std::vector<std::string> m_diffFullLines;
     std::vector<int> m_diffFullLineStyles;
+
+    // —— run_command_background 专属（仅成功解析 handler 的启动结果 JSON）——
+    bool m_bgLaunchKnown = false;             // 已解析到 success=true 的启动结果
+    std::string m_bgTaskId;                   // 后台任务 id（如 job-...）
+    std::string m_bgContent;                  // handler 给的已启动可读文本；详情展示时净化
 };
 
 } // namespace CLF::CLFTypes

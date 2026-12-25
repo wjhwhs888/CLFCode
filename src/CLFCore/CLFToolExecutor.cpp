@@ -1478,6 +1478,28 @@ void enrichSearchContentFacts(CLF::CLFTypes::CLFToolOutcomeMeta& meta,
     }
 }
 
+// run_command_background：仅成功启动的 handler JSON 才给结构化启动事实；
+// taskId必须是handler返回的非空字符串；content只是已启动可读文本，不猜任务状态。
+// 不改后台 Manager/通知，只是 ToolFinished 的 UI 元数据。
+void enrichBackgroundLaunchFacts(CLF::CLFTypes::CLFToolOutcomeMeta& meta,
+                                 const std::string& resultJson) {
+    using namespace CLF::CLFTypes;
+    if (meta.m_outcome != CLFToolOutcome::Success) return;
+    try {
+        const auto res = nlohmann::json::parse(resultJson);
+        if (!res.is_object() || !res.value("success", false)) return;
+        if (!res.contains("taskId") || !res["taskId"].is_string()) return;
+        const std::string taskId = res["taskId"].get<std::string>();
+        if (taskId.empty()) return;
+        meta.m_bgLaunchKnown = true;
+        meta.m_bgTaskId = taskId;
+        if (res.contains("content") && res["content"].is_string())
+            meta.m_bgContent = res["content"].get<std::string>();
+    } catch (...) {
+        // 非JSON/缺失字段保持未知，不改模型结果/outcome。
+    }
+}
+
 // list_directory：handler 成功 JSON 的 content 是后端逐条生成的 "[DIR]/[FILE] name\n"。
 // ToolExecutor 属后端域，只数已返回的条目行（不从模型文本猜）；每行恰一个实际返回项。
 // handler 当前无截断上限；如未来 JSON 带 truncated=true，则只显示下界 ≥N 不冒充完整。
@@ -1614,6 +1636,9 @@ CLFToolExecutor::FinalizeOutcome CLFToolExecutor::finalize(
                             !out.result.m_images.empty());
         if (call.m_name == "web_fetch") {
             enrichWebFetchFacts(outcomeMeta, out.result.m_content);
+        }
+        if (call.m_name == "run_command_background" && toolOk) {
+            enrichBackgroundLaunchFacts(outcomeMeta, out.result.m_content);
         }
         if (call.m_name == "list_directory" && toolOk) {
             enrichListDirectoryFacts(outcomeMeta, out.result.m_content);
