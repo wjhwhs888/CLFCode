@@ -1321,6 +1321,7 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
             expect(m.m_diffAdded == 40);
             expect(m.m_diffRemoved == 0);
             expect(!m.m_diffTruncated);
+            expect(m.m_factsComplete);   // 非截断完整 diff 域事实
             expect(m.m_diffLines.size() < m.m_diffFullLines.size());   // 旧预览被显示裁剪
             expect(m.m_diffFullLines.size() > 32_ul);
             expect(m.m_diffFullLineStyles.size() == m.m_diffFullLines.size());
@@ -1437,6 +1438,7 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                 expect(m.m_outcome == CLF::CLFTypes::CLFToolOutcome::Success);
                 expect(m.m_diffTruncated);
                 expect(m.m_diffAdded == 0 && m.m_diffRemoved == 0);
+                expect(!m.m_factsComplete);   // 截断的域统计不完整
                 expect(!m.m_diffLines.empty());
                 expect(!m.m_diffFullLines.empty());
                 bool sawReason = false;
@@ -1491,6 +1493,7 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                     expect(m.m_warnings[0].m_text.find("危险命令") != std::string::npos);
                 }
                 expect(finished[0].m_warningText.find("危险命令") != std::string::npos);
+                expect(m.m_factsComplete);   // execute_command stdout/stderr 行数齐全
             }
         }
         {
@@ -1509,6 +1512,7 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                     expect(m.m_warnings[0].m_text.find("POST") != std::string::npos);
                 }
                 expect(finished[0].m_warningText.find("POST") != std::string::npos);
+                expect(m.m_factsComplete);   // web_fetch 成功响应事实齐全
             }
         }
         sub.unsubscribe();

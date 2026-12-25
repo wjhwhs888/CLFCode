@@ -1677,6 +1677,37 @@ CLFToolExecutor::FinalizeOutcome CLFToolExecutor::finalize(
                 }
             }
         }
+        // m_factsComplete：仅当该工具的域事实按后端已知口径齐全时置真；缺失/
+        // 未知/不完整条件保持 false（Projector 仍按字段可用性省略，不补造）。
+        if (toolOk && outcomeMeta.m_outcome == CLF::CLFTypes::CLFToolOutcome::Success
+            && !pc.isCuaTool) {
+            bool factsComplete = false;
+            if (call.m_name == "execute_command") {
+                factsComplete = outcomeMeta.m_stdoutLineCount >= 0
+                    && outcomeMeta.m_stderrLineCount >= 0;
+            } else if (call.m_name == "read_file") {
+                factsComplete = outcomeMeta.m_readContentKnown
+                    && outcomeMeta.m_readReturnedLineCount >= 0;
+            } else if (call.m_name == "search_content") {
+                factsComplete = outcomeMeta.m_searchMatchedLineCount >= 0
+                    && outcomeMeta.m_searchMatchedFileCount >= 0
+                    && outcomeMeta.m_searchCountsComplete;
+            } else if (call.m_name == "list_directory") {
+                factsComplete = outcomeMeta.m_listEntryCount >= 0
+                    && outcomeMeta.m_listCountsComplete && !outcomeMeta.m_listTruncated;
+            } else if (call.m_name == "web_fetch") {
+                factsComplete = outcomeMeta.m_webResponseKnown
+                    && !outcomeMeta.m_webTruncated;
+            } else if (call.m_name == "todo_write") {
+                factsComplete = outcomeMeta.m_todoKnown;
+            } else if (call.m_name == "write_file" || call.m_name == "edit_file") {
+                factsComplete = outcomeMeta.m_diffAdded >= 0
+                    && outcomeMeta.m_diffRemoved >= 0 && !outcomeMeta.m_diffTruncated;
+            } else if (call.m_name == "run_command_background") {
+                factsComplete = outcomeMeta.m_bgLaunchKnown;
+            }
+            outcomeMeta.m_factsComplete = factsComplete;
+        }
         if (pc.isCuaTool && !cuaView.status.empty()) {
             const std::string tail = "(" + pc.keyParam + ")";
             if (cuaView.status == "captured") {
