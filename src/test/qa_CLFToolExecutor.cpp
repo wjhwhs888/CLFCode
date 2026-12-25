@@ -671,6 +671,31 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
                 expect(m.m_readContent == std::string("line2\nline3\n"));
             }
 
+            // offset-only 读到 EOF：总数可确定为 offset+returned=5；返回4<总数5 → 截断真。
+            const std::string tailJson = nlohmann::json{{"success", true},
+                {"content", "line2\nline3\nline4\nline5\n"}}.dump();
+            Captured tail = runTool("read_file", tailJson, false,
+                                    nlohmann::json{{"path", path}, {"offset", 1}}.dump());
+            expect(tail.finished.size() == 1_ul && tail.finished[0].m_toolOutcome.has_value());
+            if (!tail.finished.empty() && tail.finished[0].m_toolOutcome) {
+                const auto& m = *tail.finished[0].m_toolOutcome;
+                expect(m.m_readReturnedLineCount == 4);
+                expect(m.m_readStartLine == 2);
+                expect(m.m_readEndLine == 5);
+                expect(m.m_readTotalLineCount == 5);   // offset+returned，读到EOF可确定
+                expect(m.m_readTruncated);
+            }
+            // 指定 limit=10 但文件只5行（returned<limit → 到达EOF）：total=5，未截断。
+            Captured wide = runTool("read_file", fullJson, false,
+                                    nlohmann::json{{"path", path}, {"limit", 10}}.dump());
+            expect(wide.finished.size() == 1_ul && wide.finished[0].m_toolOutcome.has_value());
+            if (!wide.finished.empty() && wide.finished[0].m_toolOutcome) {
+                const auto& m = *wide.finished[0].m_toolOutcome;
+                expect(m.m_readReturnedLineCount == 5);
+                expect(m.m_readTotalLineCount == 5);
+                expect(!m.m_readTruncated);
+            }
+
             // 越界 offset：返回0行/无范围，truncated=true，size 仍真实
             Captured ov = runTool("read_file", emptyJson, false,
                                   nlohmann::json{{"path", path}, {"offset", 10}, {"limit", 2}}.dump());

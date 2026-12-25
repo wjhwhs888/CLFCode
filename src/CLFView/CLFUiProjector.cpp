@@ -420,6 +420,7 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
 
         // read_file 正式摘要（§13.1）：实际范围（非请求上限）、实际返回行数、
         // 1024 进制大小；缺失/未知字段直接省略，不猜总数也不输出文件正文。
+        // 已知总数大于实际返回时补「共 N 行」，截断读取明示「已截断」。
         if (name == "read_file" && meta.m_outcome == CLFToolOutcome::Success
             && meta.m_readReturnedLineCount >= 0) {
             if (meta.m_readStartLine > 0 && meta.m_readEndLine >= meta.m_readStartLine) {
@@ -429,6 +430,12 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
             b.m_title += " · " + std::to_string(meta.m_readReturnedLineCount) + " 行";
             if (meta.m_readSizeBytes >= 0) {
                 b.m_title += " · " + formatByteSize(meta.m_readSizeBytes);
+            }
+            if (meta.m_readTruncated) {
+                if (meta.m_readTotalLineCount > meta.m_readReturnedLineCount) {
+                    b.m_title += " · 共 " + std::to_string(meta.m_readTotalLineCount) + " 行";
+                }
+                b.m_title += " · 已截断";
             }
         }
 

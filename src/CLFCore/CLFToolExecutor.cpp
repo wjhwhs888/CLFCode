@@ -1529,11 +1529,17 @@ void enrichReadFileFacts(CLF::CLFTypes::CLFToolOutcomeMeta& meta,
             meta.m_readStartLine = 0;
             meta.m_readEndLine = 0;
         }
-        if (offset <= 0 && limit <= 0) {
+        // 总行数仅在能可靠推得时给出：无 limit（读到 EOF）或 returned<limit
+        // （在达到 limit 前已到 EOF）时可确定是 startIdx+returned；returned==limit
+        // 可能还有后续行→总数未知不造（-1）。越界 offset 返回0行时同样不造总数。
+        if (returned > 0 && (limit <= 0 || returned < limit)) {
+            meta.m_readTotalLineCount = startIdx + returned;
+        } else if (offset <= 0 && limit <= 0) {
             meta.m_readTotalLineCount = returned;
         }
-        meta.m_readTruncated = offset > 0
-            || (meta.m_readTotalLineCount >= 0 && returned < meta.m_readTotalLineCount);
+        meta.m_readTruncated = meta.m_readTotalLineCount >= 0
+            ? returned < meta.m_readTotalLineCount
+            : offset > 0;
 
         const std::string path = args.value("path", std::string());
         if (!path.empty()) {

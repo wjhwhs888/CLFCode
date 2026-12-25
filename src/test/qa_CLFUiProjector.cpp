@@ -738,7 +738,10 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
 
         // 局部实际范围（请求上限不冒充实测）：5-8 行，大小 <1024 → B
         b = produce("src/b.cpp", 5, 8, 4, -1, 512, true);
-        expect(b.m_title == std::string("✓ read_file src/b.cpp:5-8 · 4 行 · 512 B"));
+        expect(b.m_title == std::string("✓ read_file src/b.cpp:5-8 · 4 行 · 512 B · 已截断"));
+        // 已知总数大于返回数：明确「共 N 行」+「已截断」，不冒充读完。
+        b = produce("src/partial.cpp", 2, 5, 4, 5, 512, true);
+        expect(b.m_title == std::string("✓ read_file src/partial.cpp:2-5 · 4 行 · 512 B · 共 5 行 · 已截断"));
 
         // 0 行返回：不显示 0-0 范围，但显示 0 行 + 真实大小
         b = produce("src/empty.cpp", 0, 0, 0, 0, 0, false);
