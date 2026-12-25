@@ -1021,6 +1021,20 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
             expect(!bad.m_compactDiffFolded);
             expect(!bad.m_compactDetailVisible);
         }
+
+        // 截断但后端仍给了样式对齐的未裁剪 retained 详情：compact 仍只标题，
+        // Ctrl+O/verbose 的 detailLines/copyText 改用完整 retained 而不再是旧5行裁剪。
+        const CLFViewBlock retained = produce(13, 12, 25, true, true);
+        expect(!retained.m_compactDiffFolded);
+        expect(!retained.m_compactDetailVisible);
+        expect(retained.m_detailTruncated);
+        expect(retained.m_detailTruncateReason == std::string("后端截断"));
+        expect(retained.m_detailLines.size() == 25_ul);
+        expect(contains(retained.m_copyText, "full-24"));
+        expect(retained.m_detailLines.size() > 5_ul);   // 不再只旧32行显示裁剪预览
+        // 样式未对齐时不能把 fullLines 当详情：仍回退旧预览（5条）。
+        const CLFViewBlock retainedUnusable = produce(13, 12, 25, true, false);
+        expect(retainedUnusable.m_detailLines.size() == 5_ul);
     };
 
     "写操作事实 create/update：成功 create 标题用「新建」、空文件显示·空文件；update/失败/旧元数据保持 write_file 原标题"_test = [] {

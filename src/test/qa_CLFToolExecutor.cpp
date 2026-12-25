@@ -1344,6 +1344,42 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
             }
             fs::remove(tmpEmpty, ec);
         }
+
+        // 210行新建→CLFDiff截断：m_diffFullLines仍保留后端retained(≤200渲染行)，
+        // 不再是32行显示裁剪预览；m_diffTruncated=true，UI不得显示精确计数。
+        {
+            const fs::path tmpBig = tmp.string() + ".big";
+            fs::remove(tmpBig, ec);
+            std::string bigContent;
+            for (int i = 1; i <= 210; ++i) {
+                std::string num = std::to_string(i);
+                while (num.size() < 3) num = "0" + num;
+                bigContent += "TRUNC-" + num + "\n";
+            }
+            finished.clear();
+            nlohmann::json a4;
+            a4["path"] = tmpBig.string();
+            a4["content"] = bigContent;
+            CLF::CLFCore::CLFToolCall c4;
+            c4.m_id = "call-ui-diff-trunc"; c4.m_name = "write_file"; c4.m_arguments = a4.dump();
+            (void)h.execute({c4});
+            expect(finished.size() == 1_ul && finished[0].m_toolOutcome.has_value());
+            if (!finished.empty() && finished[0].m_toolOutcome) {
+                const auto& m = *finished[0].m_toolOutcome;
+                expect(m.m_outcome == CLF::CLFTypes::CLFToolOutcome::Success);
+                expect(m.m_operation == std::string("create"));
+                expect(m.m_diffTruncated);
+                expect(m.m_diffFullLines.size() > m.m_diffLines.size());
+                expect(m.m_diffFullLines.size() >= 200_ul);
+                expect(m.m_diffFullLineStyles.size() == m.m_diffFullLines.size());
+                bool saw200 = false;
+                for (const auto& line : m.m_diffFullLines) {
+                    if (line.find("TRUNC-200") != std::string::npos) saw200 = true;
+                }
+                expect(saw200);
+            }
+            fs::remove(tmpBig, ec);
+        }
         sub.unsubscribe();
         fs::remove(tmp, ec);
     };

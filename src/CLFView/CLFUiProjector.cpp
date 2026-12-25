@@ -587,11 +587,11 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
         }
 
         // 大 diff 紧凑折叠（设计 v1.2 §13.2；用户2026-12-17要求保留原行号文本）：
-        // 仅当后端另给了未经32行裁剪的完整预览、样式对齐、未截断且增删计数与
-        // 完整预览完全一致、C>24 时认证。用完整预览替换详情，默认compact按首12/
-        // 折叠提示/末6绘制（Renderer）；不改旧小diff路径，不完整/截断仍只标题。
-        if (meta.m_outcome == CLFToolOutcome::Success && !meta.m_diffTruncated
-            && meta.m_diffAdded >= 0 && meta.m_diffRemoved >= 0
+        // 后端另给了未经32行裁剪的完整预览且样式对齐时：未截断且增删计数与完整
+        // 预览完全一致、C>24 才认证折叠（用完整预览替换详情，默认compact按首12/
+        // 折叠提示/末6绘制）；已截断时 compact 仍只标题、不认证≤24/折叠，但
+        // Ctrl+O/verbose 改用后端实际保留的未裁剪详情（不再只旧32行显示裁剪）。
+        if (meta.m_outcome == CLFToolOutcome::Success
             && !meta.m_diffFullLines.empty()
             && meta.m_diffFullLineStyles.size() == meta.m_diffFullLines.size()) {
             std::vector<CLFViewLine> fullDetail;
@@ -609,7 +609,15 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
                 fullDetail.push_back(CLFViewLine{safe, tone});
             }
             const int totalChanged = meta.m_diffAdded + meta.m_diffRemoved;
-            if (totalChanged > CLFUiLimits::kDiffFullMaxChanged
+            if (meta.m_diffTruncated) {
+                if (!fullText.empty()) {
+                    b.m_compactDetailVisible = false;
+                    b.m_compactDiffFolded = false;
+                    b.m_detailLines = std::move(fullDetail);
+                    b.m_copyText = std::move(fullText);
+                }
+            } else if (meta.m_diffAdded >= 0 && meta.m_diffRemoved >= 0
+                && totalChanged > CLFUiLimits::kDiffFullMaxChanged
                 && fullAdded == meta.m_diffAdded && fullRemoved == meta.m_diffRemoved
                 && !fullText.empty()) {
                 b.m_compactDetailVisible = false;

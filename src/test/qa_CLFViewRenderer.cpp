@@ -772,6 +772,17 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         CLFViewStore trunc = project(tr);
         expect(!trunc.blocks()[0].m_compactDiffFolded);
         expect(joinLines(CLFViewRenderer::render(trunc, compact)).find(" row-") == std::string::npos);
+        // 截断时 Ctrl+O 仍用后端未裁剪 retained 详情（不再只32行裁剪 preview）。
+        expect(trunc.blocks()[0].m_detailLines.size() == 25_ul);
+        expect(trunc.blocks()[0].m_detailTruncated);
+        const std::string td = joinLines(CLFViewRenderer::render(trunc, detailed));
+        expect(td.find("row-24") != std::string::npos);
+        expect(td.find("row-00") != std::string::npos);
+        expect(td.find("折叠") == std::string::npos);
+        expect(td.find("详情已截断") != std::string::npos);
+        const std::string tv = joinLines(CLFViewRenderer::render(trunc, verbose));
+        expect(tv.find("row-24") != std::string::npos);
+        expect(tv.find("折叠") == std::string::npos);
     };
 
     "execute_command紧凑耗时：后端实际ms→<1s毫秒/<60s一位小数秒/分钟秒；耗时在退出后行数前，未知-1/fallback不造"_test = [] {
