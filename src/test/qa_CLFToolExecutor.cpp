@@ -1380,6 +1380,37 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
             }
             fs::remove(tmpBig, ec);
         }
+
+        // >3000源行→CLFDiff在分配前直接truncated且diffLines为空；buildDiffLines仍产出
+        // 后端原因摘要行，finalize必须把它放进m_diffLines/m_diffFullLines供UI标截断。
+        {
+            const fs::path tmpHuge = tmp.string() + ".huge";
+            fs::remove(tmpHuge, ec);
+            std::string hugeContent;
+            for (int i = 0; i < 3001; ++i) hugeContent += "L\n";
+            finished.clear();
+            nlohmann::json a5;
+            a5["path"] = tmpHuge.string();
+            a5["content"] = hugeContent;
+            CLF::CLFCore::CLFToolCall c5;
+            c5.m_id = "call-ui-diff-huge"; c5.m_name = "write_file"; c5.m_arguments = a5.dump();
+            (void)h.execute({c5});
+            expect(finished.size() == 1_ul && finished[0].m_toolOutcome.has_value());
+            if (!finished.empty() && finished[0].m_toolOutcome) {
+                const auto& m = *finished[0].m_toolOutcome;
+                expect(m.m_outcome == CLF::CLFTypes::CLFToolOutcome::Success);
+                expect(m.m_diffTruncated);
+                expect(m.m_diffAdded == 0 && m.m_diffRemoved == 0);
+                expect(!m.m_diffLines.empty());
+                expect(!m.m_diffFullLines.empty());
+                bool sawReason = false;
+                for (const auto& line : m.m_diffLines) {
+                    if (line.find("3000") != std::string::npos) sawReason = true;
+                }
+                expect(sawReason);
+            }
+            fs::remove(tmpHuge, ec);
+        }
         sub.unsubscribe();
         fs::remove(tmp, ec);
     };

@@ -1613,7 +1613,9 @@ CLFToolExecutor::FinalizeOutcome CLFToolExecutor::finalize(
             outcomeMeta.m_diffRemoved = pc.previewRemoved;
             outcomeMeta.m_diffHunks = pc.previewHunks;
             outcomeMeta.m_diffTruncated = pc.previewDiffTruncated;
-            if (pc.previewHasDiffLines) {
+            // 即使 diff 因>3000源行/>500KB 直接跳过（previewHasDiffLines=false），
+            // buildDiffLines 仍会产出「后端截断原因」摘要行；保留它供详情显示原因。
+            if (pc.previewHasDiffLines || !pc.previewDiffLines.empty()) {
                 outcomeMeta.m_diffLines.reserve(pc.previewDiffLines.size());
                 outcomeMeta.m_diffLineStyles.reserve(pc.previewDiffLines.size());
                 for (const auto& entry : pc.previewDiffLines) {

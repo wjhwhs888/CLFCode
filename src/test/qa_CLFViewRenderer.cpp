@@ -771,7 +771,9 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
         tr.m_diffTruncated = true;
         CLFViewStore trunc = project(tr);
         expect(!trunc.blocks()[0].m_compactDiffFolded);
-        expect(joinLines(CLFViewRenderer::render(trunc, compact)).find(" row-") == std::string::npos);
+        const std::string tc = joinLines(CLFViewRenderer::render(trunc, compact));
+        expect(tc.find(" row-") == std::string::npos);
+        expect(tc.find("已截断") != std::string::npos);   // 无精确计数但仍明示截断
         // 截断时 Ctrl+O 仍用后端未裁剪 retained 详情（不再只32行裁剪 preview）。
         expect(trunc.blocks()[0].m_detailLines.size() == 25_ul);
         expect(trunc.blocks()[0].m_detailTruncated);

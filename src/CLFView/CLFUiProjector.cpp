@@ -546,6 +546,13 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
                 b.m_title += " · 空文件";
             }
         }
+        // 写操作 diff 被后端截断：计数省略之外仍明确提示「已截断」，详情/verbose
+        // 始终可标后端截断原因（即便源行/500KB 超限导致没有任何 diff 行预览）。
+        if (meta.m_outcome == CLFToolOutcome::Success && meta.m_diffTruncated) {
+            b.m_title += " · 已截断";
+            b.m_detailTruncated = true;
+            b.m_detailTruncateReason = "后端截断";
+        }
         // 写操作成功且后端给了 diff 预览文本 → detailed/verbose 的 copyText 用安全
         // 预览文本（经 sanitizeUntrusted），不再是原始 JSON；截断事实映射详情标记。
         if (meta.m_outcome == CLFToolOutcome::Success && !meta.m_diffLines.empty()) {

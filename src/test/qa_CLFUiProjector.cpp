@@ -1027,6 +1027,7 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
         const CLFViewBlock retained = produce(13, 12, 25, true, true);
         expect(!retained.m_compactDiffFolded);
         expect(!retained.m_compactDetailVisible);
+        expect(retained.m_title.find(" · 已截断") != std::string::npos);
         expect(retained.m_detailTruncated);
         expect(retained.m_detailTruncateReason == std::string("后端截断"));
         expect(retained.m_detailLines.size() == 25_ul);
@@ -1035,6 +1036,11 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
         // 样式未对齐时不能把 fullLines 当详情：仍回退旧预览（5条）。
         const CLFViewBlock retainedUnusable = produce(13, 12, 25, true, false);
         expect(retainedUnusable.m_detailLines.size() == 5_ul);
+        // 无任何 diff 行（>3000源行/>500KB时CLFDiff空返回）也须在标题/详情标截断。
+        const CLFViewBlock noLines = produce(0, 0, 0, true, true);
+        expect(noLines.m_title == std::string("✓ write_file big.txt · 已截断"));
+        expect(noLines.m_detailTruncated);
+        expect(noLines.m_detailTruncateReason == std::string("后端截断"));
     };
 
     "写操作事实 create/update：成功 create 标题用「新建」、空文件显示·空文件；update/失败/旧元数据保持 write_file 原标题"_test = [] {
