@@ -171,6 +171,7 @@ struct FileSnapshot {
 
 struct WritePreview {
     bool valid = false;
+    bool existed = false;   // 目标文件在预览前是否可读（区分 create 与 update）
     std::string filePath;
     std::string errorMsg;
     FileSnapshot oldSnapshot;
@@ -235,8 +236,8 @@ WritePreview prepareWritePreview(CLF::CLFPluginApi::ICLFFileService* fileService
         CLF::CLFPluginApi::CLFFileCallbacks readCb;
         readCb.onContent = onSnapContent;
         CLF::CLFPluginApi::CLFFileInfo info;
-        fileService->readFile(preview.filePath.c_str(), &info,
-                              &preview.oldSnapshot, &readCb);
+        preview.existed = fileService->readFile(preview.filePath.c_str(), &info,
+                                                &preview.oldSnapshot, &readCb);
         preview.oldSnapshot.mtime = info.mtime;
         preview.oldSnapshot.size  = info.size;
 
@@ -837,6 +838,7 @@ CLFToolExecutor::PrepareOutcome CLFToolExecutor::prepare(
 
         // 预览摘要抄入 pc（finalize 的 diff 行显示 + DiffPreview 事件用）
         pc.previewFilePath = preview.filePath;
+        pc.previewOperation = preview.existed ? "update" : "create";
         pc.previewHasDiffLines = !preview.diffLines.empty();
         pc.previewDiffTruncated = preview.diffStats.truncated;
         pc.previewAdded = preview.diffStats.added;
@@ -1602,22 +1604,28 @@ CLFToolExecutor::FinalizeOutcome CLFToolExecutor::finalize(
         }
         // 写操作 diff 事实：仅成功且 prepare 已产生预览时复制后端统计/安全文本行；
         // 截断的预览只保留已截断标记，不用于精确完整摘要。无预览时保持 -1/空。
-        if (toolOk && pc.isWriteTool && pc.previewHasDiffLines) {
+        if (toolOk && pc.isWriteTool && !pc.previewOperation.empty()) {
+            // §13.1 写操作事实：create（目标原不存在）/update（已存在文件）。
+            // 无文本 diff 的合法写（新建空文件/写回同内容）也有真实零统计，不再保持 -1。
+            outcomeMeta.m_operation = pc.previewOperation;
+            outcomeMeta.m_path = pc.previewFilePath;
             outcomeMeta.m_diffAdded = pc.previewAdded;
             outcomeMeta.m_diffRemoved = pc.previewRemoved;
             outcomeMeta.m_diffHunks = pc.previewHunks;
             outcomeMeta.m_diffTruncated = pc.previewDiffTruncated;
-            outcomeMeta.m_diffLines.reserve(pc.previewDiffLines.size());
-            outcomeMeta.m_diffLineStyles.reserve(pc.previewDiffLines.size());
-            for (const auto& entry : pc.previewDiffLines) {
-                outcomeMeta.m_diffLines.push_back(entry.first);
-                outcomeMeta.m_diffLineStyles.push_back(entry.second);
-            }
-            outcomeMeta.m_diffFullLines.reserve(pc.previewFullDiffLines.size());
-            outcomeMeta.m_diffFullLineStyles.reserve(pc.previewFullDiffLines.size());
-            for (const auto& entry : pc.previewFullDiffLines) {
-                outcomeMeta.m_diffFullLines.push_back(entry.first);
-                outcomeMeta.m_diffFullLineStyles.push_back(entry.second);
+            if (pc.previewHasDiffLines) {
+                outcomeMeta.m_diffLines.reserve(pc.previewDiffLines.size());
+                outcomeMeta.m_diffLineStyles.reserve(pc.previewDiffLines.size());
+                for (const auto& entry : pc.previewDiffLines) {
+                    outcomeMeta.m_diffLines.push_back(entry.first);
+                    outcomeMeta.m_diffLineStyles.push_back(entry.second);
+                }
+                outcomeMeta.m_diffFullLines.reserve(pc.previewFullDiffLines.size());
+                outcomeMeta.m_diffFullLineStyles.reserve(pc.previewFullDiffLines.size());
+                for (const auto& entry : pc.previewFullDiffLines) {
+                    outcomeMeta.m_diffFullLines.push_back(entry.first);
+                    outcomeMeta.m_diffFullLineStyles.push_back(entry.second);
+                }
             }
         }
         if (pc.isCuaTool && !cuaView.status.empty()) {

@@ -1023,6 +1023,51 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
         }
     };
 
+    "写操作事实 create/update：成功 create 标题用「新建」、空文件显示·空文件；update/失败/旧元数据保持 write_file 原标题"_test = [] {
+        using CLF::CLFTypes::CLFToolOutcome;
+        auto produce = [](const std::string& operation, CLFToolOutcome outcome,
+                          int added, int removed, int hunks) -> CLFViewBlock {
+            CLFUiProjector p;
+            p.project(toolStarted("t-op", "c-op", "write_file", "new.txt"));
+            CLFAgentEvent ev = toolFinished("t-op", "c-op", "write_file", true);
+            CLF::CLFTypes::CLFToolOutcomeMeta m;
+            m.m_outcome = outcome;
+            m.m_operation = operation;
+            m.m_path = "new.txt";
+            m.m_diffAdded = added;
+            m.m_diffRemoved = removed;
+            m.m_diffHunks = hunks;
+            if (added > 0) {
+                m.m_diffLines = {"  4 + NEW-LINE"};
+                m.m_diffLineStyles = {1};
+            }
+            ev.m_toolOutcome = m;
+            auto out = p.project(ev);
+            expect(out.size() == 1_ul);
+            return out.empty() ? CLFViewBlock{} : out[0].m_block;
+        };
+
+        const CLFViewBlock created = produce("create", CLFToolOutcome::Success, 1, 0, 1);
+        expect(created.m_title == std::string("✓ 新建 new.txt · +1 -0 · 1 hunk"));
+        expect(created.m_actionText == std::string("⚙ write_file new.txt"));
+        expect(created.m_status == CLFViewBlockStatus::Ok);
+        expect(created.m_compactDetailVisible);   // 小新建 diff 仍可默认显示新增行
+
+        const CLFViewBlock empty = produce("create", CLFToolOutcome::Success, 0, 0, 0);
+        expect(empty.m_title == std::string("✓ 新建 new.txt · 空文件"));
+        expect(!empty.m_compactDetailVisible);
+        expect(!empty.m_compactDiffFolded);
+        expect(empty.m_detailLines.empty());
+
+        const CLFViewBlock updated = produce("update", CLFToolOutcome::Success, 1, 0, 1);
+        expect(updated.m_title == std::string("✓ write_file new.txt · +1 -0 · 1 hunk"));
+        const CLFViewBlock failedCreate = produce("create", CLFToolOutcome::Failure, 1, 0, 1);
+        expect(failedCreate.m_title.find("新建") == std::string::npos);
+        expect(failedCreate.m_title.find("write_file new.txt") != std::string::npos);
+        const CLFViewBlock legacy = produce("", CLFToolOutcome::Success, 1, 0, 1);
+        expect(legacy.m_title == std::string("✓ write_file new.txt · +1 -0 · 1 hunk"));
+    };
+
     "web_fetch 正式摘要：HTTP 状态/实际 body 大小/二进制/已截断；未知字段省略，不猜最终 URL"_test = [] {
         using CLF::CLFTypes::CLFToolOutcome;
         using CLF::CLFTypes::CLFToolFailureKind;

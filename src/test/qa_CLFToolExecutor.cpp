@@ -1274,13 +1274,14 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
         args["content"] = content;
         call.m_arguments = args.dump();
         const auto results = h.execute({call});
-        sub.unsubscribe();
 
         expect(results.size() == 1_ul);
         expect(finished.size() == 1_ul && finished[0].m_toolOutcome.has_value());
         if (!finished.empty() && finished[0].m_toolOutcome) {
             const auto& m = *finished[0].m_toolOutcome;
             expect(m.m_outcome == CLF::CLFTypes::CLFToolOutcome::Success);
+            expect(m.m_operation == std::string("create"));
+            expect(m.m_path == tmp.string());
             expect(m.m_diffAdded == 40);
             expect(m.m_diffRemoved == 0);
             expect(!m.m_diffTruncated);
@@ -1296,6 +1297,54 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
             }
             expect(sawLast);
         }
+
+        // 目标已存在→update，不再称新建；文本事实仍来自预览。
+        {
+            std::ofstream pre(tmp, std::ios::binary | std::ios::trunc);
+            pre << "old-1\nold-2\n";
+            pre.close();
+            finished.clear();
+            nlohmann::json a2;
+            a2["path"] = tmp.string();
+            a2["content"] = "old-1\nchanged-2\nold-1\nold-2\n";
+            CLF::CLFCore::CLFToolCall c2;
+            c2.m_id = "call-ui-diff-update"; c2.m_name = "write_file"; c2.m_arguments = a2.dump();
+            (void)h.execute({c2});
+            expect(finished.size() == 1_ul && finished[0].m_toolOutcome.has_value());
+            if (!finished.empty() && finished[0].m_toolOutcome) {
+                const auto& m = *finished[0].m_toolOutcome;
+                expect(m.m_operation == std::string("update"));
+                expect(m.m_path == tmp.string());
+                expect(m.m_diffAdded > 0);
+            }
+        }
+
+        // 不存在的目标写入空内容→create + 真实零统计（0/0/0），仍有空 diff 行。
+        {
+            const fs::path tmpEmpty = tmp.string() + ".empty";
+            fs::remove(tmpEmpty, ec);
+            finished.clear();
+            nlohmann::json a3;
+            a3["path"] = tmpEmpty.string();
+            a3["content"] = "";
+            CLF::CLFCore::CLFToolCall c3;
+            c3.m_id = "call-ui-diff-empty"; c3.m_name = "write_file"; c3.m_arguments = a3.dump();
+            (void)h.execute({c3});
+            expect(finished.size() == 1_ul && finished[0].m_toolOutcome.has_value());
+            if (!finished.empty() && finished[0].m_toolOutcome) {
+                const auto& m = *finished[0].m_toolOutcome;
+                expect(m.m_outcome == CLF::CLFTypes::CLFToolOutcome::Success);
+                expect(m.m_operation == std::string("create"));
+                expect(m.m_path == tmpEmpty.string());
+                expect(m.m_diffAdded == 0);
+                expect(m.m_diffRemoved == 0);
+                expect(m.m_diffHunks == 0);
+                expect(m.m_diffLines.empty());
+                expect(m.m_diffFullLines.empty());
+            }
+            fs::remove(tmpEmpty, ec);
+        }
+        sub.unsubscribe();
         fs::remove(tmp, ec);
     };
 };

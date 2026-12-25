@@ -89,6 +89,9 @@ public:
         bool useProgressive = false;
         bool isWriteTool = false;
         std::string previewFilePath;
+        // 写操作事实（设计 §13.1）：create=目标原不存在的新建；update=已存在文件写入/编辑。
+        // 仅写工具 prepare 成功时非空；供 ToolFinished outcome meta 使用。
+        std::string previewOperation;
         bool previewHasDiffLines = false;
         bool previewDiffTruncated = false;
         int  previewAdded = 0;

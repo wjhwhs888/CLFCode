@@ -381,6 +381,13 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
         const CLF::CLFTypes::CLFToolOutcomeMeta& meta = *ev.m_toolOutcome;
         using CLF::CLFTypes::CLFToolOutcome;
         using CLF::CLFTypes::CLFToolFailureKind;
+        // §13.2 新建语义：仅成功后端明确 m_operation=="create" 时结果行用「新建」，
+        // 动作行仍保留真实工具名；旧生产者/未知 operation 保持原工具名标题。
+        const bool createOperation = meta.m_operation == "create"
+            && meta.m_outcome == CLFToolOutcome::Success;
+        if (createOperation) {
+            b.m_title = makeToolTitle(prefix.c_str(), "新建", targetSafe);
+        }
         const bool commandFacts = name == "execute_command"
             && (meta.m_stdoutLineCount >= 0 || meta.m_stderrLineCount >= 0);
 
@@ -535,6 +542,8 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
                     b.m_title += " · " + std::to_string(meta.m_diffHunks)
                                + (meta.m_diffHunks > 1 ? " hunks" : " hunk");
                 }
+            } else if (createOperation) {
+                b.m_title += " · 空文件";
             }
         }
         // 写操作成功且后端给了 diff 预览文本 → detailed/verbose 的 copyText 用安全
