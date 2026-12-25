@@ -185,7 +185,7 @@ CLFToolScheduler::GroupOutcome CLFToolScheduler::runGroup(
                                           true, s.errorKind,
                                           s.displayError, s.warningText)
                     : m_executor.finalize(call, s.pc, std::move(*s.raw), false, "",
-                                          "", "");
+                                          "", s.warningText);
             outcome.m_results.push_back(std::move(fin.result));
             outcome.m_concluded |= outcome.m_results.back().m_concludesTurn;
             // 失败静默只记首个（§3.6：后续失败不覆盖）
@@ -230,11 +230,12 @@ CLFToolScheduler::GroupOutcome CLFToolScheduler::runGroup(
                 outcome.m_aborted = true;
                 break;   // 当前调用未启动——consumed 不含它
             }
+            // 分册 4：⚠ 行来自 prepare，成功/denied(Fallback) 两条提交路径都要带上。
+            s.warningText = std::move(po.warningText);
             if (po.kind == CLFToolExecutor::PrepareOutcome::Kind::Fallback) {
                 s.fallback = std::move(po.fallback);
                 s.errorKind = std::move(po.errorKind);
                 s.displayError = std::move(po.displayError);   // 分册 4
-                s.warningText = std::move(po.warningText);
                 s.finished = true;   // 同步完成，走提交游标
                 reportProgress(calls[from + idx], true);   // 未执行handler：只计完成步，无start
             } else if (m_maxParallel == 1) {

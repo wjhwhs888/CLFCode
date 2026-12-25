@@ -92,6 +92,9 @@ public:
         // 写操作事实（设计 §13.1）：create=目标原不存在的新建；update=已存在文件写入/编辑。
         // 仅写工具 prepare 成功时非空；供 ToolFinished outcome meta 使用。
         std::string previewOperation;
+        // prepare 阶段产生的 typed 警告（危险命令/POST 副作用）；finalize 带进
+        // ToolFinished.m_toolOutcome.m_warnings，完成后仍可被 rich 视图显示。
+        std::vector<CLF::CLFTypes::CLFToolWarning> warnings;
         bool previewHasDiffLines = false;
         bool previewDiffTruncated = false;
         int  previewAdded = 0;

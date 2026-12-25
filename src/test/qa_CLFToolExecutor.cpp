@@ -1439,6 +1439,69 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
         sub.unsubscribe();
         fs::remove(tmp, ec);
     };
+
+    "UI-WARN typed warnings：危险命令/POST 的 prepare warning 进 ToolFinished.m_toolOutcome.m_warnings，成功后仍可显示且 legacy warningText 不丢"_test = [] {
+        std::vector<CLFTool> tools;
+        CLFTool cmd;
+        cmd.m_name = "execute_command";
+        cmd.m_risk = CLF::CLFCore::CLFToolRisk::Command;
+        cmd.m_handler = [](const std::string&) {
+            return std::string(R"({"stdout":"ok","stderr":"","exitCode":0})");
+        };
+        tools.push_back(cmd);
+        CLFTool web;
+        web.m_name = "web_fetch";
+        web.m_risk = CLF::CLFCore::CLFToolRisk::Read;
+        web.m_isRead = true;
+        web.m_handler = [](const std::string&) {
+            return std::string(R"({"success":true,"status":200,"body":"ok"})");
+        };
+        tools.push_back(web);
+
+        MockOutput out; std::atomic<int> thinkingSec{5}; CLF::CLFCore::ToolStats stats;
+        auto h = makeExecutor(tools, out, thinkingSec, stats);
+        std::vector<CLF::CLFTypes::CLFAgentEvent> finished;
+        auto sub = h.bus.subscribe([&](const CLF::CLFTypes::CLFAgentEvent& ev) {
+            if (ev.m_type == CLF::CLFTypes::CLFEventType::ToolFinished) finished.push_back(ev);
+        }, CLF::CLFTypes::ChannelPolicy::Lossless);
+
+        {
+            CLF::CLFCore::CLFToolCall call;
+            call.m_id = "call-warn-danger"; call.m_name = "execute_command";
+            call.m_arguments = R"({"command":"rm -rf /"})";
+            (void)h.execute({call});
+            expect(finished.size() == 1_ul && finished[0].m_toolOutcome.has_value());
+            if (!finished.empty() && finished[0].m_toolOutcome) {
+                const auto& m = *finished[0].m_toolOutcome;
+                expect(m.m_warnings.size() == 1_ul);
+                if (!m.m_warnings.empty()) {
+                    expect(m.m_warnings[0].m_code == std::string("dangerous_command"));
+                    expect(m.m_warnings[0].m_needsConfirm);
+                    expect(m.m_warnings[0].m_text.find("危险命令") != std::string::npos);
+                }
+                expect(finished[0].m_warningText.find("危险命令") != std::string::npos);
+            }
+        }
+        {
+            finished.clear();
+            CLF::CLFCore::CLFToolCall call;
+            call.m_id = "call-warn-post"; call.m_name = "web_fetch";
+            call.m_arguments = R"({"url":"https://example.test/x","method":"POST"})";
+            (void)h.execute({call});
+            expect(finished.size() == 1_ul && finished[0].m_toolOutcome.has_value());
+            if (!finished.empty() && finished[0].m_toolOutcome) {
+                const auto& m = *finished[0].m_toolOutcome;
+                expect(m.m_warnings.size() == 1_ul);
+                if (!m.m_warnings.empty()) {
+                    expect(m.m_warnings[0].m_code == std::string("web_post_side_effect"));
+                    expect(m.m_warnings[0].m_needsConfirm);
+                    expect(m.m_warnings[0].m_text.find("POST") != std::string::npos);
+                }
+                expect(finished[0].m_warningText.find("POST") != std::string::npos);
+            }
+        }
+        sub.unsubscribe();
+    };
 };
 
 int main() {}

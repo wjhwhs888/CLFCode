@@ -780,6 +780,8 @@ CLFToolExecutor::PrepareOutcome CLFToolExecutor::prepare(
             needConfirm = true;
             // 分册 4：⚠ 行事件化（随 ToolFinished——渲染序 ⚠ → ✗/✓）
             out.warningText = "  ⎿ ⚠ 命中危险命令模式，需确认\n";
+            pc.warnings.push_back(CLF::CLFTypes::CLFToolWarning{
+                "dangerous_command", "⚠ 命中危险命令模式，需确认", true});
         }
     }
 
@@ -796,6 +798,8 @@ CLFToolExecutor::PrepareOutcome CLFToolExecutor::prepare(
             if (method == "POST") {
                 needConfirm = true;
                 out.warningText = "  ⎿ ⚠ POST 请求有远端副作用，需确认\n";
+                pc.warnings.push_back(CLF::CLFTypes::CLFToolWarning{
+                    "web_post_side_effect", "⚠ POST 请求有远端副作用，需确认", true});
             }
         } catch (...) {
             // 参数解析失败：按默认 GET 处理，不额外升级
@@ -1570,8 +1574,9 @@ CLFToolExecutor::FinalizeOutcome CLFToolExecutor::finalize(
     if (isFallback) {
         // 分册 4：✗ 行全文随事件（prepare 拼好——displayError）；渲染序
         // ⚠ → ✗ 由适配器按字段序直显
-        const CLF::CLFTypes::CLFToolOutcomeMeta fallbackMeta =
+        CLF::CLFTypes::CLFToolOutcomeMeta fallbackMeta =
             buildFallbackOutcomeMeta(errorKind, out.result.m_content);
+        fallbackMeta.m_warnings = pc.warnings;
         emitToolFinished(out.result, false, errorKind, "", displayError,
                          warningText, call.m_arguments, &fallbackMeta, &invocationMeta);
     } else {
@@ -1594,6 +1599,7 @@ CLFToolExecutor::FinalizeOutcome CLFToolExecutor::finalize(
             buildHandlerOutcomeMeta(raw, cuaView,
                                     pc.isCuaTool && !cuaView.status.empty(),
                                     out.result.m_content, call.m_name);
+        outcomeMeta.m_warnings = pc.warnings;
         enrichReadFileFacts(outcomeMeta, call.m_arguments, out.result.m_content,
                             !out.result.m_images.empty());
         if (call.m_name == "web_fetch") {
