@@ -291,7 +291,8 @@ WritePreview prepareWritePreview(CLF::CLFPluginApi::ICLFFileService* fileService
 // 条目构建 + 截断——直调发射移除，行列表经 DiffPreview 事件传适配器）
 // ============================================================================
 
-std::vector<std::pair<std::string, int>> buildDiffLines(const WritePreview& preview) {
+std::vector<std::pair<std::string, int>> buildDiffLines(const WritePreview& preview,
+                                                        std::size_t maxDisplayEntries = 32) {
     const auto& diff  = preview.diffLines;
     const auto& stats = preview.diffStats;
     using LS = CLF::CLFTypes::ICLFContentOutput::LineStyle;
@@ -405,9 +406,10 @@ std::vector<std::pair<std::string, int>> buildDiffLines(const WritePreview& prev
         entries.push_back({std::string(numBuf) + line.text, style});
     }
 
-    // P0-2B: UI 侧 head/tail 截断（dsh 模式：前 16 + 标记 + 后 16，公共 headTailCapWithMarker）
-    if (entries.size() > 32) {
-        size_t omitted = entries.size() - 32;
+    // P0-2B: UI 侧 head/tail 截断（dsh 模式：前 16 + 标记 + 后 16，公共 headTailCapWithMarker）。
+    // maxDisplayEntries==0 表示不裁剪（UI 大 diff 折叠/详情用独立事实，不改 legacy 32 行）。
+    if (maxDisplayEntries > 0 && entries.size() > maxDisplayEntries) {
+        size_t omitted = entries.size() - maxDisplayEntries;
         entries = headTailCapWithMarker(
             entries, RenderEntry{"  … 其余 " + std::to_string(omitted) + " 行", LS::Context});
     }
@@ -843,6 +845,7 @@ CLFToolExecutor::PrepareOutcome CLFToolExecutor::prepare(
 
         // --- Step 3: 渲染 diff 预览（分册 4 事件化：行列表 → DiffPreview） ---
         pc.previewDiffLines = buildDiffLines(preview);
+        pc.previewFullDiffLines = buildDiffLines(preview, 0);
         emitDiffPreview(pc);
 
         // --- Step 4: 模式分流 ---
@@ -1609,6 +1612,12 @@ CLFToolExecutor::FinalizeOutcome CLFToolExecutor::finalize(
             for (const auto& entry : pc.previewDiffLines) {
                 outcomeMeta.m_diffLines.push_back(entry.first);
                 outcomeMeta.m_diffLineStyles.push_back(entry.second);
+            }
+            outcomeMeta.m_diffFullLines.reserve(pc.previewFullDiffLines.size());
+            outcomeMeta.m_diffFullLineStyles.reserve(pc.previewFullDiffLines.size());
+            for (const auto& entry : pc.previewFullDiffLines) {
+                outcomeMeta.m_diffFullLines.push_back(entry.first);
+                outcomeMeta.m_diffFullLineStyles.push_back(entry.second);
             }
         }
         if (pc.isCuaTool && !cuaView.status.empty()) {

@@ -97,6 +97,9 @@ public:
         // 分册 4：diff 渲染行列表（buildDiffLines 的截断后最终条目；
         // second = ICLFOutput::LineStyle 枚举序）——DiffPreview 事件 payload
         std::vector<std::pair<std::string, int>> previewDiffLines;
+        // UI 大 diff 折叠/详情用：同一 buildDiffLines 的未做32行显示裁剪版本。
+        // 旧 previewDiffLines 的 legacy 32行上限保持不变。
+        std::vector<std::pair<std::string, int>> previewFullDiffLines;
         // C-high：ComputerUse 风险工具走专用 gate（绕过旧安全模式 fail-closed）；
         // 参数/确认/状态映射由 Manager 负责。
         bool isCuaTool = false;

@@ -1240,6 +1240,64 @@ const boost::ut::suite<"CLFToolExecutor"> tests = [] {
         expect(inputOf(invoke("mystery_plugin", R"({"payload":"SECRET_PAYLOAD"})")).empty());
         expect(inputOf(invoke("todo_write", R"({"todos":[{"content":"SECRET_TODO"}]})")).empty());
     };
+
+    "UI-DIFF 后端完整预览事实：write_file C=40→m_diffFullLines不经32行显示裁剪、样式对齐、增删计数一致；旧m_diffLines保持32行上限"_test = [] {
+        namespace fs = std::filesystem;
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        const fs::path tmp = fs::temp_directory_path()
+            / ("clf_qa_ui_diff_full_" + std::to_string(stamp) + ".txt");
+        std::error_code ec;
+        fs::remove(tmp, ec);
+
+        std::string content;
+        for (int i = 0; i < 40; ++i) {
+            content += "created-line-" + std::string(i < 10 ? "0" : "") + std::to_string(i) + "\n";
+        }
+        std::vector<CLFTool> tools;
+        CLFTool wt;
+        wt.m_name = "write_file";
+        wt.m_risk = CLF::CLFCore::CLFToolRisk::Write;
+        wt.m_handler = [](const std::string&) { return std::string(R"({"success":true})"); };
+        tools.push_back(wt);
+
+        MockOutput out; std::atomic<int> thinkingSec{5}; CLF::CLFCore::ToolStats stats;
+        auto h = makeExecutor(tools, out, thinkingSec, stats);
+        std::vector<CLF::CLFTypes::CLFAgentEvent> finished;
+        auto sub = h.bus.subscribe([&](const CLF::CLFTypes::CLFAgentEvent& ev) {
+            if (ev.m_type == CLF::CLFTypes::CLFEventType::ToolFinished) finished.push_back(ev);
+        }, CLF::CLFTypes::ChannelPolicy::Lossless);
+        CLF::CLFCore::CLFToolCall call;
+        call.m_id = "call-ui-diff-full";
+        call.m_name = "write_file";
+        nlohmann::json args;
+        args["path"] = tmp.string();
+        args["content"] = content;
+        call.m_arguments = args.dump();
+        const auto results = h.execute({call});
+        sub.unsubscribe();
+
+        expect(results.size() == 1_ul);
+        expect(finished.size() == 1_ul && finished[0].m_toolOutcome.has_value());
+        if (!finished.empty() && finished[0].m_toolOutcome) {
+            const auto& m = *finished[0].m_toolOutcome;
+            expect(m.m_outcome == CLF::CLFTypes::CLFToolOutcome::Success);
+            expect(m.m_diffAdded == 40);
+            expect(m.m_diffRemoved == 0);
+            expect(!m.m_diffTruncated);
+            expect(m.m_diffLines.size() < m.m_diffFullLines.size());   // 旧预览被显示裁剪
+            expect(m.m_diffFullLines.size() > 32_ul);
+            expect(m.m_diffFullLineStyles.size() == m.m_diffFullLines.size());
+            int added = 0;
+            for (int style : m.m_diffFullLineStyles) if (style == 1) ++added;
+            expect(added == 40);   // 完整未裁剪预览含全部增加行
+            bool sawLast = false;
+            for (const auto& line : m.m_diffFullLines) {
+                if (line.find("created-line-39") != std::string::npos) sawLast = true;
+            }
+            expect(sawLast);
+        }
+        fs::remove(tmp, ec);
+    };
 };
 
 int main() {}

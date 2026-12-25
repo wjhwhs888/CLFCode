@@ -124,6 +124,10 @@ struct CLFViewBlock {
     // 默认compact主显示直接显示m_detailLines改动/上下文；大/截断/不完整预览
     // 保持仅标题摘要，Ctrl+O/verbose照旧可审计。
     bool m_compactDetailVisible = false;
+    // 大 diff 紧凑折叠（设计 v1.2 §13.2）：只有后端未裁剪完整预览、计数对齐且
+    // C>24 时由 Projector 认证。Renderer compact 显示前12 + 折叠提示 + 末6
+    // 个 Added/Removed 行（保留原行号文本/tone）；不完整/截断时仅标题摘要。
+    bool m_compactDiffFolded = false;
     int m_previewLines = 0;
     std::string m_copyText;       // 已净化纯文本；不含宿主装饰
     // Ctrl+O/verbose按需安全输入（如execute_command完整命令，后端限长/净化）；

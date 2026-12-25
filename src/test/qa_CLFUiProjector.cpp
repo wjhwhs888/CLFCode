@@ -961,6 +961,68 @@ const boost::ut::suite<"CLFUiProjector"> tests = [] {
         }
     };
 
+    "大diff折叠认证：仅未截断/样式对齐/完整预览计数一致且C>24才开启；详情用未裁剪完整预览，旧预览路径不改"_test = [] {
+        using CLF::CLFTypes::CLFToolOutcome;
+        auto produce = [](int added, int removed, std::size_t fullCount,
+                          bool truncated, bool aligned) -> CLFViewBlock {
+            CLFUiProjector p;
+            p.project(toolStarted("t-fold", "c-fold", "write_file", "big.txt"));
+            CLFAgentEvent ev = toolFinished("t-fold", "c-fold", "write_file", true);
+            CLF::CLFTypes::CLFToolOutcomeMeta m;
+            m.m_outcome = CLFToolOutcome::Success;
+            m.m_diffAdded = added;
+            m.m_diffRemoved = removed;
+            m.m_diffHunks = 1;
+            m.m_diffTruncated = truncated;
+            for (std::size_t i = 0; i < fullCount; ++i) {
+                m.m_diffFullLines.push_back("  " + std::to_string(i + 1)
+                    + (i < static_cast<std::size_t>(added) ? " + full-" : " - full-")
+                    + std::to_string(i));
+                if (aligned) m.m_diffFullLineStyles.push_back(i < static_cast<std::size_t>(added) ? 1 : 2);
+            }
+            // C>24 时模拟旧32行显示裁剪预览只保留前5条；旧小diff认证必然失败。
+            // C≤24 保留旧预览可认证的小diff路径以钉住边界不折叠。
+            const std::size_t previewCount = fullCount <= 24 ? fullCount : 5;
+            for (std::size_t i = 0; i < previewCount && i < fullCount; ++i) {
+                m.m_diffLines.push_back(m.m_diffFullLines[i]);
+                m.m_diffLineStyles.push_back(i < static_cast<std::size_t>(added) ? 1 : 2);
+            }
+            ev.m_toolOutcome = m;
+            ev.m_summary = R"({"success":true,"raw":"RAWJSON-MUST-NOT-LEAK"})";
+            auto out = p.project(ev);
+            expect(out.size() == 1_ul);
+            return out.empty() ? CLFViewBlock{} : out[0].m_block;
+        };
+
+        const CLFViewBlock ok = produce(13, 12, 25, false, true);
+        expect(ok.m_compactDiffFolded);
+        expect(!ok.m_compactDetailVisible);
+        expect(!ok.m_detailTruncated);
+        expect(ok.m_detailLines.size() == 25_ul);
+        expect(contains(ok.m_copyText, "full-24"));
+        expect(contains(ok.m_copyText, "full-0"));
+        expect(!contains(ok.m_copyText, "RAWJSON"));
+        if (!ok.m_detailLines.empty()) {
+            expect(ok.m_detailLines[0].m_tone == CLFViewTone::Added);
+            expect(ok.m_detailLines[12].m_tone == CLFViewTone::Added);
+            expect(ok.m_detailLines[13].m_tone == CLFViewTone::Removed);
+        }
+
+        // C=24 不进入大diff折叠（旧路径仍由 m_diffLines 的完整小diff认证决定）。
+        const CLFViewBlock boundary = produce(12, 12, 24, false, true);
+        expect(!boundary.m_compactDiffFolded);
+        expect(boundary.m_compactDetailVisible);   // C=24 仍走旧小diff全显路径
+        expect(boundary.m_detailLines.size() == 24_ul);
+
+        // 截断 / 样式未对齐 / 完整预览计数不一致：不认证，回退旧预览详情。
+        for (const CLFViewBlock& bad : {produce(13, 12, 25, true, true),
+                                        produce(13, 12, 25, false, false),
+                                        produce(13, 12, 24, false, true)}) {
+            expect(!bad.m_compactDiffFolded);
+            expect(!bad.m_compactDetailVisible);
+        }
+    };
+
     "web_fetch 正式摘要：HTTP 状态/实际 body 大小/二进制/已截断；未知字段省略，不猜最终 URL"_test = [] {
         using CLF::CLFTypes::CLFToolOutcome;
         using CLF::CLFTypes::CLFToolFailureKind;

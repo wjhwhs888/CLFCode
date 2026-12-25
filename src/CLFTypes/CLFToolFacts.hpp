@@ -147,6 +147,13 @@ struct CLFToolOutcomeMeta {
     bool m_webBinary = false;                 // web_fetch 结果标记 binary
     bool m_webResponseKnown = false;          // 已解析到 body（成功响应；空 body 也 true）
     std::string m_webBody;                    // 实际已接收 body 文本（未再解析；详情展示时净化/受预算）
+
+    // —— 写操作 diff 大预览事实（在既有 m_diffLines 32行显示裁剪之外另存）——
+    // 后端 buildDiffLines 的未做32行显示裁剪版本（含摘要/hunk/上下文/行号文本，
+    // 仍受 CLFDiff 200渲染行/3000源行/500KB 上限）。仅成功且预览非截断、样式对齐时
+    // 供 Projector 认证并用于大 diff 折叠/更完整详情；缺失/不齐一律回退旧预览，不猜。
+    std::vector<std::string> m_diffFullLines;
+    std::vector<int> m_diffFullLineStyles;
 };
 
 } // namespace CLF::CLFTypes

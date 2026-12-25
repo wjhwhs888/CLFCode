@@ -577,6 +577,41 @@ std::vector<CLFViewEvent> CLFUiProjector::onToolFinished(const CLFAgentEvent& ev
             }
         }
 
+        // 大 diff 紧凑折叠（设计 v1.2 §13.2；用户2026-12-17要求保留原行号文本）：
+        // 仅当后端另给了未经32行裁剪的完整预览、样式对齐、未截断且增删计数与
+        // 完整预览完全一致、C>24 时认证。用完整预览替换详情，默认compact按首12/
+        // 折叠提示/末6绘制（Renderer）；不改旧小diff路径，不完整/截断仍只标题。
+        if (meta.m_outcome == CLFToolOutcome::Success && !meta.m_diffTruncated
+            && meta.m_diffAdded >= 0 && meta.m_diffRemoved >= 0
+            && !meta.m_diffFullLines.empty()
+            && meta.m_diffFullLineStyles.size() == meta.m_diffFullLines.size()) {
+            std::vector<CLFViewLine> fullDetail;
+            fullDetail.reserve(meta.m_diffFullLines.size());
+            std::string fullText;
+            int fullAdded = 0;
+            int fullRemoved = 0;
+            for (std::size_t i = 0; i < meta.m_diffFullLines.size(); ++i) {
+                CLFViewTone tone = CLFViewTone::Muted;
+                if (meta.m_diffFullLineStyles[i] == 1) { tone = CLFViewTone::Added; ++fullAdded; }
+                else if (meta.m_diffFullLineStyles[i] == 2) { tone = CLFViewTone::Removed; ++fullRemoved; }
+                const std::string safe = CLFViewText::sanitizeUntrusted(meta.m_diffFullLines[i]);
+                if (!fullText.empty()) fullText += '\n';
+                fullText += safe;
+                fullDetail.push_back(CLFViewLine{safe, tone});
+            }
+            const int totalChanged = meta.m_diffAdded + meta.m_diffRemoved;
+            if (totalChanged > CLFUiLimits::kDiffFullMaxChanged
+                && fullAdded == meta.m_diffAdded && fullRemoved == meta.m_diffRemoved
+                && !fullText.empty()) {
+                b.m_compactDetailVisible = false;
+                b.m_compactDiffFolded = true;
+                b.m_detailLines = std::move(fullDetail);
+                b.m_copyText = std::move(fullText);
+                b.m_detailTruncated = false;
+                b.m_detailTruncateReason.clear();
+            }
+        }
+
         // typed warnings 优先；仅 typed 缺省时回退 legacy warningText 原文。
         if (!meta.m_warnings.empty()) {
             for (const auto& w : meta.m_warnings) {

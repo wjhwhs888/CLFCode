@@ -70,6 +70,37 @@ std::vector<std::string> splitRawLines(const std::string& text) {
     return out;
 }
 
+// 大 diff 紧凑折叠（设计 v1.2 §13.2）：C>24 的完整预览只取前12个改动行、
+// 折叠提示与末6个改动行；行文本原样保留（含数字行号）与Added/Removed tone。
+// 仅默认compact调用；detailed/verbose仍走完整m_detailLines。
+std::vector<CLFViewLine> compactFoldedDiff(const std::vector<CLFViewLine>& detailLines) {
+    std::vector<std::size_t> changed;
+    for (std::size_t i = 0; i < detailLines.size(); ++i) {
+        if (detailLines[i].m_tone == CLFViewTone::Added
+            || detailLines[i].m_tone == CLFViewTone::Removed) {
+            changed.push_back(i);
+        }
+    }
+    const int total = static_cast<int>(changed.size());
+    if (total <= CLFUiLimits::kDiffFullMaxChanged) return detailLines;
+
+    const int head = std::min(CLFUiLimits::kDiffHeadChanged, total);
+    const int tail = std::min(CLFUiLimits::kDiffTailChanged, total - head);
+    const int folded = total - head - tail;
+    std::vector<CLFViewLine> out;
+    out.reserve(static_cast<std::size_t>(head + tail + 1));
+    for (int i = 0; i < head; ++i) out.push_back(detailLines[changed[static_cast<std::size_t>(i)]]);
+    if (folded > 0) {
+        out.push_back(CLFViewLine{"… 折叠 " + std::to_string(folded)
+                                      + " 行改动 · Ctrl+O 查看详情",
+                                  CLFViewTone::Muted});
+    }
+    for (int i = total - tail; i < total; ++i) {
+        out.push_back(detailLines[changed[static_cast<std::size_t>(i)]]);
+    }
+    return out;
+}
+
 std::string spacesOfWidth(int width) {
     return width > 0 ? std::string(static_cast<std::size_t>(width), ' ') : std::string();
 }
@@ -348,16 +379,24 @@ std::vector<CLFViewRenderedLine> CLFViewRenderer::render(
                 // （全部+/-改动已含，≤24）。省略与标题重复的灰色计数摘要行；
                 // hunk/上下文及+/-改动保留语义tone。大diff/截断仍仅标题摘要。
                 if (!options.m_detailed && !options.m_verbose
-                    && block.m_compactDetailVisible && block.m_kind == CLFViewBlockKind::ToolInvocation) {
-                    for (const auto& dl : block.m_detailLines) {
-                        if (dl.m_tone == CLFViewTone::Muted) {
-                            std::size_t p = dl.m_text.find_first_not_of(" \t");
-                            if (p != std::string::npos && dl.m_text.compare(p, 4, "⎿ ") == 0
-                                && dl.m_text.find('+', p) != std::string::npos) {
-                                continue;   // 标题已有+N -N/耗时统计，默认不重复灰摘要
+                    && block.m_kind == CLFViewBlockKind::ToolInvocation
+                    && (block.m_compactDetailVisible || block.m_compactDiffFolded)) {
+                    if (block.m_compactDetailVisible) {
+                        for (const auto& dl : block.m_detailLines) {
+                            if (dl.m_tone == CLFViewTone::Muted) {
+                                std::size_t p = dl.m_text.find_first_not_of(" \t");
+                                if (p != std::string::npos && dl.m_text.compare(p, 4, "⎿ ") == 0
+                                    && dl.m_text.find('+', p) != std::string::npos) {
+                                    continue;   // 标题已有+N -N/耗时统计，默认不重复灰摘要
+                                }
                             }
+                            appendStyled(out, dl.m_text, "  ", dl.m_tone, options);
                         }
-                        appendStyled(out, dl.m_text, "  ", dl.m_tone, options);
+                    } else {
+                        // 大 diff：首12改动行 + 折叠提示 + 末6改动行，保留原行号文本。
+                        for (const auto& dl : compactFoldedDiff(block.m_detailLines)) {
+                            appendStyled(out, dl.m_text, "  ", dl.m_tone, options);
+                        }
                     }
                 }
                 // Ctrl+O/verbose安全输入（如execute_command完整命令）：默认compact不

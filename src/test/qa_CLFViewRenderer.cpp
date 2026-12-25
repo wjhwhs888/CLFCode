@@ -636,7 +636,7 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
             m.m_diffAdded = 25; m.m_diffRemoved = 0; m.m_diffHunks = 1;
             for (int i = 0; i < 25; ++i) { m.m_diffLines.push_back("+added-" + std::to_string(i)); m.m_diffLineStyles.push_back(1); }
             CLFViewStore s; const auto b = projectedBlock(m, s);
-            expect(!b.m_compactDetailVisible);   // 25>24：完整DiffCard阈值未做，默认不铺开
+            expect(!b.m_compactDetailVisible);   // 无 m_diffFullLines：旧生产者回退，默认不铺开
             const std::string c = joinLines(CLFViewRenderer::render(s, compact));
             expect(c.find("+added-0") == std::string::npos);
             expect(c.find("+25 -0") != std::string::npos);   // 高信号统计仍在标题
@@ -667,6 +667,111 @@ const boost::ut::suite<"CLFViewRenderer"> tests = [] {
             expect(!b.m_compactDetailVisible);
             expect(joinLines(CLFViewRenderer::render(s, compact)).find("+style-missing") == std::string::npos);
         }
+    };
+
+    "大diff紧凑折叠：完整未裁剪预览C>24→前12改动+折叠F=C−18+末6；保留行号文本/tone，Ctrl+O仍全量"_test = [] {
+        using CLF::CLFTypes::CLFToolOutcomeMeta;
+        auto project = [](const CLFToolOutcomeMeta& meta) {
+            CLFViewStore store;
+            CLFUiProjector p;
+            projectInto(store, p, toolStarted("t-fold", "c-fold", "write_file", "big.txt"));
+            CLFAgentEvent ev;
+            ev.m_type = CLFEventType::ToolFinished;
+            ev.m_turnId = "t-fold"; ev.m_callId = "c-fold"; ev.m_name = "write_file";
+            ev.m_ok = true; ev.m_toolOutcome = meta;
+            projectInto(store, p, ev);
+            expect(store.blockCount() == 1_ul);
+            return store;
+        };
+        auto makeMeta = [](int total, bool missingOneFullLine) {
+            CLFToolOutcomeMeta m;
+            m.m_outcome = CLFToolOutcome::Success;
+            m.m_diffAdded = (total + 1) / 2;
+            m.m_diffRemoved = total / 2;
+            m.m_diffHunks = 2;
+            for (int i = 0; i < total; ++i) {
+                const bool added = (i % 2 == 0);
+                const std::string line = "  " + std::to_string(i + 1)
+                    + (added ? " + row-" : " - row-") + (i < 10 ? "0" : "") + std::to_string(i);
+                m.m_diffFullLines.push_back(line);
+                m.m_diffFullLineStyles.push_back(added ? 1 : 2);
+            }
+            if (missingOneFullLine) {   // 后端完整预览少一行→不能认证完整，不折叠
+                m.m_diffFullLines.pop_back();
+                m.m_diffFullLineStyles.pop_back();
+            }
+            // C>24 时模拟旧32行显示裁剪预览只含前8条：旧小diff认证不可能通过；
+            // 只有新的 m_diffFullLines 完整事实才可认证折叠。C≤24 保留旧预览
+            // 可认证的小diff路径以钉住边界不折叠。
+            const int previewCount = total <= 24 ? total : 8;
+            for (int i = 0; i < previewCount && i < static_cast<int>(m.m_diffFullLines.size()); ++i) {
+                m.m_diffLines.push_back(m.m_diffFullLines[static_cast<std::size_t>(i)]);
+                m.m_diffLineStyles.push_back(m.m_diffFullLineStyles[static_cast<std::size_t>(i)]);
+            }
+            return m;
+        };
+        auto toneOf = [](const std::vector<CLFViewRenderedLine>& lines, const std::string& needle,
+                         CLFViewTone& outTone) {
+            for (const auto& l : lines) {
+                if (l.m_text.find(needle) != std::string::npos) { outTone = l.m_tone; return true; }
+            }
+            return false;
+        };
+
+        CLFViewStore store = project(makeMeta(25, false));
+        const CLFViewBlock& b = store.blocks()[0];
+        expect(b.m_compactDiffFolded);
+        expect(!b.m_compactDetailVisible);
+        expect(b.m_detailLines.size() == 25_ul);
+        expect(b.m_copyText.find("row-24") != std::string::npos);
+
+        CLFViewRenderOptions compact; compact.m_width = 120;
+        const auto cLines = CLFViewRenderer::render(store, compact);
+        const std::string c = joinLines(cLines);
+        for (int i = 0; i <= 11; ++i) expect(c.find("row-" + std::string(i < 10 ? "0" : "") + std::to_string(i)) != std::string::npos);
+        for (int i = 12; i <= 18; ++i) expect(c.find("row-" + std::to_string(i)) == std::string::npos);
+        for (int i = 19; i <= 24; ++i) expect(c.find("row-" + std::to_string(i)) != std::string::npos);
+        expect(c.find("… 折叠 7 行改动 · Ctrl+O 查看详情") != std::string::npos);
+        expect(c.find("row-11") < c.find("… 折叠 7 行改动"));
+        expect(c.find("… 折叠 7 行改动") < c.find("row-19"));
+        int changedRows = 0;
+        for (const auto& l : cLines) if (l.m_text.find(" row-") != std::string::npos) ++changedRows;
+        expect(changedRows == 18);
+        CLFViewTone t = CLFViewTone::Normal;
+        expect(toneOf(cLines, "row-00", t) && t == CLFViewTone::Added);
+        expect(toneOf(cLines, "row-01", t) && t == CLFViewTone::Removed);
+        expect(toneOf(cLines, "row-19", t) && t == CLFViewTone::Removed);
+        expect(toneOf(cLines, "… 折叠 7 行改动", t) && t == CLFViewTone::Muted);
+
+        CLFViewRenderOptions detailed; detailed.m_width = 120; detailed.m_detailed = true;
+        const std::string d = joinLines(CLFViewRenderer::render(store, detailed));
+        for (int i = 0; i < 25; ++i) expect(d.find("row-" + std::string(i < 10 ? "0" : "") + std::to_string(i)) != std::string::npos);
+        expect(d.find("折叠") == std::string::npos);
+        CLFViewRenderOptions verbose; verbose.m_width = 120; verbose.m_verbose = true;
+        const std::string vt = joinLines(CLFViewRenderer::render(store, verbose));
+        expect(vt.find("row-24") != std::string::npos);
+        expect(vt.find("折叠") == std::string::npos);
+
+        // C=24 边界仍走旧「小diff全显」路径，不产生折叠提示。
+        CLFViewStore boundary = project(makeMeta(24, false));
+        expect(!boundary.blocks()[0].m_compactDiffFolded);
+        expect(boundary.blocks()[0].m_compactDetailVisible);
+        const std::string bc = joinLines(CLFViewRenderer::render(boundary, compact));
+        expect(bc.find("row-23") != std::string::npos);
+        expect(bc.find("折叠") == std::string::npos);
+
+        // 完整预览缺一行：不认证、不折叠，仍只标题摘要；不显示被裁剪的改动。
+        CLFViewStore broken = project(makeMeta(25, true));
+        expect(!broken.blocks()[0].m_compactDiffFolded);
+        expect(!broken.blocks()[0].m_compactDetailVisible);
+        expect(joinLines(CLFViewRenderer::render(broken, compact)).find(" row-") == std::string::npos);
+
+        // 后端截断同样不折叠，即便给了 full 预览。
+        CLFToolOutcomeMeta tr = makeMeta(25, false);
+        tr.m_diffTruncated = true;
+        CLFViewStore trunc = project(tr);
+        expect(!trunc.blocks()[0].m_compactDiffFolded);
+        expect(joinLines(CLFViewRenderer::render(trunc, compact)).find(" row-") == std::string::npos);
     };
 
     "execute_command紧凑耗时：后端实际ms→<1s毫秒/<60s一位小数秒/分钟秒；耗时在退出后行数前，未知-1/fallback不造"_test = [] {
